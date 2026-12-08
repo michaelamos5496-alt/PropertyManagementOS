@@ -17,6 +17,7 @@ export const activePropertiesOf = (orgId) => db.properties.filter((p) => p.organ
 export const liveBuildingsOf = (propertyId) => db.buildings.filter((b) => b.propertyId === propertyId && isLive(b));
 export const liveFloorsOf = (buildingId) => db.floors.filter((f) => f.buildingId === buildingId && isLive(f)).sort((a, b) => b.level - a.level);
 export const liveUnitsOf = (propertyId) => db.units.filter((u) => u.propertyId === propertyId && isLive(u));
+export const liveVariantsOf = (propertyId) => db.variants.filter((v) => v.propertyId === propertyId && isLive(v));
 export const ofOrg = (list, orgId) => list.filter((item) => item.organisationId === orgId);
 
 /** Live units across an organisation's active properties. */
@@ -72,7 +73,42 @@ export function describeUnit(unit) {
     furnishingLabel: FURNISHING[unit.furnishing] || null,
     archived: Boolean(unit.archivedAt),
     tenantName: unit.tenantId ? byId(db.tenants, unit.tenantId)?.name || null : null,
+    variantName: unit.variantId ? byId(db.variants, unit.variantId)?.name || null : null,
   };
+}
+
+/* ---- Variants ----------------------------------------------------------- */
+
+/** Display fields and live unit counts for a variant. */
+export function describeVariant(variant) {
+  const type = UNIT_TYPES[variant.unitType] || { label: variant.unitType, category: 'residential' };
+  const frequency = RENT_FREQUENCIES[variant.rentFrequency] || RENT_FREQUENCIES.monthly;
+  const units = db.units.filter((u) => u.variantId === variant.id && isLive(u));
+  const occupancy = occupancyOf(units);
+  return {
+    ...variant,
+    typeLabel: type.label,
+    frequencyLabel: frequency.label,
+    rentPer: frequency.per,
+    priced: variant.rent != null,
+    furnishingLabel: FURNISHING[variant.furnishing] || null,
+    archived: Boolean(variant.archivedAt),
+    units: occupancy.total,
+    occupied: occupancy.occupied,
+    vacant: occupancy.vacant,
+    vacantUnitIds: units.filter((u) => u.status === 'vacant').map((u) => u.id),
+  };
+}
+
+/** Lowest and highest published monthly price across a property's variants. */
+export function priceRangeOf(propertyId) {
+  const monthly = liveVariantsOf(propertyId)
+    .filter((v) => v.rent != null && v.rentFrequency !== 'daily')
+    .flatMap((v) => [v.rent, v.rentMax ?? v.rent].map((r) => r / (RENT_FREQUENCIES[v.rentFrequency]?.months || 1)));
+  const daily = liveVariantsOf(propertyId).filter((v) => v.rent != null && v.rentFrequency === 'daily');
+  if (!monthly.length && !daily.length) return null;
+  if (!monthly.length) return { min: Math.min(...daily.map((v) => v.rent)), max: Math.max(...daily.map((v) => v.rentMax ?? v.rent)), per: 'day' };
+  return { min: Math.min(...monthly), max: Math.max(...monthly), per: 'month' };
 }
 
 /* ---- Properties --------------------------------------------------------- */
@@ -99,6 +135,8 @@ export function propertyStats(property, now = new Date()) {
     outstanding,
     overdue,
     openMaintenance: db.maintenance.filter((m) => m.propertyId === property.id && m.status !== 'resolved').length,
+    variants: liveVariantsOf(property.id).length,
+    priceRange: priceRangeOf(property.id),
   };
 }
 

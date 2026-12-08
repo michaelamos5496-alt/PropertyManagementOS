@@ -23,7 +23,12 @@ create table organisations (
   short_name    text,
   plan          text not null default 'starter',
   city          text,
-  currency      char(3) not null default 'GHS',
+  currency      char(3) not null default 'GHS',   -- e.g. 'USD' for clients that price in dollars
+  address       text,
+  phone         text,
+  email         text,
+  website       text,
+  logo_path     text,                            -- Storage object path
   created_at    timestamptz not null default now()
 );
 
@@ -60,7 +65,7 @@ $$;
 create type property_type as enum ('house', 'apartments', 'commercial', 'rooms', 'townhouses', 'mixed');
 -- JS uses camelCase keys (selfContained, chamberHall); the adapter maps them.
 create type unit_type as enum ('apartment', 'room', 'self_contained', 'chamber_hall', 'house', 'office', 'shop', 'storage');
-create type rent_frequency as enum ('monthly', 'quarterly', 'biannual', 'annual');
+create type rent_frequency as enum ('daily', 'monthly', 'quarterly', 'biannual', 'annual');
 create type furnishing as enum ('unfurnished', 'semi', 'furnished');
 create type ownership_type as enum ('company', 'landlord', 'joint');
 create type unit_status as enum ('occupied', 'vacant', 'maintenance', 'reserved');
@@ -118,6 +123,29 @@ create table floors (
 );
 create unique index floors_live_level on floors (building_id, level) where archived_at is null;
 
+-- A variant is a unit type a property offers (e.g. "3-bedroom apartment"):
+-- one specification and asking price that many units copy.
+create table unit_variants (
+  id               uuid primary key default gen_random_uuid(),
+  organisation_id  uuid not null references organisations(id) on delete cascade,
+  property_id      uuid not null references properties(id) on delete cascade,
+  name             text not null,
+  unit_type        unit_type not null,
+  bedrooms         int check (bedrooms >= 0),
+  bathrooms        numeric(3, 1) check (bathrooms >= 0 and bathrooms * 2 = floor(bathrooms * 2)),  -- halves allowed
+  size_sqm         numeric(8, 2),
+  rent             numeric(12, 2) check (rent >= 0),                -- null = price on request
+  rent_max         numeric(12, 2) check (rent_max >= rent),         -- top of a published range
+  rent_frequency   rent_frequency not null default 'monthly',
+  furnishing       furnishing not null default 'unfurnished',
+  amenities        text[] not null default '{}',
+  image_paths      text[] not null default '{}',
+  description      text,
+  created_at       timestamptz not null default now(),
+  archived_at      timestamptz
+);
+create unique index unit_variants_live_name on unit_variants (property_id, lower(name)) where archived_at is null;
+
 create table units (
   id               uuid primary key default gen_random_uuid(),
   organisation_id  uuid not null references organisations(id) on delete cascade,
@@ -125,12 +153,13 @@ create table units (
   -- Both null = a room directly under the property (no buildings or floors).
   building_id      uuid references buildings(id) on delete cascade,
   floor_id         uuid references floors(id) on delete cascade,
+  variant_id       uuid references unit_variants(id) on delete set null,  -- archiving a variant leaves units as they are
   label            text not null,
   type             unit_type not null,
   bedrooms         int,
-  bathrooms        int,
+  bathrooms        numeric(3, 1),
   size_sqm         numeric(8, 2),
-  rent             numeric(12, 2) not null check (rent >= 0),  -- per rent_frequency period, GHS
+  rent             numeric(12, 2) not null check (rent >= 0),  -- per rent_frequency period, organisation currency
   rent_frequency   rent_frequency not null default 'monthly',
   status           unit_status not null default 'vacant',      -- 'occupied' is set by leases only
   furnishing       furnishing not null default 'unfurnished',
@@ -252,6 +281,7 @@ create table activity_log (
 -- Helpful indexes
 create index on properties (organisation_id);
 create index on units (property_id, status);
+create index on units (variant_id);
 create index on leases (organisation_id, end_date);
 create index on rent_charges (organisation_id, due_date);
 create index on payments (organisation_id, paid_at desc);
@@ -265,7 +295,7 @@ do $$
 declare t text;
 begin
   foreach t in array array[
-    'properties', 'buildings', 'floors', 'units', 'tenants', 'leases',
+    'properties', 'buildings', 'floors', 'unit_variants', 'units', 'tenants', 'leases',
     'rent_charges', 'payments', 'maintenance_requests', 'documents', 'activity_log'
   ] loop
     execute format('alter table %I enable row level security', t);

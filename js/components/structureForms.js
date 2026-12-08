@@ -5,7 +5,7 @@
  */
 
 import { html, $ } from '../utils/dom.js';
-import { money } from '../utils/format.js';
+import { money, currency } from '../utils/format.js';
 import { openModal, confirmDialog } from './modal.js';
 import { toast } from './toast.js';
 import { icon } from './icons.js';
@@ -101,6 +101,7 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
     return levels.length ? Math.max(...levels) + 1 : 0;
   };
   const defaultUnit = PROPERTY_TYPES[property.type]?.defaultUnit || 'apartment';
+  const variants = editing ? [] : await repo.listVariants(property.id);
 
   const dialog = openModal({
     title: editing ? `Edit ${floor.name}` : 'Add a floor',
@@ -114,12 +115,19 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
           ${field({ name: 'name', label: 'Floor name', optional: true, hint: 'Leave blank for “First floor”, etc.', control: html`<input class="input" name="name" value="${floor?.name || ''}" autocomplete="off" placeholder="Auto">` })}
         </div>
         ${editing ? '' : section('Units on this floor', html`
-          <div class="form-grid form-grid--3">
+          <div class="form-grid">
             ${field({ name: 'units', label: 'Add units now', optional: true, control: html`<input class="input num" name="units" type="number" min="0" max="60" value="0" inputmode="numeric">` })}
-            ${field({ name: 'unitType', label: 'Category', control: html`<select class="input" name="unitType">${options(Object.entries(UNIT_TYPES).map(([k, v]) => [k, v.label]), defaultUnit)}</select>` })}
-            ${field({ name: 'rent', label: 'Rent (GH₵)', control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="0" inputmode="decimal">` })}
+            ${field({ name: 'variantId', label: 'Variant', hint: variants.length ? 'Units copy its specification and price.' : 'Add variants in the Variants tab to reuse unit types.', control: html`
+              <select class="input" name="variantId">
+                <option value="">None — set category and rent</option>
+                ${variants.map((v) => html`<option value="${v.id}" ${v.id === variants[0]?.id ? 'selected' : ''}>${v.name} · ${variantPrice(v)}</option>`)}
+              </select>` })}
           </div>
-          ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), 'monthly')}</select>` })}`, { lede: 'Optional. Units are numbered from the building code and level, e.g. B-201.' })}
+          <div class="form-grid form-grid--3" data-custom-units>
+            ${field({ name: 'unitType', label: 'Category', control: html`<select class="input" name="unitType">${options(Object.entries(UNIT_TYPES).map(([k, v]) => [k, v.label]), defaultUnit)}</select>` })}
+            ${field({ name: 'rent', label: `Rent (${currency().symbol})`, control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="0" inputmode="decimal">` })}
+            ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), 'monthly')}</select>` })}
+          </div>`, { lede: 'Optional. Units are numbered from the building code and level, e.g. B-201.' })}
         ${demoNotice()}
       </form>`,
     footer: html`
@@ -128,7 +136,12 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
   });
   const form = $('#floor-form', dialog.element);
   const submit = $('[data-submit]', dialog.element);
-  if (!editing) form.elements.buildingId.addEventListener('change', () => { form.elements.level.value = nextLevel(form.elements.buildingId.value); });
+  if (!editing) {
+    form.elements.buildingId.addEventListener('change', () => { form.elements.level.value = nextLevel(form.elements.buildingId.value); });
+    const syncVariant = () => { $('[data-custom-units]', form).hidden = Boolean(form.elements.variantId.value); };
+    form.elements.variantId.addEventListener('change', syncVariant);
+    syncVariant();
+  }
 
   const validate = bindValidation(form, {
     level: rules.number('Level', { min: -5, max: 99, integer: true, optional: false }),
@@ -155,11 +168,21 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
  */
 export async function openUnitForm({ property, unit = null, preset = {}, onSaved }) {
   const editing = Boolean(unit);
-  const buildings = await repo.listBuildingsForProperty(property.id);
+  const [buildings, variants] = await Promise.all([repo.listBuildingsForProperty(property.id), repo.listVariants(property.id)]);
+  const presetVariant = variants.find((v) => v.id === preset.variantId) || null;
   const u = unit || {
     type: PROPERTY_TYPES[property.type]?.defaultUnit || 'room', rentFrequency: 'monthly', status: 'vacant', furnishing: 'unfurnished',
     amenities: [], images: [], buildingId: preset.buildingId || '', floorId: preset.floorId || '',
+    ...(presetVariant ? {
+      variantId: presetVariant.id, type: presetVariant.unitType, bedrooms: presetVariant.bedrooms, bathrooms: presetVariant.bathrooms,
+      sizeSqm: presetVariant.sizeSqm, rent: presetVariant.rent ?? '', rentFrequency: presetVariant.rentFrequency,
+      furnishing: presetVariant.furnishing, amenities: presetVariant.amenities, images: presetVariant.images,
+    } : {}),
   };
+  // An archived variant stays selectable for the units already linked to it.
+  if (u.variantId && !variants.some((v) => v.id === u.variantId) && unit?.variantName) {
+    variants.push({ id: u.variantId, name: `${unit.variantName} (archived)`, archived: true, rent: null });
+  }
   const occupied = editing && (unit.status === 'occupied' || unit.leaseId);
   const amenities = [...new Set([...UNIT_AMENITIES, ...(u.amenities || [])])];
   const floorsOf = (bId) => buildings.find((b) => b.id === bId)?.floors || [];
@@ -175,6 +198,11 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
         ${formErrorBanner()}
         ${section('Identity & placement', html`
           <div class="form-grid">
+            ${field({ name: 'variantId', label: 'Variant', full: true, optional: true, hint: variants.length ? 'Choosing a variant fills in its specification, price and photos. You can still change them for this unit.' : 'This property has no variants yet. Add them in the Variants tab to reuse unit types.', control: html`
+              <select class="input" name="variantId" ${variants.length ? '' : 'disabled'}>
+                <option value="">None — a one-off unit</option>
+                ${variants.map((v) => html`<option value="${v.id}" ${v.id === u.variantId ? 'selected' : ''}>${v.name}${v.archived ? '' : ` · ${variantPrice(v)}`}</option>`)}
+              </select>` })}
             ${field({ name: 'label', label: 'Room / unit number', hint: 'Unique within the property, e.g. B-104 or Room 7.', control: html`<input class="input" name="label" value="${u.label || ''}" maxlength="24" autocomplete="off" placeholder="e.g. B-104" autofocus>` })}
             ${field({ name: 'type', label: 'Category', control: html`<select class="input" name="type">${options(Object.entries(UNIT_TYPES).map(([k, v]) => [k, v.label]), u.type)}</select>` })}
             ${field({ name: 'buildingId', label: 'Building', hint: buildings.length ? '' : 'This property has no buildings, so the unit sits directly under it.', control: html`
@@ -188,7 +216,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
         ${section('Specifications', html`
           <div class="form-grid form-grid--3">
             ${field({ name: 'bedrooms', label: 'Bedrooms', optional: true, control: html`<input class="input num" name="bedrooms" type="number" min="0" max="20" value="${u.bedrooms ?? ''}" inputmode="numeric">` })}
-            ${field({ name: 'bathrooms', label: 'Bathrooms', optional: true, control: html`<input class="input num" name="bathrooms" type="number" min="0" max="20" value="${u.bathrooms ?? ''}" inputmode="numeric">` })}
+            ${field({ name: 'bathrooms', label: 'Bathrooms', optional: true, control: html`<input class="input num" name="bathrooms" type="number" min="0" max="20" step="0.5" value="${u.bathrooms ?? ''}" inputmode="decimal">` })}
             ${field({ name: 'sizeSqm', label: 'Size (m²)', optional: true, control: html`<input class="input num" name="sizeSqm" type="number" min="1" step="0.1" value="${u.sizeSqm ?? ''}" inputmode="decimal">` })}
           </div>
           <div class="form-grid">
@@ -199,7 +227,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
 
         ${section('Rent & availability', html`
           <div class="form-grid form-grid--3">
-            ${field({ name: 'rent', label: 'Rent amount (GH₵)', control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="${u.rent ?? ''}" inputmode="decimal">` })}
+            ${field({ name: 'rent', label: `Rent amount (${currency().symbol})`, control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="${u.rent ?? ''}" inputmode="decimal">` })}
             ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), u.rentFrequency)}</select>` })}
             ${field({ name: 'status', label: 'Availability', hint: occupied ? `Let to ${unit.tenantName || 'a tenant'}. Occupancy changes through the lease.` : '', control: html`
               <select class="input" name="status" ${occupied ? 'disabled' : ''}>
@@ -218,8 +246,30 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
 
   const form = $('#unit-form', dialog.element);
   const submit = $('[data-submit]', dialog.element);
-  const photos = mountImagePicker($('[data-photos]', form), {
-    library: PHOTO_LIBRARY.unit, value: u.images, multiple: true, max: 6, label: 'Unit photos', resize: { maxWidth: 1000, maxHeight: 750, quality: 0.7 },
+  const pickerOptions = { library: PHOTO_LIBRARY.unit, multiple: true, max: 6, label: 'Unit photos', resize: { maxWidth: 1000, maxHeight: 750, quality: 0.7 } };
+  const photos = mountImagePicker($('[data-photos]', form), { ...pickerOptions, value: u.images });
+
+  // Choosing a variant fills in its specification; the unit can still differ.
+  form.elements.variantId.addEventListener('change', () => {
+    const v = variants.find((item) => item.id === form.elements.variantId.value);
+    if (!v || v.archived) return;
+    const set = (name, value) => { if (form.elements[name] && !form.elements[name].disabled) form.elements[name].value = value ?? ''; };
+    set('type', v.unitType);
+    set('bedrooms', v.bedrooms);
+    set('bathrooms', v.bathrooms);
+    set('sizeSqm', v.sizeSqm);
+    set('furnishing', v.furnishing);
+    if (!occupied) {
+      if (v.rent != null) set('rent', v.rent);
+      set('rentFrequency', v.rentFrequency);
+    }
+    form.querySelectorAll('input[name="amenities"]').forEach((box) => { box.checked = v.amenities.includes(box.value); });
+    if (v.images.length) {
+      photos.destroy();
+      Object.assign(photos, mountImagePicker($('[data-photos]', form), { ...pickerOptions, value: v.images }));
+    }
+    form.dispatchEvent(new Event('change'));
+    toast({ title: `Filled in from ${v.name}`, text: v.rent == null ? 'This variant has no published price: set the rent for this unit.' : 'Review the details, then save.', tone: 'info' });
   });
 
   const syncFloors = () => {
@@ -248,7 +298,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
     label: rules.required('Room / unit number'),
     floorId: (v, f) => (f.elements.buildingId.value && !v ? 'Choose a floor, or add one to this building first.' : ''),
     bedrooms: rules.number('Bedrooms', { min: 0, max: 20, integer: true }),
-    bathrooms: rules.number('Bathrooms', { min: 0, max: 20, integer: true }),
+    bathrooms: halfRule('Bathrooms'),
     sizeSqm: rules.number('Size', { min: 1, max: 100000 }),
     rent: rules.number('Rent', { min: 0, max: 10_000_000, optional: false }),
   });
@@ -262,6 +312,195 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
     save(form, submit, () => (editing ? repo.updateUnit(unit.id, data) : repo.createUnit(property.id, data)), {
       dialog, onSaved,
       success: (saved) => ({ title: editing ? `Unit ${saved.label} updated` : `Unit ${saved.label} added`, text: `${property.name} · ${saved.placement}` }),
+    });
+  });
+}
+
+/* ---------------------------------------------------------------------- */
+/* Variants                                                                */
+/* ---------------------------------------------------------------------- */
+
+const halfRule = (label) => (v) => rules.number(label, { min: 0, max: 20 })(v)
+  || (v !== '' && !Number.isInteger(Number(v) * 2) ? `${label}: use whole or half numbers, e.g. 2.5.` : '');
+
+/** "US$1,850 – US$2,300 a month", "Price on request" */
+export function variantPrice(v) {
+  if (v.rent == null) return 'Price on request';
+  const per = RENT_FREQUENCIES[v.rentFrequency]?.per || 'month';
+  return `${money(v.rent, { whole: true })}${v.rentMax ? ` – ${money(v.rentMax, { whole: true })}` : ''} a ${per}`;
+}
+
+/** Building + floor pickers; "" building means directly under the property. */
+function placementFields(buildings, { buildingId = '', floorId = '' } = {}) {
+  const floorsOf = (bId) => buildings.find((b) => b.id === bId)?.floors || [];
+  return html`
+    ${field({ name: 'buildingId', label: 'Place units in', hint: buildings.length ? '' : 'This property has no buildings, so units sit directly under it.', control: html`
+      <select class="input" name="buildingId" ${buildings.length ? '' : 'disabled'}>
+        <option value="">Directly under the property</option>
+        ${buildings.map((b) => html`<option value="${b.id}" ${b.id === buildingId ? 'selected' : ''}>${b.name}</option>`)}
+      </select>` })}
+    ${field({ name: 'floorId', label: 'Floor', control: html`<select class="input" name="floorId">${floorsOf(buildingId).map((f) => html`<option value="${f.id}" ${f.id === floorId ? 'selected' : ''}>${f.name}</option>`)}</select>` })}`;
+}
+
+function bindPlacement(form, buildings) {
+  const floorsOf = (bId) => buildings.find((b) => b.id === bId)?.floors || [];
+  const sync = () => {
+    const bId = form.elements.buildingId.value;
+    form.querySelector('[data-field="floorId"]').hidden = !bId;
+    if (!bId) return;
+    const list = floorsOf(bId);
+    form.elements.floorId.innerHTML = list.length
+      ? String(html`${list.map((f) => html`<option value="${f.id}">${f.name}</option>`)}`)
+      : String(html`<option value="">No floors yet</option>`);
+  };
+  form.elements.buildingId.addEventListener('change', sync);
+  sync();
+  return (v, f) => (f.elements.buildingId.value && !v ? 'Choose a floor, or add one to this building first.' : '');
+}
+
+const placementOf = (form) => (form.elements.buildingId.value
+  ? { buildingId: form.elements.buildingId.value, floorId: form.elements.floorId.value }
+  : { buildingId: '', floorId: '' });
+
+/**
+ * Add or edit a variant: one kind of unit the property offers, with its
+ * specification and price. New variants can create units straight away.
+ */
+export async function openVariantForm({ property, variant = null, onSaved }) {
+  const editing = Boolean(variant);
+  const buildings = editing ? [] : await repo.listBuildingsForProperty(property.id);
+  const defaultType = PROPERTY_TYPES[property.type]?.defaultUnit || 'apartment';
+  const v = variant || { unitType: defaultType, rentFrequency: 'monthly', furnishing: 'unfurnished', amenities: [], images: [] };
+  const amenities = [...new Set([...UNIT_AMENITIES, ...(v.amenities || [])])];
+  const sym = currency().symbol;
+  const vacant = variant?.vacantUnitIds?.length || 0;
+
+  const dialog = openModal({
+    title: editing ? `Edit ${variant.name}` : 'Add a variant',
+    subtitle: editing ? `${property.name} · ${variant.units} ${variant.units === 1 ? 'unit uses' : 'units use'} this variant` : `${property.name} · A kind of unit this property offers, e.g. “2-bedroom apartment”.`,
+    size: 'wide',
+    className: 'modal--form',
+    body: html`
+      <form class="form" id="variant-form" novalidate>
+        ${formErrorBanner()}
+        ${section('Variant', html`
+          <div class="form-grid">
+            ${field({ name: 'name', label: 'Name', control: html`<input class="input" name="name" value="${v.name || ''}" maxlength="60" autocomplete="off" placeholder="e.g. 2-bedroom apartment" autofocus>` })}
+            ${field({ name: 'unitType', label: 'Category', control: html`<select class="input" name="unitType">${options(Object.entries(UNIT_TYPES).map(([k, t]) => [k, t.label]), v.unitType)}</select>` })}
+          </div>
+          <div class="form-grid form-grid--3">
+            ${field({ name: 'bedrooms', label: 'Bedrooms', optional: true, hint: '0 for a studio', control: html`<input class="input num" name="bedrooms" type="number" min="0" max="20" value="${v.bedrooms ?? ''}" inputmode="numeric">` })}
+            ${field({ name: 'bathrooms', label: 'Bathrooms', optional: true, hint: 'Halves allowed, e.g. 2.5', control: html`<input class="input num" name="bathrooms" type="number" min="0" max="20" step="0.5" value="${v.bathrooms ?? ''}" inputmode="decimal">` })}
+            ${field({ name: 'sizeSqm', label: 'Size (m²)', optional: true, control: html`<input class="input num" name="sizeSqm" type="number" min="1" step="0.1" value="${v.sizeSqm ?? ''}" inputmode="decimal">` })}
+          </div>`)}
+
+        ${section('Price', html`
+          <div class="form-grid form-grid--3">
+            ${field({ name: 'rent', label: `Rent from (${sym})`, optional: true, hint: 'Leave blank for “price on request”.', control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="${v.rent ?? ''}" inputmode="decimal">` })}
+            ${field({ name: 'rentMax', label: `Rent up to (${sym})`, optional: true, hint: 'For a price range, e.g. by floor or finish.', control: html`<input class="input num" name="rentMax" type="number" min="0" step="50" value="${v.rentMax ?? ''}" inputmode="decimal">` })}
+            ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, f]) => [k, f.label]), v.rentFrequency)}</select>` })}
+          </div>
+          <p class="meta" data-price-note aria-live="polite"></p>`, { lede: 'New units start at the “from” price. Each unit’s rent can be adjusted afterwards.' })}
+
+        ${section('Finish', html`
+          <div class="form-grid">
+            ${field({ name: 'furnishing', label: 'Furnishing', control: html`<select class="input" name="furnishing">${options(Object.entries(FURNISHING), v.furnishing)}</select>` })}
+          </div>
+          ${group({ name: 'amenities', label: 'Amenities', optional: true, body: checkboxGroup('amenities', amenities, v.amenities) })}
+          ${field({ name: 'description', label: 'Description', full: true, optional: true, control: html`<textarea class="input" name="description" maxlength="600" placeholder="Layout, views, what is included…">${v.description || ''}</textarea>` })}`)}
+
+        ${section('Photos', html`<div data-photos></div>`, { lede: 'Copied to new units of this variant.' })}
+
+        ${editing
+          ? (vacant ? html`<label class="check-row"><input type="checkbox" name="applyToVacant" value="1"><span>Also update its ${vacant} vacant ${vacant === 1 ? 'unit' : 'units'} with this specification and starting rent. Let units keep their lease terms.</span></label>` : '')
+          : section('Create units now', html`
+            <div class="form-grid form-grid--3">
+              ${field({ name: 'count', label: 'Number of units', optional: true, control: html`<input class="input num" name="count" type="number" min="0" max="200" value="0" inputmode="numeric">` })}
+              ${placementFields(buildings)}
+            </div>`, { lede: 'Optional. You can also add units from the variant later.' })}
+        ${demoNotice()}
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="variant-form" data-submit>${editing ? 'Save variant' : 'Add variant'}</button>`,
+  });
+
+  const form = $('#variant-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  const photos = mountImagePicker($('[data-photos]', form), {
+    library: PHOTO_LIBRARY.unit, value: v.images, multiple: true, max: 6, label: 'Variant photos', resize: { maxWidth: 1000, maxHeight: 750, quality: 0.7 },
+  });
+  const floorRule = editing ? null : bindPlacement(form, buildings);
+
+  const priceNote = () => {
+    const rent = form.elements.rent.value;
+    $('[data-price-note]', form).textContent = rent === '' ? 'Shown as “Price on request”. Units created from it start with no rent set.'
+      : `Shown as ${variantPrice({ rent: Number(rent), rentMax: Number(form.elements.rentMax.value) || null, rentFrequency: form.elements.rentFrequency.value })}.`;
+  };
+  form.addEventListener('input', priceNote);
+  form.addEventListener('change', priceNote);
+  priceNote();
+
+  const validate = bindValidation(form, {
+    name: rules.minLength(2, 'Name the variant, e.g. “2-bedroom apartment”.'),
+    bedrooms: rules.number('Bedrooms', { min: 0, max: 20, integer: true }),
+    bathrooms: halfRule('Bathrooms'),
+    sizeSqm: rules.number('Size', { min: 1, max: 100000 }),
+    rent: rules.number('Rent', { min: 0, max: 10_000_000 }),
+    rentMax: (val, f) => rules.number('Upper rent', { min: 0, max: 10_000_000 })(val)
+      || (val !== '' && f.elements.rent.value === '' ? 'Enter the starting rent first.' : '')
+      || (val !== '' && Number(val) < Number(f.elements.rent.value) ? 'Must be at least the starting rent.' : ''),
+    ...(editing ? {} : { count: rules.number('Units', { min: 0, max: 200, integer: true }), floorId: (val, f) => (Number(f.elements.count.value) ? floorRule(val, f) : '') }),
+  });
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (photos.isBusy()) return;
+    if (!validate()) return;
+    const data = { ...readForm(form, ['amenities']), images: photos.getValue() };
+    if (!editing) Object.assign(data, placementOf(form));
+    const applyTo = form.elements.applyToVacant?.checked ? 'vacant' : 'none';
+    save(form, submit, () => (editing ? repo.updateVariant(variant.id, data, { applyTo }) : repo.createVariant(property.id, data)), {
+      dialog, onSaved,
+      success: (saved) => ({
+        title: editing ? `${saved.name} updated` : `${saved.name} added`,
+        text: saved.unitsCreated ? `${saved.unitsCreated} vacant ${saved.unitsCreated === 1 ? 'unit' : 'units'} created.`
+          : saved.unitsUpdated ? `${saved.unitsUpdated} vacant ${saved.unitsUpdated === 1 ? 'unit' : 'units'} updated.` : property.name,
+      }),
+    });
+  });
+}
+
+/** Create more units of an existing variant. */
+export async function openVariantUnitsForm({ property, variant, onSaved }) {
+  const buildings = await repo.listBuildingsForProperty(property.id);
+  const dialog = openModal({
+    title: `Add units: ${variant.name}`,
+    subtitle: `${property.name} · ${variantPrice(variant)}`,
+    body: html`
+      <form class="form" id="variant-units-form" novalidate>
+        ${formErrorBanner()}
+        <div class="form-grid form-grid--3">
+          ${field({ name: 'count', label: 'Number of units', control: html`<input class="input num" name="count" type="number" min="1" max="200" value="1" inputmode="numeric" autofocus>` })}
+          ${placementFields(buildings, { buildingId: buildings[0]?.id || '', floorId: buildings[0]?.floors[0]?.id || '' })}
+        </div>
+        <p class="meta">Units are numbered automatically and copy the variant’s specification, price and photos. All start vacant.</p>
+        ${demoNotice()}
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="variant-units-form" data-submit>Create units</button>`,
+  });
+  const form = $('#variant-units-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  const floorRule = bindPlacement(form, buildings);
+  const validate = bindValidation(form, { count: rules.number('Units', { min: 1, max: 200, integer: true, optional: false }), floorId: floorRule });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    save(form, submit, () => repo.createUnitsFromVariant(variant.id, { count: form.elements.count.value, ...placementOf(form) }), {
+      dialog, onSaved,
+      success: (r) => ({ title: `${r.unitsCreated} ${r.unitsCreated === 1 ? 'unit' : 'units'} created`, text: `${variant.name} · ${property.name}` }),
     });
   });
 }
@@ -321,6 +560,7 @@ const ARCHIVE = {
   building: { noun: 'building', run: repo.archiveBuilding, restore: repo.restoreBuilding },
   floor: { noun: 'floor', run: repo.archiveFloor, restore: repo.restoreFloor },
   unit: { noun: 'unit', run: repo.archiveUnit, restore: repo.restoreUnit },
+  variant: { noun: 'variant', run: repo.archiveVariant, restore: repo.restoreVariant },
 };
 
 /**
@@ -343,6 +583,7 @@ export async function archiveWithConfirm(kind, id, name, { onDone } = {}) {
     building: `Its floors${check.units ? ` and ${check.units} vacant ${check.units === 1 ? 'unit' : 'units'}` : ''} are archived with it. Restoring the building brings them back.`,
     floor: `${check.units ? `Its ${check.units} vacant ${check.units === 1 ? 'unit is' : 'units are'} archived with it. ` : ''}Restoring the floor brings ${check.units ? 'them' : 'it'} back.`,
     unit: 'It no longer appears in availability, structure or reports. You can restore it from the property’s archive.',
+    variant: 'It is no longer offered for new units. Units already created from it keep their details. You can restore it from the Variants tab.',
   }[kind];
   const ok = await confirmDialog({ title: `Archive ${name}?`, text: cascade, confirmLabel: `Archive ${spec.noun}`, tone: 'danger' });
   if (!ok) return false;

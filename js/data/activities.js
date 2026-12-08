@@ -6,6 +6,14 @@
 
 export const extraActivitySpecs = [
   {
+    id: 'act-g29-insp-wnt', type: 'inspection', propertyId: 'prop-g29-wentworth-place', hoursAgo: 20,
+    title: 'Routine inspection completed', detail: 'Common areas, lift and fire systems checked. No issues noted.',
+  },
+  {
+    id: 'act-g29-doc-acc', type: 'document', propertyId: 'prop-g29-acacia-court', hoursAgo: 44,
+    title: 'Management agreement renewed', detail: 'Landlord agreement recorded for another 12 months.',
+  },
+  {
     id: 'act-insp-arv', type: 'inspection', propertyId: 'prop-airport-villa', hoursAgo: 26,
     title: 'Routine inspection completed', detail: 'No issues noted. Next inspection due in 90 days.',
   },

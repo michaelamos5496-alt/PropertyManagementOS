@@ -9,8 +9,14 @@ Company → Properties → Buildings → Floors → Rooms/Units → Tenants, lea
 ```
 
 **Current release: Phase 2, Property Portfolio, Buildings, Floors & Rooms**
-(built on Phase 1, Foundation & Design System). All records are fictional
-**demonstration data**, shown in GHS with Ghanaian localities. No backend is
+(built on Phase 1, Foundation & Design System).
+
+**First client: G29 Property Consults Limited** ([g29.vercel.app](https://g29.vercel.app)).
+EstateOS opens on G29, in **US dollars**, with the 16 rental listings from its
+website: names, unit types, published prices and photos (supplied by the
+client). Units, occupancy, tenants, leases, payments and maintenance for G29
+are **demonstration data**, as are the two sample organisations (Meridian
+and Coastline, in GHS) that you can switch to from the account menu. No backend is
 connected yet: what you add or change is saved in **this browser's local
 storage** so it survives a refresh, but it stays on this device and is not
 backed up, shared or secured. Settings → *Reset demonstration data* starts over.
@@ -63,6 +69,7 @@ create individual rooms or units, and inspect everything about them.
 | **Archive / restore** | Properties, buildings, floors and units. Anything with a let unit cannot be archived (the menu explains why). Archiving a building or floor archives what is inside it; restoring brings it all back. Confirmation before every archive. |
 | **Property workspace** | Tabs: Overview, **Details**, **Structure**, **Rooms & units**, Tenants, Leases, Rent & payments, **Documents**, **Activity**, Maintenance. Tab, filters and archive view survive refreshes. |
 | **Buildings & floors** | Create, edit and archive buildings (with N empty floors); create floors with an optional batch of numbered units; edit floors and **move them to another building** (their units follow); restore from the archive. |
+| **Variants** | The unit types a property offers, e.g. *3-bedroom apartment*: category, bedrooms, bathrooms (halves allowed), size, furnishing, amenities, photos and an asking price or published range (*from – up to*, or *price on request*), with daily short-stay rates as well. A Variants tab shows each one with occupancy; you can create units from a variant in bulk on a floor or directly under the property, apply edits to its vacant units, and archive it (its units stay as they are). New properties start from a list of variants with counts, and floors and units can be created from a variant. Property cards and the overview show the price range. |
 | **Rooms & units** | Create, edit and archive. Number, category (incl. self-contained and chamber & hall), placement on a floor **or directly under the property**, bedrooms, bathrooms, size, furnishing, amenities, description, rent amount and **frequency** (monthly → yearly, normalised to a monthly figure for totals), availability (vacant / reserved / under maintenance; *occupied* comes from a lease), up to six photos. |
 | **Room / unit workspace** | `#/properties/:id/units/:unitId`: photo gallery, rent and facts, placement, tenancy and lease, recent rent, maintenance and history; previous / next unit on the same floor. |
 | **Persistence** | Demo data is saved to localStorage after every change and dates stay relative to today on later visits. If storage is full or blocked, the app says so. |
@@ -101,7 +108,7 @@ these, it says they arrive in a later phase.
 estate-os/
 ├── index.html                 App shell (sidebar, topbar, view, dock)
 ├── assets/
-│   ├── images/                Hero artwork (SVG), property + interior photos (Pexels, see CREDITS.md)
+│   ├── images/                Hero artwork (SVG), property + interior photos (Pexels), clients/g29 (client photos); see CREDITS.md
 │   └── icons/                 Favicon
 ├── css/
 │   ├── tokens.css             Design tokens: colour, type, spacing, depth, motion
@@ -117,7 +124,7 @@ estate-os/
 │   ├── router.js              Hash router with params, query and lazy pages
 │   ├── config.js              App config (data source, grace period…)
 │   ├── navigation.js          Single nav definition (sidebar, search, active state)
-│   ├── data/                  DEMONSTRATION DATA, seeded generator, catalog.js (vocabularies, photo library)
+│   ├── data/                  DEMONSTRATION DATA, seeded generator, catalog.js (vocabularies, photo library), clients/g29.js (G29 listings)
 │   ├── services/
 │   │   ├── repository.js      The only data API the UI uses (async); re-exports portfolioService
 │   │   ├── portfolioService.js Properties, buildings, floors, units, documents: reads, writes, rules

@@ -14,7 +14,7 @@
  */
 
 import { organisations, currentUser } from './organisations.js';
-import { propertySpecs, UNIT_TYPES } from './properties.js';
+import { propertySpecs, UNIT_TYPES, PROPERTY_TYPES } from './properties.js';
 import { firstNames, lastNames, companyNames, paymentMethods, phonePrefixes } from './people.js';
 import { maintenanceSpecs } from './maintenance.js';
 import { documentTemplates } from './documents.js';
@@ -153,6 +153,79 @@ function unitDetails(unitId, type) {
 }
 
 /* ---------------------------------------------------------------------- */
+/* Variants                                                                */
+/* ---------------------------------------------------------------------- */
+
+/** A variant record from a spec entry (clients/*.js). */
+function variantRecord(spec, v, today) {
+  const unitType = v.unitType || PROPERTY_TYPES[spec.type]?.defaultUnit || 'apartment';
+  return {
+    id: `var-${spec.code}-${v.key}`.toLowerCase(),
+    organisationId: spec.organisationId,
+    propertyId: spec.id,
+    name: v.name,
+    unitType,
+    bedrooms: v.bedrooms ?? null,
+    bathrooms: v.bathrooms ?? null,
+    sizeSqm: v.sizeSqm ?? null,
+    rent: v.rent ?? null,
+    rentMax: v.rentMax ?? null,
+    rentFrequency: v.rentFrequency || 'monthly',
+    furnishing: v.furnishing || 'unfurnished',
+    amenities: [...(v.amenities || [])],
+    images: [...(v.images || [])],
+    description: v.description || '',
+    source: spec.source || null,
+    createdAt: iso(addDays(today, -400)),
+    archivedAt: null,
+  };
+}
+
+const VARIANT_NAMES = {
+  apartment: (b) => (b === 0 ? 'Studio apartment' : `${b}-bedroom apartment`),
+  house: (b) => (b ? `${b}-bedroom house` : 'House'),
+};
+
+/**
+ * For the sample portfolios: one variant per unit type and bedroom count,
+ * priced from the cheapest to the dearest unit it covers.
+ */
+function deriveVariants(db, spec, units, today) {
+  const groups = new Map();
+  for (const u of units) {
+    const key = `${u.type}-${u.bedrooms ?? 'x'}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(u);
+  }
+  const median = (list) => {
+    const s = list.filter((n) => n != null).sort((a, b) => a - b);
+    return s.length ? s[Math.floor(s.length / 2)] : null;
+  };
+  for (const [key, list] of groups) {
+    const first = list[0];
+    const rents = list.map((u) => u.rent);
+    const min = Math.min(...rents);
+    const max = Math.max(...rents);
+    const named = VARIANT_NAMES[first.type]?.(first.bedrooms);
+    const variant = variantRecord(spec, {
+      key,
+      name: named || UNIT_TYPES[first.type]?.label || 'Unit',
+      unitType: first.type,
+      bedrooms: first.bedrooms,
+      bathrooms: median(list.map((u) => u.bathrooms)),
+      sizeSqm: median(list.map((u) => u.sizeSqm)),
+      rent: min,
+      rentMax: max > min ? max : null,
+      furnishing: first.furnishing,
+      amenities: first.amenities,
+      images: first.images,
+    }, today);
+    db.variants.push(variant);
+    list.forEach((u) => { u.variantId = variant.id; });
+  }
+}
+
+/* ---------------------------------------------------------------------- */
 /* Generator                                                               */
 /* ---------------------------------------------------------------------- */
 
@@ -165,6 +238,7 @@ export function generateDemoDatabase(now = new Date()) {
     properties: [],
     buildings: [],
     floors: [],
+    variants: [],
     units: [],
     tenants: [],
     leases: [],
@@ -210,12 +284,57 @@ export function generateDemoDatabase(now = new Date()) {
       ownerEmail: spec.ownerEmail || '',
       managementFeePct: spec.managementFeePct ?? null,
       parkingSpaces: spec.parkingSpaces ?? null,
+      imageIsStock: Boolean(spec.imageIsStock),
+      source: spec.source || null,
       archivedAt: null,
     });
 
+    /* ---- Variants (unit types offered by the property) ---- */
+    const variantByKey = new Map();
+    for (const v of spec.variants || []) {
+      const variant = variantRecord(spec, v, today);
+      variantByKey.set(v.key, variant);
+      db.variants.push(variant);
+    }
+
     /* ---- Physical hierarchy ---- */
     const propertyUnits = [];
-    for (const b of spec.buildings) {
+    const makeUnit = ({ label, type, buildingId = null, floorId = null, variantKey = null }) => {
+      const unitId = `unit-${spec.code}-${label}`.toLowerCase();
+      const variant = variantKey ? variantByKey.get(variantKey) : null;
+      let unit;
+      if (variant) {
+        const demoRent = variant.rent == null ? spec.demoRent?.[variantKey] ?? 0 : null;
+        unit = {
+          id: unitId, organisationId: spec.organisationId, propertyId: spec.id, buildingId, floorId, label,
+          type: variant.unitType,
+          bedrooms: variant.bedrooms, bathrooms: variant.bathrooms, sizeSqm: variant.sizeSqm,
+          rent: demoRent ?? (variant.rentMax ? roundTo(between(rng, variant.rent, variant.rentMax), 50) : variant.rent),
+          status: 'vacant', tenantId: null, leaseId: null,
+          ...unitDetails(unitId, variant.unitType),
+          rentFrequency: variant.rentFrequency,
+          furnishing: variant.furnishing,
+          amenities: [...variant.amenities],
+          images: variant.images.length ? [...variant.images] : unitDetails(unitId, variant.unitType).images,
+          description: demoRent != null ? 'Rent shown is a demonstration figure: the published price for this unit type is on application.' : '',
+          variantId: variant.id,
+        };
+      } else {
+        const [min, max] = spec.rentRange[type];
+        unit = {
+          id: unitId, organisationId: spec.organisationId, propertyId: spec.id, buildingId, floorId, label, type,
+          ...unitAttributes(rng, type, spec),
+          rent: roundTo(between(rng, min, max), 50),
+          status: 'vacant', tenantId: null, leaseId: null,
+          ...unitDetails(unitId, type),
+          variantId: null,
+        };
+      }
+      propertyUnits.push(unit);
+      db.units.push(unit);
+    };
+
+    for (const b of spec.buildings || []) {
       const buildingId = `bld-${spec.code}-${b.code}`.toLowerCase();
       db.buildings.push({ id: buildingId, organisationId: spec.organisationId, propertyId: spec.id, code: b.code, name: b.name, description: '', archivedAt: null, archivedWith: null });
 
@@ -224,29 +343,24 @@ export function generateDemoDatabase(now = new Date()) {
         db.floors.push({ id: floorId, organisationId: spec.organisationId, buildingId, propertyId: spec.id, level: f.level, name: floorName(f.level, b.floors.length), archivedAt: null, archivedWith: null });
 
         for (let i = 0; i < f.count; i += 1) {
-          const label = unitLabel(b, f, i);
-          const [min, max] = spec.rentRange[f.unitType];
-          const unitId = `unit-${spec.code}-${label}`.toLowerCase();
-          const unit = {
-            id: unitId,
-            organisationId: spec.organisationId,
-            propertyId: spec.id,
-            buildingId,
-            floorId,
-            label,
-            type: f.unitType,
-            ...unitAttributes(rng, f.unitType, spec),
-            rent: roundTo(between(rng, min, max), 50),
-            status: 'vacant',
-            tenantId: null,
-            leaseId: null,
-            ...unitDetails(unitId, f.unitType),
-          };
-          propertyUnits.push(unit);
-          db.units.push(unit);
+          const variantKey = f.variants ? f.variants[i % f.variants.length] : null;
+          makeUnit({ label: unitLabel(b, f, i), type: f.unitType, buildingId, floorId, variantKey });
         }
       }
     }
+
+    // Units placed directly under the property (no building or floor).
+    const directSeq = {};
+    for (const group of spec.direct || []) {
+      for (let i = 0; i < group.count; i += 1) {
+        directSeq[group.prefix] = (directSeq[group.prefix] || 0) + 1;
+        const label = group.labels?.[i] || `${group.prefix}-${String(directSeq[group.prefix]).padStart(2, '0')}`;
+        makeUnit({ label, type: variantByKey.get(group.variant)?.unitType, variantKey: group.variant });
+      }
+    }
+
+    // Sample portfolios declare no variants: derive them from the units.
+    if (!spec.variants) deriveVariants(db, spec, propertyUnits, today);
 
     /* ---- Occupancy ---- */
     const tickets = maintenanceSpecs.filter((m) => m.propertyId === spec.id && m.unitLabel);

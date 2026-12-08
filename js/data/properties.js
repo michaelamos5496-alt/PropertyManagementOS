@@ -6,8 +6,12 @@
  * js/data/generate.js expands these into concrete unit records, and derives
  * tenants, leases, rent charges and payments that are consistent with them.
  *
- * All names and addresses are fictional, using real Ghanaian localities.
+ * Sample organisations (Meridian, Coastline): names and addresses are
+ * fictional, using real Ghanaian localities. The first client's portfolio
+ * lives in ./clients/ and is mostly taken from its public listings.
  */
+
+import { g29Specs } from './clients/g29.js';
 
 /** Helper: a floor with `count` units of one type. */
 const floor = (level, count, unitType, extra = {}) => ({ level, count, unitType, ...extra });
@@ -15,6 +19,9 @@ const floor = (level, count, unitType, extra = {}) => ({ level, count, unitType,
 export { UNIT_TYPES, PROPERTY_TYPES } from './catalog.js';
 
 export const propertySpecs = [
+  /* ---------------- G29 Property Consults (first client; see clients/g29.js) ---------------- */
+  ...g29Specs,
+
   /* ---------------- Meridian Estates Ltd ---------------- */
   {
     id: 'prop-cantonments-court',

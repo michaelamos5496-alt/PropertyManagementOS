@@ -3,7 +3,7 @@
  */
 
 import { html, mount, $, delegate, createCleanup } from '../utils/dom.js';
-import { money, monthYear, dateShort, time, pluralize } from '../utils/format.js';
+import { money, monthYear, dateShort, time, pluralize, currency } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, emptyState, statusBadge, CHARGE_STATUS } from '../components/ui.js';
@@ -89,7 +89,7 @@ export default async function paymentsPage(ctx) {
     html: html`
       <section class="page-head">
         <div>
-          <p class="page-head__meta">Rent is due on the 1st · overdue after a 5-day grace period · GHS</p>
+          <p class="page-head__meta">Rent is due on the 1st · overdue after a 5-day grace period · ${currency().code}</p>
           <h1 class="display page-head__title">Payments</h1>
           <p class="page-head__lede">Rent charges, balances and payments received by Mobile Money, bank transfer and cheque.</p>
         </div>

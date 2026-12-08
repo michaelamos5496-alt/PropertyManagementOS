@@ -1,22 +1,41 @@
 /**
- * Formatting helpers. All money is GHS (Ghana cedi); locale en-GH.
+ * Formatting helpers. Locale en-GH.
+ *
+ * Money is shown in the active organisation's currency: GHS (Ghana cedi) by
+ * default, or USD for clients that quote in dollars, as many Accra
+ * landlords do. js/app.js calls setCurrency() whenever the organisation
+ * changes. Amounts are never converted: each organisation's figures are
+ * stored and shown in its own currency.
  */
 
 const LOCALE = 'en-GH';
-const CURRENCY = 'GHS';
 
-const currencyFmt = new Intl.NumberFormat(LOCALE, {
-  style: 'currency',
-  currency: CURRENCY,
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+export const CURRENCIES = {
+  GHS: { code: 'GHS', symbol: 'GH₵', name: 'Ghana cedi' },
+  USD: { code: 'USD', symbol: 'US$', name: 'US dollar' },
+};
 
-const currencyWholeFmt = new Intl.NumberFormat(LOCALE, {
-  style: 'currency',
-  currency: CURRENCY,
-  maximumFractionDigits: 0,
-});
+let active = CURRENCIES.GHS;
+let currencyFmt;
+let currencyWholeFmt;
+
+function build() {
+  // Intl prints "US$" for USD in en-GH, which keeps it distinct from cedis.
+  currencyFmt = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: active.code, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  currencyWholeFmt = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: active.code, maximumFractionDigits: 0 });
+}
+build();
+
+/** Switch the currency used by money(). Unknown codes fall back to GHS. */
+export function setCurrency(code) {
+  const next = CURRENCIES[code] || CURRENCIES.GHS;
+  if (next === active) return;
+  active = next;
+  build();
+}
+
+/** { code, symbol, name } of the active currency, e.g. for form labels. */
+export const currency = () => active;
 
 const compactFmt = new Intl.NumberFormat(LOCALE, {
   notation: 'compact',
@@ -25,7 +44,7 @@ const compactFmt = new Intl.NumberFormat(LOCALE, {
 
 const numberFmt = new Intl.NumberFormat(LOCALE);
 
-/** GH₵12,450.00 */
+/** GH₵12,450.00 or US$2,500.00 */
 export function money(value, { whole = false } = {}) {
   const n = Number(value) || 0;
   return (whole ? currencyWholeFmt : currencyFmt).format(n);
@@ -35,7 +54,7 @@ export function money(value, { whole = false } = {}) {
 export function moneyCompact(value) {
   const n = Number(value) || 0;
   if (Math.abs(n) < 10000) return money(n, { whole: true });
-  return `GH₵${compactFmt.format(n)}`;
+  return `${active.symbol}${compactFmt.format(n)}`;
 }
 
 export function number(value) {

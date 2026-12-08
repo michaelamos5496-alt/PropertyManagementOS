@@ -15,6 +15,7 @@ applied anywhere and will be reviewed before the Supabase phase begins.
 ```
 organisations ─┬─ organisation_members (user ↔ organisation, role)
                └─ properties ─ buildings ─ floors ─ units
+                      └─ unit_variants ──── (variant_id) ┘
                                                      │
                          tenants ── leases ──────────┘
                                       │
@@ -37,8 +38,18 @@ organisations ─┬─ organisation_members (user ↔ organisation, role)
   marks children archived together with a building or floor so restoring the
   parent restores them. Uniqueness (unit labels, floor levels, building codes)
   applies to live records only (partial unique indexes).
-- **Rent frequency.** `units.rent` is per `rent_frequency` period; reports
+- **Rent frequency.** `units.rent` is per `rent_frequency` period (`daily`
+  for short stays, `monthly`, `quarterly`, `biannual` or `annual`); reports
   normalise to a monthly figure.
+- **Variants.** `unit_variants` are the unit types a property offers: a
+  specification (type, beds, baths in halves, size, furnishing, amenities,
+  photos) and an asking price, or a published range (`rent`–`rent_max`).
+  A null `rent` means the price is on request. Units created from a variant copy its details
+  and keep `variant_id`; a unit can still be edited on its own. Archiving
+  a variant does not change its units.
+- **Currency.** Amounts are stored in the organisation's `currency`
+  (GHS by default; the first client, G29, uses USD). The UI formats amounts with
+  the currency of whichever organisation is open.
 
 ## Moving from demo data to Supabase
 

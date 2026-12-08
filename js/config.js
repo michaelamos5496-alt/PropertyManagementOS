@@ -8,7 +8,7 @@
 
 export const config = Object.freeze({
   appName: 'EstateOS',
-  version: '0.2.0',
+  version: '0.2.1',
   phase: 'Phase 2 — Property portfolio & structure',
 
   /**

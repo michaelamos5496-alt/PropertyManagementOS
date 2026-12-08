@@ -7,6 +7,7 @@
  */
 
 import { $, html, mount, prefersReducedMotion } from './utils/dom.js';
+import { setCurrency } from './utils/format.js';
 import { store } from './utils/store.js';
 import { createRouter } from './router.js';
 import { activeNavId } from './navigation.js';
@@ -128,10 +129,22 @@ async function refreshChrome() {
   topbar.render();
 }
 
-function switchOrganisation(orgId) {
+/** Money is shown in the organisation's own currency (GHS or USD). */
+function applyOrganisation(orgId) {
   const org = session.organisations.find((o) => o.id === orgId);
+  setCurrency(org?.currency);
+  appEl.dataset.currency = org?.currency || 'GHS';
+  return org;
+}
+
+function switchOrganisation(orgId) {
   store.set({ organisationId: orgId });
-  toast({ title: `Switched to ${org.name}`, text: 'Showing this organisation’s demonstration portfolio.', tone: 'success' });
+  const org = applyOrganisation(orgId);
+  toast({
+    title: `Switched to ${org.name}`,
+    text: org.client ? `Portfolio from ${org.shortName}’s listings, in ${org.currency}. Units, tenants and payments are demonstration data.` : 'Showing this sample organisation’s demonstration portfolio.',
+    tone: 'success',
+  });
   refreshChrome();
   if (current?.path?.startsWith('/properties/')) router.navigate('#/properties');
   else router.reload();
@@ -294,7 +307,10 @@ mqMobile.addEventListener('change', () => {
 async function boot() {
   session = await repo.getSession();
   const saved = store.get().organisationId;
-  if (!session.organisations.some((o) => o.id === saved)) store.set({ organisationId: session.organisations[0].id });
+  // Open the first client (G29) when the data is new, e.g. after an upgrade.
+  const fresh = (await repo.getDataStatus()).generated;
+  if (fresh || !session.organisations.some((o) => o.id === saved)) store.set({ organisationId: session.organisations[0].id });
+  applyOrganisation(store.get().organisationId);
   applyShellState();
   await refreshChrome();
   router.start();

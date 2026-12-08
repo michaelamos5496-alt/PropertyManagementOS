@@ -21,12 +21,14 @@ import { toast } from '../components/toast.js';
 import { openActionMenu } from '../components/actionMenu.js';
 import {
   openBuildingForm, openFloorForm, openUnitForm, openDocumentForm, archiveWithConfirm, restoreArchived,
+  openVariantForm, openVariantUnitsForm, variantPrice,
 } from '../components/structureForms.js';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'details', label: 'Details' },
   { id: 'structure', label: 'Structure' },
+  { id: 'variants', label: 'Variants' },
   { id: 'units', label: 'Rooms & units' },
   { id: 'tenants', label: 'Tenants' },
   { id: 'leases', label: 'Leases' },
@@ -87,7 +89,8 @@ function overviewTab(p) {
         ${cardHead('At a glance', html`<button class="btn btn--ghost btn--sm" type="button" data-tab-link="details">All details ${icon('arrowRight', 14)}</button>`)}
         ${p.description ? html`<p class="muted" style="margin-bottom:16px">${p.description}</p>` : ''}
         <dl class="kv">
-          <dt>Address</dt><dd>${p.address}, ${p.area}</dd>
+          <dt>Address</dt><dd>${[p.address, p.area].filter(Boolean).join(', ')}</dd>
+          ${p.stats.priceRange ? html`<dt>Rent</dt><dd>${priceRangeText(p.stats.priceRange)} · <button class="link-btn" type="button" data-tab-link="variants">${pluralize(p.stats.variants, 'variant')}</button></dd>` : ''}
           <dt>City &amp; region</dt><dd>${p.city}, ${p.region} Region</dd>
           ${p.gps ? html`<dt>Digital address</dt><dd class="num">${p.gps}</dd>` : ''}
           <dt>Property type</dt><dd>${p.typeLabel}</dd>
@@ -325,6 +328,81 @@ function structureTab(p, { showArchived }) {
 }
 
 /* ---------------------------------------------------------------------- */
+/* Variants                                                                */
+/* ---------------------------------------------------------------------- */
+
+const priceRangeText = (r) => `${money(r.min, { whole: true })}${r.max > r.min ? ` – ${money(r.max, { whole: true })}` : ''} a ${r.per}`;
+
+const variantSpecs = (v) => [
+  v.bedrooms === 0 ? 'Studio' : v.bedrooms ? `${v.bedrooms} bed` : '',
+  v.bathrooms != null ? `${v.bathrooms} bath` : '',
+  v.sizeSqm ? `${v.sizeSqm} m²` : '',
+].filter(Boolean).join(' · ');
+
+function variantCard(p, v) {
+  const editable = !p.archived;
+  const rate = v.units ? v.occupied / v.units : 0;
+  return html`
+    <article class="card variant-card">
+      <div class="variant-card__media">
+        ${v.images[0] ? html`<img src="${v.images[0]}" alt="" loading="lazy" width="480" height="300">` : html`<span class="variant-card__placeholder">${icon('image', 22)}</span>`}
+        <span class="glass-tag variant-card__type">${v.typeLabel}</span>
+      </div>
+      <div class="variant-card__body">
+        <div class="variant-card__head">
+          <div class="grow" style="min-width:0">
+            <h3 class="h3 truncate">${v.name}</h3>
+            <p class="meta">${variantSpecs(v) || 'Specification not recorded'}${v.furnishingLabel ? ` · ${v.furnishingLabel}` : ''}</p>
+          </div>
+          ${editable ? menuButton('data-variant-menu', v.id, `Actions for ${v.name}`) : ''}
+        </div>
+        <p class="variant-card__price ${v.priced ? 'num' : 'subtle'}">${variantPrice(v)}</p>
+        <div class="variant-card__units">
+          ${v.units ? html`
+            <div class="row gap-3"><div class="grow">${meter(rate, { label: `${v.name} occupancy` })}</div><span class="num meta">${v.occupied}/${v.units} let</span></div>
+            <button class="link-btn meta" type="button" data-variant-filter="${v.name}">${pluralize(v.units, 'unit')} · ${v.vacant} vacant</button>`
+          : html`<p class="meta">No units yet.</p>`}
+        </div>
+        ${v.amenities.length ? html`<div class="chip-row">${v.amenities.slice(0, 4).map((a) => html`<span class="chip">${a}</span>`)}${v.amenities.length > 4 ? html`<span class="chip chip--more">+${v.amenities.length - 4}</span>` : ''}</div>` : ''}
+        ${editable ? html`<button class="btn btn--secondary btn--sm variant-card__add" type="button" data-variant-units="${v.id}">${icon('plus', 14)} Create units</button>` : ''}
+      </div>
+    </article>`;
+}
+
+function variantsTab(p) {
+  const editable = !p.archived;
+  const linked = p.units.filter((u) => u.variantId).length;
+  return html`
+    <div class="toolbar">
+      <p class="meta" style="max-width:60ch">Variants are the kinds of unit this property offers, with their specification and price. Units created from a variant copy its details${p.units.length ? `: ${linked} of ${pluralize(p.units.length, 'unit')} are linked to one` : ''}.</p>
+      ${editable ? html`<button class="btn btn--primary btn--sm ml-auto" type="button" data-action="add-variant">${icon('plus', 14)} Add variant</button>` : ''}
+    </div>
+    ${p.variants.length ? html`
+      <div class="variant-grid" data-swipe data-swipe-label="Variants">
+        ${p.variants.map((v) => variantCard(p, v))}
+        ${editable ? html`<button class="variant-card variant-card--add" type="button" data-action="add-variant">${icon('plus', 20)}<span>Add a variant</span><small class="meta">e.g. Studio, 2-bedroom, Penthouse</small></button>` : ''}
+      </div>`
+    : html`<div class="card">${emptyState({
+      iconName: 'layers',
+      title: 'No variants yet',
+      text: 'Describe the kinds of unit this property offers, such as “Studio” or “3-bedroom apartment”, with their price. Then create units from them in one step.',
+      action: editable ? html`<button class="btn btn--primary" type="button" data-action="add-variant">${icon('plus', 15)} Add a variant</button>` : '',
+    })}</div>`}
+    ${p.archivedVariants.length ? html`
+      <article class="card card--archive" style="margin-top:var(--space-4)">
+        ${cardHead(`Archived variants (${p.archivedVariants.length})`)}
+        <div class="list">
+          ${p.archivedVariants.map((v) => html`
+            <div class="list-row">
+              <span class="list-row__icon">${icon('layers', 16)}</span>
+              <span class="list-row__body"><span class="list-row__title" style="display:block">${v.name}</span><span class="list-row__sub" style="display:block">${variantPrice(v)} · archived ${timeAgo(v.archivedAt)}${v.units ? ` · ${pluralize(v.units, 'unit')} still linked` : ''}</span></span>
+              ${editable ? html`<button class="btn btn--secondary btn--sm" type="button" data-restore="variant" data-id="${v.id}" data-name="${v.name}">${icon('restore', 14)} Restore</button>` : ''}
+            </div>`)}
+        </div>
+      </article>` : ''}`;
+}
+
+/* ---------------------------------------------------------------------- */
 /* Units table                                                             */
 /* ---------------------------------------------------------------------- */
 
@@ -332,7 +410,7 @@ function unitsTable(p, filter, q) {
   const needle = q.trim().toLowerCase();
   const rows = p.units
     .filter((u) => filter === 'all' || u.status === filter)
-    .filter((u) => !needle || `${u.label} ${u.typeLabel} ${u.placement} ${u.tenantName || ''}`.toLowerCase().includes(needle));
+    .filter((u) => !needle || `${u.label} ${u.typeLabel} ${u.variantName || ''} ${u.placement} ${u.tenantName || ''}`.toLowerCase().includes(needle));
   return html`
     <div class="toolbar">
       <label class="input-icon" style="flex:1 1 220px;max-width:300px">
@@ -362,7 +440,7 @@ function unitsTable(p, filter, q) {
                     </div>
                   </td>
                   <td>${u.placement}</td>
-                  <td>${u.typeLabel}${unitSpec(u) ? html`<span class="table__sub">${unitSpec(u)}</span>` : ''}</td>
+                  <td>${u.variantName || u.typeLabel}${unitSpec(u) ? html`<span class="table__sub">${u.variantName ? `${u.typeLabel} · ` : ''}${unitSpec(u)}</span>` : ''}</td>
                   <td class="is-num">${u.sizeSqm ? `${u.sizeSqm} m²` : '—'}</td>
                   <td class="is-num">${money(u.rent, { whole: true })}<span class="table__sub">${u.frequencyLabel.toLowerCase()}</span></td>
                   <td>${statusBadge(UNIT_STATUS, u.status)}</td>
@@ -581,6 +659,7 @@ export default async function propertyDetailPage(ctx) {
     switch (state.tab) {
       case 'details': return detailsTab(p);
       case 'structure': return structureTab(p, state);
+      case 'variants': return variantsTab(p, state);
       case 'units': return unitsTable(p, state.unitFilter, state.unitQuery);
       case 'tenants': return tenantsTab(p);
       case 'leases': return leasesTab(p);
@@ -594,6 +673,7 @@ export default async function propertyDetailPage(ctx) {
 
   const tabCount = {
     structure: s.buildings + (s.directUnits ? 1 : 0) || null,
+    variants: p.variants.length || null,
     units: p.units.length,
     tenants: p.tenants.length,
     leases: p.leases.length,
@@ -604,9 +684,9 @@ export default async function propertyDetailPage(ctx) {
   const page = html`
     <section class="property-head">
       <div>
-        <p class="page-head__meta">${p.code} · ${p.typeLabel} · Demonstration data</p>
+        <p class="page-head__meta">${p.code} · ${p.typeLabel} · ${p.source ? 'From the client’s listings · units and tenants are demonstration data' : 'Demonstration data'}</p>
         <h1 class="display page-head__title" style="max-width:none">${p.name}</h1>
-        <p class="page-head__lede row gap-2">${icon('pin', 16)} ${p.address}, ${p.area}, ${p.city} · ${p.region}</p>
+        <p class="page-head__lede row gap-2">${icon('pin', 16)} ${[p.address, p.area, p.city].filter(Boolean).join(', ')} · ${p.region}</p>
       </div>
     </section>
 
@@ -648,6 +728,7 @@ export default async function propertyDetailPage(ctx) {
     'add-building': () => openBuildingForm({ property: p }),
     'add-floor': () => openFloorForm({ property: p }),
     'add-unit': () => openUnitForm({ property: p, onSaved: (u) => ctx.navigate(`#/properties/${p.id}/units/${u.id}`) }),
+    'add-variant': () => openVariantForm({ property: p }),
     'add-document': () => openDocumentForm({ property: p }),
     'log-maintenance': () => actions.logMaintenance({ propertyId: p.id }),
     'record-payment': () => actions.recordPayment(p.charges.find((c) => c.balance > 0)?.id),
@@ -685,6 +766,22 @@ export default async function propertyDetailPage(ctx) {
     }, { label: `${f.name} actions` });
   }
 
+  function variantMenu(trigger, id) {
+    const v = p.variants.find((x) => x.id === id);
+    openActionMenu(trigger, [
+      { id: 'units', label: 'Create units from it', icon: 'plus' },
+      { id: 'one', label: 'Add one unit (customise it)', icon: 'door' },
+      { id: 'edit', label: 'Edit variant', icon: 'edit' },
+      'divider',
+      { id: 'archive', label: 'Archive variant', icon: 'archive', danger: true },
+    ], (choice) => {
+      if (choice === 'units') openVariantUnitsForm({ property: p, variant: v });
+      if (choice === 'one') openUnitForm({ property: p, preset: { variantId: id }, onSaved: (u) => ctx.navigate(unitHref(p, u)) });
+      if (choice === 'edit') openVariantForm({ property: p, variant: v });
+      if (choice === 'archive') archiveWithConfirm('variant', id, v.name);
+    }, { label: `${v.name} actions` });
+  }
+
   function unitMenu(trigger, id) {
     const u = p.units.find((x) => x.id === id);
     const let_ = u.status === 'occupied' || u.leaseId;
@@ -716,6 +813,7 @@ export default async function propertyDetailPage(ctx) {
       if (id === 'more') {
         openActionMenu(trigger, [
           { id: 'add-building', label: 'Add a building', icon: 'building' },
+          { id: 'add-variant', label: 'Add a variant', icon: 'layers' },
           { id: 'add-floor', label: 'Add a floor', icon: 'stairs' },
           { id: 'add-document', label: 'Record a document', icon: 'file' },
           'divider',
@@ -788,6 +886,14 @@ export default async function propertyDetailPage(ctx) {
       cleanup.add(delegate(root, 'click', '[data-record]', (_e, el) => actions.recordPayment(el.dataset.record)));
       cleanup.add(delegate(root, 'click', '[data-building-menu]', (_e, el) => buildingMenu(el, el.dataset.buildingMenu)));
       cleanup.add(delegate(root, 'click', '[data-floor-menu]', (_e, el) => floorMenu(el, el.dataset.floorMenu)));
+      cleanup.add(delegate(root, 'click', '[data-variant-menu]', (_e, el) => variantMenu(el, el.dataset.variantMenu)));
+      cleanup.add(delegate(root, 'click', '[data-variant-units]', (_e, el) => openVariantUnitsForm({ property: p, variant: p.variants.find((v) => v.id === el.dataset.variantUnits) })));
+      cleanup.add(delegate(root, 'click', '[data-variant-filter]', (_e, el) => {
+        state.unitFilter = 'all';
+        state.unitQuery = el.dataset.variantFilter;
+        selectTab('units');
+        ctx.setQuery({ uq: state.unitQuery });
+      }));
       cleanup.add(delegate(root, 'click', '[data-unit-menu]', (event, el) => { event.stopPropagation(); unitMenu(el, el.dataset.unitMenu); }));
       cleanup.add(delegate(root, 'click', '[data-add-unit-floor]', (_e, el) => openUnitForm({ property: p, preset: { buildingId: el.dataset.building, floorId: el.dataset.addUnitFloor } })));
       cleanup.add(delegate(root, 'click', '[data-add-unit-direct]', () => openUnitForm({ property: p })));

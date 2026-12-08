@@ -4,7 +4,7 @@
  */
 
 import { html, delegate, createCleanup } from '../utils/dom.js';
-import { number, timeAgo } from '../utils/format.js';
+import { number, timeAgo, currency } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { store } from '../utils/store.js';
 import { config } from '../config.js';
@@ -50,8 +50,12 @@ export default async function settingsPage(ctx) {
             <div class="card__head"><h2 class="card__title">Organisation</h2>${badge(`${org?.plan} plan`, 'accent')}</div>
             <dl class="kv">
               <dt>Name</dt><dd>${org?.name}</dd>
-              <dt>Head office</dt><dd>${org?.city}, Ghana</dd>
-              <dt>Currency</dt><dd>Ghana cedi (GHS, GH₵)</dd>
+              <dt>Head office</dt><dd>${org?.address || `${org?.city}, Ghana`}</dd>
+              ${org?.phone ? html`<dt>Phone</dt><dd>${org.phone}</dd>` : ''}
+              ${org?.email ? html`<dt>Email</dt><dd>${org.email}</dd>` : ''}
+              ${org?.website ? html`<dt>Website</dt><dd><a href="${org.website}" target="_blank" rel="noopener noreferrer">${org.website.replace(/^https?:\/\//, '')}</a></dd>` : ''}
+              <dt>Currency</dt><dd>${currency().name} (${currency().code}, ${currency().symbol})</dd>
+              <dt>Data</dt><dd>${org?.client ? 'Client portfolio from its published listings; units, tenants and payments are demonstration data' : 'Fictional sample organisation'}</dd>
               <dt>Your role</dt><dd>${org?.role}</dd>
               <dt>Signed in as</dt><dd>${session.user.name} · ${session.user.email}</dd>
             </dl>

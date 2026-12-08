@@ -23,7 +23,7 @@ import {
   SETTABLE_UNIT_STATUSES, DEFAULT_PROPERTY_PHOTO, DOCUMENT_CATEGORIES,
 } from '../data/catalog.js';
 import {
-  activePropertiesOf, liveBuildingsOf, liveFloorsOf, liveUnitsOf, describeUnit, describeProperty, enrich, placementOf,
+  activePropertiesOf, liveBuildingsOf, liveFloorsOf, liveUnitsOf, liveVariantsOf, describeUnit, describeProperty, describeVariant, enrich, placementOf,
 } from './relations.js';
 import { occupancyOf, outstandingOf, chargeStatus, chargeBalance, leaseStatus, daysUntil } from './metrics.js';
 
@@ -42,11 +42,11 @@ export class ValidationError extends Error {
 
 const fail = (message, field) => { throw new ValidationError(message, field); };
 const text = (v) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim());
-const optionalNumber = (v, { field, label, min = 0, max = Infinity, integer = false }) => {
+const optionalNumber = (v, { field, label, min = 0, max = Infinity, integer = false, half = false }) => {
   if (v === '' || v === null || v === undefined) return null;
   const n = Number(v);
-  if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isInteger(n))) {
-    fail(`${label} must be ${integer ? 'a whole number' : 'a number'}${Number.isFinite(max) ? ` from ${min} to ${max}` : ` of ${min} or more`}.`, field);
+  if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isInteger(n)) || (half && !Number.isInteger(n * 2))) {
+    fail(`${label} must be ${integer ? 'a whole number' : half ? 'a whole or half number (e.g. 2.5)' : 'a number'}${Number.isFinite(max) ? ` from ${min} to ${max}` : ` of ${min} or more`}.`, field);
   }
   return n;
 };
@@ -160,6 +160,8 @@ export async function getProperty(propertyId) {
   return clone({
     ...describeProperty(property),
     ...structure,
+    variants: liveVariantsOf(propertyId).map(describeVariant).sort((a, b) => (a.bedrooms ?? 99) - (b.bedrooms ?? 99) || a.name.localeCompare(b.name)),
+    archivedVariants: db.variants.filter((v) => v.propertyId === propertyId && v.archivedAt).map(describeVariant),
     units: liveUnitsOf(propertyId).map(describeUnit).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })),
     tenants: db.tenants.filter((t) => t.propertyId === propertyId).map(enrich),
     leases,
@@ -319,7 +321,11 @@ function documentRecord(propertyId, orgId, doc) {
 
 /**
  * Create a property, optionally with its first structure.
- * input.setup: { layout: 'building' | 'direct' | 'empty', buildingName, floors, unitsPerFloor, units, unitType, rent, rentFrequency }
+ * input.setup: { layout: 'building' | 'direct' | 'empty', buildingName, floors }
+ * input.variants: [{ name, unitType, bedrooms, bathrooms, sizeSqm, rent, rentMax, rentFrequency, furnishing, amenities, count }]
+ *   The variants are saved with the property; with a building or direct layout,
+ *   `count` units of each are created (spread over the floors, ground first).
+ * Without variants, setup may instead carry { unitsPerFloor, units, unitType, rent, rentFrequency }.
  * input.documents: [{ name, category, fileType, sizeKb }] (records only)
  */
 export async function createProperty(orgId, input) {
@@ -329,6 +335,7 @@ export async function createProperty(orgId, input) {
 
   const setup = input.setup || { layout: 'empty' };
   const layout = ['building', 'direct', 'empty'].includes(setup.layout) ? setup.layout : 'empty';
+  const usingVariants = Array.isArray(input.variants) && input.variants.length > 0;
   let unitSpec = null;
   if (layout !== 'empty') {
     const unitType = UNIT_TYPES[setup.unitType] ? setup.unitType : PROPERTY_TYPES[fields.type].defaultUnit;
@@ -340,21 +347,56 @@ export async function createProperty(orgId, input) {
       if (!floors) fail('Floors must be a whole number from 1 to 40.', 'floors');
       unitSpec = { floors, perFloor: perFloor ?? 0, unitType, rent, rentFrequency, buildingName: text(setup.buildingName) || 'Main Building' };
     } else {
-      const count = optionalNumber(setup.units, { field: 'units', label: 'Rooms or units', min: 1, max: 200, integer: true });
-      if (!count) fail('Rooms or units must be a whole number from 1 to 200.', 'units');
+      const count = usingVariants ? 0 : optionalNumber(setup.units, { field: 'units', label: 'Rooms or units', min: 1, max: 200, integer: true });
+      if (!count && !usingVariants) fail('Rooms or units must be a whole number from 1 to 200.', 'units');
       unitSpec = { count, unitType, rent, rentFrequency };
     }
   }
   const docs = (Array.isArray(input.documents) ? input.documents : []).slice(0, 10);
+
+  // Variants: validated in full before anything is written.
+  const variantInputs = (Array.isArray(input.variants) ? input.variants : []).slice(0, 12);
+  const variants = variantInputs.map((v, i) => {
+    try {
+      const vf = variantFields({ id: null, name: fields.name }, v);
+      const count = layout === 'empty' ? 0 : unitCount(v);
+      return { fields: vf, count };
+    } catch (error) {
+      if (error instanceof ValidationError) throw new ValidationError(`Variant ${i + 1}: ${error.message}`, `variants.${i}.${error.field}`);
+      throw error;
+    }
+  });
+  const seen = new Set();
+  variants.forEach(({ fields: vf }, i) => {
+    const key = vf.name.toLowerCase();
+    if (seen.has(key)) fail(`Variant ${i + 1}: two variants are called "${vf.name}".`, `variants.${i}.name`);
+    seen.add(key);
+  });
+  const variantUnits = variants.reduce((n, v) => n + v.count, 0);
+  if (variants.length && layout !== 'empty' && !variantUnits) fail('Enter how many units of at least one variant to create, or choose "Start empty".', 'variants.0.count');
+  if (variantUnits > 400) fail('Create at most 400 units at once.', 'variants.0.count');
 
   const id = newId('prop');
   const now = new Date().toISOString();
   db.properties.push({
     id, organisationId: orgId, ...fields, createdAt: now, updatedAt: now, archivedAt: null,
   });
+  const property = db.properties.at(-1);
+  const records = variants.map((v) => ({ variant: addVariantRecord(property, v.fields), count: v.count }));
 
   let created = 0;
-  if (layout === 'building') {
+  if (records.length && layout === 'building') {
+    // Spread the units over the floors, ground floor first, in variant order.
+    const queue = records.flatMap(({ variant, count }) => Array.from({ length: count }, () => variant));
+    const building = addBuildingRecord(property, { name: unitSpec.buildingName, code: 'A' });
+    const perFloor = Math.ceil(queue.length / unitSpec.floors);
+    for (let level = 0; level < unitSpec.floors; level += 1) {
+      const floor = addFloorRecord(building, { level, name: defaultFloorName(level, unitSpec.floors) });
+      for (const variant of queue.splice(0, perFloor)) created += addUnitsToFloor(floor, building, { count: 1, ...unitSpecFromVariant(variant) });
+    }
+  } else if (records.length && layout === 'direct') {
+    for (const { variant, count } of records) created += addUnitsFromVariant(property, variant, { count });
+  } else if (layout === 'building') {
     const building = addBuildingRecord(db.properties.at(-1), { name: unitSpec.buildingName, code: 'A' });
     for (let level = 0; level < unitSpec.floors; level += 1) {
       const floor = addFloorRecord(building, { level, name: defaultFloorName(level, unitSpec.floors) });
@@ -553,19 +595,20 @@ function floorFields(building, input, existing = null) {
 
 const levelCode = (level) => (level === 0 ? 'G' : level < 0 ? `B${-level}` : String(level));
 
-function addUnitsToFloor(floor, building, { count, unitType, rent, rentFrequency }) {
+/** spec: { unitType, rent, rentFrequency } or a full unit spec from a variant (with `type`). */
+function addUnitsToFloor(floor, building, { count, unitType, ...spec }) {
   const property = byId(db.properties, floor.propertyId);
   let made = 0;
   for (let n = 1; made < count && n < 999; n += 1) {
     const label = `${building.code}-${levelCode(floor.level)}${String(n).padStart(2, '0')}`;
     if (liveUnitsOf(property.id).some((u) => u.label.toLowerCase() === label.toLowerCase())) continue;
-    addUnitRecord(property, { label, type: unitType, rent, rentFrequency, buildingId: building.id, floorId: floor.id });
+    addUnitRecord(property, { type: unitType, ...spec, label, buildingId: building.id, floorId: floor.id });
     made += 1;
   }
   return made;
 }
 
-/** input: { buildingId, level, name?, units?, unitType?, rent?, rentFrequency? } */
+/** input: { buildingId, level, name?, units?, variantId? } or, without a variant, { unitType?, rent?, rentFrequency? } */
 export async function createFloor(input) {
   await latency(200);
   const building = requireLive(byId(db.buildings, input.buildingId), 'Building');
@@ -574,10 +617,12 @@ export async function createFloor(input) {
   const count = optionalNumber(input.units, { field: 'units', label: 'Units to add', min: 0, max: 60, integer: true }) ?? 0;
   const unitType = UNIT_TYPES[input.unitType] ? input.unitType : PROPERTY_TYPES[property.type].defaultUnit;
   const rent = optionalNumber(input.rent, { field: 'rent', label: 'Rent', min: 0, max: 10_000_000 }) ?? 0;
+  const variant = text(input.variantId) ? requireLive(byId(db.variants, text(input.variantId)), 'Variant') : null;
+  if (variant && variant.propertyId !== property.id) fail('Choose a variant of this property.', 'variantId');
   const rentFrequency = RENT_FREQUENCIES[input.rentFrequency] ? input.rentFrequency : 'monthly';
 
   const floor = addFloorRecord(building, fields);
-  const made = count ? addUnitsToFloor(floor, building, { count, unitType, rent, rentFrequency }) : 0;
+  const made = !count ? 0 : addUnitsToFloor(floor, building, variant ? { count, ...unitSpecFromVariant(variant) } : { count, unitType, rent, rentFrequency });
   logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Floor added', detail: `${building.name} · ${floor.name}${made ? ` · ${made} ${made === 1 ? 'unit' : 'units'}` : ''}` });
   commit({ type: 'floor:created', id: floor.id });
   return clone({ ...floor, unitsCreated: made });
@@ -657,6 +702,7 @@ function addUnitRecord(property, input) {
     images: input.images || [],
     description: input.description || '',
     tenantId: null,
+    variantId: input.variantId || null,
     leaseId: null,
     createdAt: new Date().toISOString(),
     archivedAt: null,
@@ -702,13 +748,20 @@ function unitFields(property, input, existing = null) {
   if (existing?.leaseId || existing?.status === 'occupied') status = existing.status; // set by the lease
   else if (!SETTABLE_UNIT_STATUSES.includes(status)) fail('Choose an availability status.', 'status');
 
+  const variantId = text(input.variantId) || null;
+  if (variantId) {
+    const variant = byId(db.variants, variantId);
+    if (!variant || variant.propertyId !== property.id) fail('Choose a variant of this property.', 'variantId');
+    if (variant.archivedAt && variant.id !== existing?.variantId) fail('That variant is archived. Restore it first.', 'variantId');
+  }
   const images = (Array.isArray(input.images) ? input.images : []).slice(0, 6).map((img) => cleanImage(img, 'images')).filter(Boolean);
   return {
     label,
+    variantId,
     type: input.type,
     ...placement(property, input),
     bedrooms: optionalNumber(input.bedrooms, { field: 'bedrooms', label: 'Bedrooms', min: 0, max: 20, integer: true }),
-    bathrooms: optionalNumber(input.bathrooms, { field: 'bathrooms', label: 'Bathrooms', min: 0, max: 20, integer: true }),
+    bathrooms: optionalNumber(input.bathrooms, { field: 'bathrooms', label: 'Bathrooms', min: 0, max: 20, half: true }),
     sizeSqm: optionalNumber(input.sizeSqm, { field: 'sizeSqm', label: 'Size', min: 1, max: 100000 }),
     rent,
     rentFrequency: input.rentFrequency,
@@ -771,6 +824,165 @@ export async function restoreUnit(unitId) {
   logActivity({ organisationId: unit.organisationId, propertyId: unit.propertyId, unitId, type: 'unit', title: 'Unit restored', detail: `Unit ${unit.label} · ${placementOf(unit).placement}` });
   commit({ type: 'unit:restored', id: unitId });
   return clone(describeUnit(unit));
+}
+
+/* ---------------------------------------------------------------------- */
+/* Variants: the unit types a property offers                              */
+/* ---------------------------------------------------------------------- */
+/*
+ * A variant describes one kind of unit in a property ("2-bedroom apartment,
+ * 2.5 baths, from US$1,850 to US$2,300 a month"). Units created from a
+ * variant copy its specification and price, and keep a link to it. Each
+ * unit can still differ afterwards (its own rent, furnishing, photos).
+ */
+
+const MAX_RENT = 10_000_000;
+
+function variantFields(property, input, existing = null) {
+  const name = text(input.name);
+  if (name.length < 2) fail('Name the variant, e.g. "2-bedroom apartment".', 'name');
+  if (name.length > 60) fail('Keep the name under 60 characters.', 'name');
+  if (liveVariantsOf(property.id).some((v) => v.id !== existing?.id && v.name.toLowerCase() === name.toLowerCase())) {
+    fail(`${property.name} already has a variant called "${name}".`, 'name');
+  }
+  if (!UNIT_TYPES[input.unitType]) fail('Choose a category.', 'unitType');
+  const rent = optionalNumber(input.rent, { field: 'rent', label: 'Rent', min: 0, max: MAX_RENT });
+  const rentMax = optionalNumber(input.rentMax, { field: 'rentMax', label: 'Upper rent', min: 0, max: MAX_RENT });
+  if (rentMax !== null && rent === null) fail('Enter the starting rent before an upper rent.', 'rent');
+  if (rentMax !== null && rentMax < rent) fail('The upper rent must be at least the starting rent.', 'rentMax');
+  if (!RENT_FREQUENCIES[input.rentFrequency]) fail('Choose how often rent is charged.', 'rentFrequency');
+  return {
+    name,
+    unitType: input.unitType,
+    bedrooms: optionalNumber(input.bedrooms, { field: 'bedrooms', label: 'Bedrooms', min: 0, max: 20, integer: true }),
+    bathrooms: optionalNumber(input.bathrooms, { field: 'bathrooms', label: 'Bathrooms', min: 0, max: 20, half: true }),
+    sizeSqm: optionalNumber(input.sizeSqm, { field: 'sizeSqm', label: 'Size', min: 1, max: 100000 }),
+    rent,
+    rentMax: rentMax !== null && rentMax > rent ? rentMax : null,
+    rentFrequency: input.rentFrequency,
+    furnishing: FURNISHING[input.furnishing] ? input.furnishing : 'unfurnished',
+    amenities: [...new Set((Array.isArray(input.amenities) ? input.amenities : []).map(text).filter(Boolean))].slice(0, 20),
+    images: (Array.isArray(input.images) ? input.images : []).slice(0, 6).map((img) => cleanImage(img, 'images')).filter(Boolean),
+    description: text(input.description).slice(0, 600),
+  };
+}
+
+function addVariantRecord(property, fields) {
+  const variant = {
+    id: newId('var'), organisationId: property.organisationId, propertyId: property.id,
+    ...fields, source: null, createdAt: new Date().toISOString(), archivedAt: null,
+  };
+  db.variants.push(variant);
+  return variant;
+}
+
+/** What a new unit copies from its variant. Unpriced variants start at 0. */
+const unitSpecFromVariant = (v) => ({
+  type: v.unitType, bedrooms: v.bedrooms, bathrooms: v.bathrooms, sizeSqm: v.sizeSqm,
+  rent: v.rent ?? 0, rentFrequency: v.rentFrequency, furnishing: v.furnishing,
+  amenities: [...v.amenities], images: [...v.images], variantId: v.id,
+});
+
+/**
+ * Create `count` vacant units from a variant, on a floor (buildingId +
+ * floorId) or directly under the property. Returns the number created.
+ */
+function addUnitsFromVariant(property, variant, { count, buildingId = '', floorId = '' }) {
+  if (!count) return 0;
+  const where = placement(property, { buildingId, floorId });
+  if (where.floorId) {
+    const floor = byId(db.floors, where.floorId);
+    return addUnitsToFloor(floor, byId(db.buildings, where.buildingId), { count, ...unitSpecFromVariant(variant) });
+  }
+  for (let i = 0; i < count; i += 1) {
+    addUnitRecord(property, { label: nextDirectLabel(property.id, variant.unitType), ...unitSpecFromVariant(variant) });
+  }
+  return count;
+}
+
+const unitCount = (input) => optionalNumber(input.count, { field: 'count', label: 'Units to create', min: 0, max: 200, integer: true }) ?? 0;
+
+/** Live variants of a property, with unit counts. */
+export async function listVariants(propertyId) {
+  await latency(30);
+  return clone(liveVariantsOf(propertyId).map(describeVariant));
+}
+
+/**
+ * input: variant fields + optional { count, buildingId, floorId } to create
+ * units from it straight away.
+ */
+export async function createVariant(propertyId, input) {
+  await latency(200);
+  const property = requireLive(scopeProperty(propertyId), 'Property');
+  const fields = variantFields(property, input);
+  const count = unitCount(input);
+  if (count) placement(property, input); // validate before writing anything
+  const variant = addVariantRecord(property, fields);
+  const made = addUnitsFromVariant(property, variant, { count, buildingId: input.buildingId, floorId: input.floorId });
+  logActivity({ organisationId: property.organisationId, propertyId, type: 'structure', title: 'Variant added', detail: `${variant.name}${made ? ` · ${made} ${made === 1 ? 'unit' : 'units'} created` : ''}` });
+  commit({ type: 'variant:created', id: variant.id });
+  return clone({ ...describeVariant(variant), unitsCreated: made });
+}
+
+/**
+ * options.applyTo: 'none' (default) or 'vacant': also copy the new
+ * specification and starting rent to this variant's vacant units. Let units
+ * keep their lease terms.
+ */
+export async function updateVariant(variantId, input, { applyTo = 'none' } = {}) {
+  await latency(200);
+  const variant = requireLive(byId(db.variants, variantId), 'Variant');
+  const property = scopeProperty(variant.propertyId);
+  Object.assign(variant, variantFields(property, input, variant), { updatedAt: new Date().toISOString() });
+  let updated = 0;
+  if (applyTo === 'vacant') {
+    db.units.filter((u) => u.variantId === variantId && isLive(u) && u.status === 'vacant' && !u.leaseId).forEach((u) => {
+      const { variantId: _id, ...spec } = unitSpecFromVariant(variant);
+      Object.assign(u, spec, { rent: variant.rent ?? u.rent, updatedAt: new Date().toISOString() });
+      updated += 1;
+    });
+  }
+  logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Variant updated', detail: `${variant.name}${updated ? ` · ${updated} vacant ${updated === 1 ? 'unit' : 'units'} updated` : ''}` });
+  commit({ type: 'variant:updated', id: variantId });
+  return clone({ ...describeVariant(variant), unitsUpdated: updated });
+}
+
+/** input: { count, buildingId?, floorId? } */
+export async function createUnitsFromVariant(variantId, input) {
+  await latency(200);
+  const variant = requireLive(byId(db.variants, variantId), 'Variant');
+  const property = requireLive(scopeProperty(variant.propertyId), 'Property');
+  const count = unitCount(input);
+  if (!count) fail('Create at least one unit.', 'count');
+  const made = addUnitsFromVariant(property, variant, { count, buildingId: input.buildingId, floorId: input.floorId });
+  logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'unit', title: 'Units added from variant', detail: `${made} × ${variant.name}` });
+  commit({ type: 'variant:units', id: variantId });
+  return { unitsCreated: made };
+}
+
+/** Archiving a variant leaves its units as they are; they keep their details. */
+export async function archiveVariant(variantId) {
+  await latency(160);
+  const variant = requireLive(byId(db.variants, variantId), 'Variant');
+  variant.archivedAt = new Date().toISOString();
+  logActivity({ organisationId: variant.organisationId, propertyId: variant.propertyId, type: 'archive', title: 'Variant archived', detail: variant.name });
+  commit({ type: 'variant:archived', id: variantId });
+  return clone(describeVariant(variant));
+}
+
+export async function restoreVariant(variantId) {
+  await latency(140);
+  const variant = byId(db.variants, variantId);
+  if (!variant?.archivedAt) fail('Variant not found in the archive.');
+  const property = requireLive(scopeProperty(variant.propertyId), 'Property');
+  if (liveVariantsOf(property.id).some((v) => v.name.toLowerCase() === variant.name.toLowerCase())) {
+    fail(`Another variant is now called "${variant.name}". Rename it first.`);
+  }
+  variant.archivedAt = null;
+  logActivity({ organisationId: variant.organisationId, propertyId: variant.propertyId, type: 'structure', title: 'Variant restored', detail: variant.name });
+  commit({ type: 'variant:restored', id: variantId });
+  return clone(describeVariant(variant));
 }
 
 /* ---------------------------------------------------------------------- */

@@ -8,7 +8,7 @@
  */
 
 import { html, $ } from '../utils/dom.js';
-import { money, monthYear, isoDate } from '../utils/format.js';
+import { money, monthYear, isoDate, currency } from '../utils/format.js';
 import { openModal } from './modal.js';
 import { toast } from './toast.js';
 import { icon } from './icons.js';
@@ -41,7 +41,7 @@ export async function openRecordPaymentModal({ orgId, chargeId, onRecorded }) {
       <form class="form" id="payment-form" novalidate>
         ${field({ name: 'chargeId', label: 'Rent charge', control: html`<select class="input" name="chargeId">${charges.map(option)}</select>` })}
         <div class="form-grid">
-          ${field({ name: 'amount', label: 'Amount received (GH₵)', control: html`<input class="input num" name="amount" type="number" min="0" step="0.01" inputmode="decimal">` })}
+          ${field({ name: 'amount', label: `Amount received (${currency().symbol})`, control: html`<input class="input num" name="amount" type="number" min="0" step="0.01" inputmode="decimal">` })}
           ${field({ name: 'paidAt', label: 'Date received', control: html`<input class="input" name="paidAt" type="date" value="${isoDate()}" max="${isoDate()}">` })}
           ${field({ name: 'method', label: 'Payment method', control: html`<select class="input" name="method">${METHODS.map((m) => html`<option>${m}</option>`)}</select>` })}
           ${field({ name: 'reference', label: 'Reference (optional)', control: html`<input class="input" name="reference" placeholder="e.g. MoMo transaction ID" autocomplete="off">` })}

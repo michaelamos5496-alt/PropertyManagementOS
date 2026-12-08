@@ -15,7 +15,7 @@ import { generateDemoDatabase } from '../data/generate.js';
 
 const STORAGE_KEY = 'estateos.demo-db';
 /** Bump when the shape of generated data changes, to discard old snapshots. */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4; // 4: unit variants, G29 client portfolio
 const DAY = 86400000;
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -76,10 +76,13 @@ const restored = readSnapshot();
 
 /** The live dataset. Mutated only by the service modules. */
 export const db = restored?.db || generateDemoDatabase(new Date());
+db.variants ||= [];
 
 export const persistence = {
   /** 'restored' | 'fresh' | 'unavailable' | 'error' */
   status: restored ? 'restored' : 'fresh',
+  /** True when this visit generated the data from scratch (first visit, reset or new schema). */
+  generated: !restored,
   savedAt: null,
   lastError: null,
 };

@@ -143,10 +143,12 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
         <div class="popover__label eyebrow">Organisation</div>
         ${session.organisations.map((o) => html`
           <button class="menu-item" type="button" data-org="${o.id}" aria-pressed="${o.id === currentOrg}">
-            <span class="avatar avatar--sm avatar--square" style="--avatar-bg:${o.avatarBg}" aria-hidden="true">${o.shortName.slice(0, 1)}</span>
+            ${o.logo
+              ? html`<span class="avatar avatar--sm avatar--square avatar--logo" style="--avatar-bg:${o.avatarBg}" aria-hidden="true"><img src="${o.logo}" alt=""></span>`
+              : html`<span class="avatar avatar--sm avatar--square" style="--avatar-bg:${o.avatarBg}" aria-hidden="true">${o.shortName.slice(0, 1)}</span>`}
             <span class="grow">
               <span style="display:block">${o.name}</span>
-              <span class="meta">${o.role} · ${o.plan} plan</span>
+              <span class="meta">${o.client ? 'Client' : 'Sample data'} · ${o.role} · ${o.currency}</span>
             </span>
             ${o.id === currentOrg ? html`<span class="menu-item__end">${icon('check', 16)}</span>` : ''}
           </button>`)}

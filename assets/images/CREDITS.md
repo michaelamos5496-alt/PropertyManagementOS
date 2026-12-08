@@ -25,6 +25,16 @@ properties. They do not show the real buildings at those Ghanaian addresses.
 | interiors/office-open.jpg | https://www.pexels.com/photo/2505120/ |
 | interiors/office-desks.jpg | https://www.pexels.com/photo/5483233/ |
 
+## Client photographs: G29 Property Consults
+
+`clients/g29/` holds the photographs and logo from G29 Property Consults
+Limited's own listings (g29.vercel.app), resized for EstateOS. They show the
+client's real properties and belong to the client. They are here for the
+client's own EstateOS workspace only. Confirm usage rights with the client before
+reusing them anywhere else. Two listings with no
+photo of their own (Imperial Grove, Capella) use Pexels stock images instead,
+marked as stock in the data (`imageIsStock`).
+
 The images are stored in the project because the Content Security Policy
 (`img-src 'self' data: blob:`) does not allow hotlinked images.
 `assets/images/property-*.svg` are the Phase 1 illustrations and are no longer

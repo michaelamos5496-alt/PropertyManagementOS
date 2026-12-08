@@ -39,6 +39,7 @@ export const RENT_FREQUENCIES = {
   quarterly: { label: 'Quarterly', per: 'quarter', months: 3 },
   biannual: { label: 'Every 6 months', per: '6 months', months: 6 },
   annual: { label: 'Yearly', per: 'year', months: 12 },
+  daily: { label: 'Daily (short stay)', per: 'day', months: 12 / 365 },
 };
 
 /** Occupancy states a user may set directly. "Occupied" comes from a lease. */
@@ -59,11 +60,14 @@ export const OWNERSHIP_TYPES = {
 export const PROPERTY_AMENITIES = [
   '24h security', 'Standby generator', 'Borehole', 'Water storage tank', 'Parking',
   'CCTV', 'Swimming pool', 'Gym', 'Lift', 'Gated compound', 'Solar backup', 'Fibre internet',
+  'Clubhouse', 'Front desk', 'Electric fence', 'Tennis court', 'Gardens', 'Facilities team on site',
+  'Fire alarm system', 'DStv connection',
 ];
 
 export const UNIT_AMENITIES = [
   'Air conditioning', 'En-suite bathroom', 'Fitted kitchen', 'Balcony', 'Wardrobe',
   'Water heater', 'Prepaid meter', 'Dedicated parking', 'Wi-Fi ready', 'Ceiling fan', 'Store room',
+  'Washing machine', 'Smart TV', 'Walk-in closet', 'Guest washroom', "Maid's quarters", 'Private pool',
 ];
 
 export const REGIONS = [

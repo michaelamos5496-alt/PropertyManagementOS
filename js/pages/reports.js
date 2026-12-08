@@ -4,7 +4,7 @@
  */
 
 import { html, delegate, createCleanup } from '../utils/dom.js';
-import { isoDate, monthYear } from '../utils/format.js';
+import { isoDate, monthYear, currency } from '../utils/format.js';
 import { downloadCSV } from '../utils/csv.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
@@ -31,11 +31,12 @@ const AVAILABLE = [
           { label: 'Floor', value: (u) => u.floorName },
           { label: 'Unit', value: (u) => u.label },
           { label: 'Type', value: (u) => u.typeLabel },
+          { label: 'Variant', value: (u) => u.variantName || '' },
           { label: 'Status', value: (u) => u.status },
           { label: 'Tenant', value: (u) => tenantById.get(u.tenantId)?.name || '' },
           { label: 'Lease start', value: (u) => (leaseById.get(u.leaseId) ? isoDate(leaseById.get(u.leaseId).startDate) : '') },
           { label: 'Lease end', value: (u) => (leaseById.get(u.leaseId) ? isoDate(leaseById.get(u.leaseId).endDate) : '') },
-          { label: 'Monthly rent (GHS)', value: (u) => fixed(u.rent) },
+          { label: `Monthly rent (${currency().code})`, value: (u) => fixed(u.rent) },
         ],
       };
     },
@@ -57,9 +58,9 @@ const AVAILABLE = [
           { label: 'Period', value: (c) => monthYear(c.dueDate) },
           { label: 'Due date', value: (c) => isoDate(c.dueDate) },
           { label: 'Days past due', value: (c) => Math.max(0, Math.floor((today - new Date(c.dueDate)) / 86400000)) },
-          { label: 'Rent due (GHS)', value: (c) => fixed(c.amountDue) },
-          { label: 'Paid (GHS)', value: (c) => fixed(c.amountPaid) },
-          { label: 'Balance (GHS)', value: (c) => fixed(c.balance) },
+          { label: `Rent due (${currency().code})`, value: (c) => fixed(c.amountDue) },
+          { label: `Paid (${currency().code})`, value: (c) => fixed(c.amountPaid) },
+          { label: `Balance (${currency().code})`, value: (c) => fixed(c.balance) },
           { label: 'Status', value: (c) => c.status },
         ],
       };
@@ -84,8 +85,8 @@ const AVAILABLE = [
           { label: 'Vacant', value: (p) => p.stats.vacant },
           { label: 'Under maintenance', value: (p) => p.stats.maintenance },
           { label: 'Occupancy %', value: (p) => (p.stats.occupancyRate * 100).toFixed(1) },
-          { label: 'Rent roll (GHS / month)', value: (p) => fixed(p.stats.rentRoll) },
-          { label: 'Outstanding (GHS)', value: (p) => fixed(p.stats.outstanding) },
+          { label: `Rent roll (${currency().code} / month)`, value: (p) => fixed(p.stats.rentRoll) },
+          { label: `Outstanding (${currency().code})`, value: (p) => fixed(p.stats.outstanding) },
         ],
       };
     },
@@ -106,7 +107,7 @@ const AVAILABLE = [
           { label: 'Unit', value: (p) => p.unitLabel },
           { label: 'Method', value: (p) => p.method },
           { label: 'Reference', value: (p) => p.reference },
-          { label: 'Amount (GHS)', value: (p) => fixed(p.amount) },
+          { label: `Amount (${currency().code})`, value: (p) => fixed(p.amount) },
         ],
       };
     },
