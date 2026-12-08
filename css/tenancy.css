@@ -59,3 +59,44 @@
 .status-choice--danger .status-choice__icon { color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 10%, transparent); }
 .status-choice__title { display: block; font-weight: var(--weight-medium); }
 .status-choice__text { display: block; margin-top: 2px; font-size: 13px; color: var(--color-ink-3); }
+
+/* ---- Tenants list on phones: cards instead of the wide table ----------------- */
+.tenant-cards { display: none; }
+@media (max-width: 600px) {
+  .card:has(> .tenant-cards) > .table-wrap { display: none; }
+  .tenant-cards { display: block; list-style: none; margin: 0; padding: 0 var(--space-3) var(--space-2); }
+  .tenant-cards > li { position: relative; border-top: 1px solid var(--color-line); }
+  .tenant-cards > li:first-child { border-top: 0; }
+  .tenant-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+    padding: 14px 52px 14px 6px;
+    color: inherit;
+    text-decoration: none;
+    border-radius: var(--radius-md);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tenant-card:active { background: var(--color-accent-soft); }
+  .tenant-card__body { display: grid; gap: 3px; min-width: 0; }
+  .tenant-card__top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .tenant-card__name { font-weight: var(--weight-medium); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tenant-card__balance { flex: none; font-size: 13px; font-weight: var(--weight-semibold); }
+  .tenant-card__sub, .tenant-card__where { font-size: 13px; color: var(--color-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tenant-card__where { color: var(--color-ink-2); }
+  .tenant-card__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 2px; font-size: 12px; color: var(--color-ink-3); }
+  .tenant-card__call {
+    position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+    display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+    color: var(--color-accent-strong); background: var(--color-accent-soft);
+  }
+  /* Filters: search full width, the two selects share a row. */
+  .toolbar:has([data-sort]) .input-icon { flex: 1 1 100% !important; max-width: none !important; }
+  .toolbar:has([data-sort]) select { flex: 1 1 0; min-width: 0; width: auto !important; }
+}
+
+.tenant-cards__more { display: none; }
+@media (max-width: 600px) {
+  .tenant-cards__more { display: flex; justify-content: center; padding: 4px var(--space-4) var(--space-5); }
+  .tenant-cards__more .btn { width: 100%; justify-content: center; }
+}

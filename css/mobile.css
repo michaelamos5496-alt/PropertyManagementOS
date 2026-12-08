@@ -324,13 +324,16 @@
   .mobile-nav__tab--home:active .mobile-nav__icon { transform: scale(0.94); }
 }
 
-/* ---- Property overview cards: slides on phones ------------------------------- */
+/* ---- Property overview: listing + At a glance slide on phones ------------------ */
 .property-overview { align-items: start; }
+.overview-slides { display: contents; }
+.property-overview > .swipe-dots { grid-column: 1 / -1; }
 @media (max-width: 600px) {
-  .property-overview[data-swipe] { align-items: start; }
-  .property-overview[data-swipe] > .card { --swipe-item: 88%; }
+  .overview-slides[data-swipe] { grid-column: 1 / -1; align-items: start; }
+  .overview-slides[data-swipe] > .card { --swipe-item: 88%; }
+  .overview-slides + .swipe-dots { margin-top: calc(var(--space-2) * -1); }
   /* The listing's photo strip scrolls inside its slide without fighting the row. */
-  .property-overview .listing-gallery { overscroll-behavior-x: contain; }
+  .overview-slides .listing-gallery { overscroll-behavior-x: contain; }
 }
 
 /* Trim long slide content on phones; "Show all / Read more" expands it. */

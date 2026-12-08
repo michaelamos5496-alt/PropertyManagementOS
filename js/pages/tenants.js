@@ -25,6 +25,11 @@ export default async function tenantsPage(ctx) {
   let view = VIEWS.some((v) => v.id === query.view) ? query.view : 'current';
   let q = query.q || '';
   let type = ['individual', 'company'].includes(query.type) ? query.type : 'all';
+  const SORTS = { name: 'Name A–Z', balance: 'Largest balance first', ending: 'Lease ending soonest' };
+  let sort = Object.hasOwn(SORTS, query.sort) ? query.sort : 'name';
+  // Phones show the card list a page at a time; changing a filter starts again.
+  const PAGE = 20;
+  let shown = PAGE;
 
   const count = (status) => everyone.filter((t) => t.status === status).length;
   const inArrears = everyone.filter((t) => t.balance > 0);
@@ -36,7 +41,10 @@ export default async function tenantsPage(ctx) {
     return source
       .filter((t) => view === 'all' || view === 'archived' || t.status === view)
       .filter((t) => type === 'all' || t.type === type)
-      .filter((t) => !needle || `${t.name} ${t.contactName} ${t.propertyName || ''} ${t.unitLabel || ''} ${t.email} ${t.phone} ${t.idNumber || ''}`.toLowerCase().includes(needle));
+      .filter((t) => !needle || `${t.name} ${t.contactName} ${t.propertyName || ''} ${t.unitLabel || ''} ${t.email} ${t.phone.replace(/\s/g, '')} ${t.phone} ${t.idNumber || ''}`.toLowerCase().includes(needle.replace(/^(unit|room)\s+/, '')))
+      .sort(sort === 'balance' ? (a, b) => b.balance - a.balance || a.name.localeCompare(b.name)
+        : sort === 'ending' ? (a, b) => (a.leaseEnd || '9999') .localeCompare(b.leaseEnd || '9999') || a.name.localeCompare(b.name)
+        : (a, b) => a.name.localeCompare(b.name));
   }
 
   const where = (t) => (t.unitLabel
@@ -80,6 +88,29 @@ export default async function tenantsPage(ctx) {
             </tbody>
           </table>
         </div>
+        <ul class="tenant-cards" aria-label="Tenants">
+          ${rows.slice(0, shown).map((t) => html`
+            <li>
+              <a class="tenant-card" href="#/tenants/${t.id}">
+                ${avatar(t.name, { size: 'sm', square: t.type === 'company' })}
+                <span class="tenant-card__body">
+                  <span class="tenant-card__top">
+                    <span class="tenant-card__name">${t.name}</span>
+                    ${t.balance ? html`<span class="tenant-card__balance text-danger num">${money(t.balance)}</span>` : t.leaseId && t.status !== 'past' ? html`<span class="tenant-card__balance text-success">Paid up</span>` : ''}
+                  </span>
+                  <span class="tenant-card__sub">${t.type === 'company' ? `Company · ${t.contactName}` : t.occupation || 'Individual'}${showStatus ? html` · ${TENANT_STATUS[t.status]?.label || t.status}` : ''}</span>
+                  <span class="tenant-card__where">${t.unitLabel ? `${t.propertyName} · Unit ${t.unitLabel}` : 'No lease yet'}</span>
+                  <span class="tenant-card__meta">
+                    ${t.leaseId ? html`<span>${t.status === 'upcoming' ? `Starts ${date(t.leaseStart)}` : `${t.status === 'past' ? 'Ended' : 'Ends'} ${date(t.leaseEnd)}`}</span>` : ''}
+                    ${['expiring', 'notice', 'expired'].includes(t.leaseStatus) && t.status !== 'past' ? statusBadge(LEASE_STATUS, t.leaseStatus) : ''}
+                    ${t.rent ? html`<span class="num">${money(t.rent, { whole: true })}/mo</span>` : ''}
+                  </span>
+                </span>
+              </a>
+              ${t.phone ? html`<a class="tenant-card__call" href="tel:${t.phone.replace(/\s/g, '')}" aria-label="Call ${t.name}">${icon('phone', 16)}</a>` : ''}
+            </li>`)}
+        </ul>
+        ${rows.length > shown ? html`<div class="tenant-cards__more"><button class="btn btn--secondary" type="button" data-more>Show ${Math.min(PAGE, rows.length - shown)} more <span class="subtle">· ${number(rows.length - shown)} left</span></button></div>` : ''}
       </div>`;
   }
 
@@ -112,6 +143,9 @@ export default async function tenantsPage(ctx) {
           ${icon('search', 16)}<span class="sr-only">Search tenants</span>
           <input class="input" type="search" placeholder="Name, unit, phone, ID or property" value="${q}" data-filter>
         </label>
+        <select class="input" style="width:auto" data-sort aria-label="Sort tenants">
+          ${Object.entries(SORTS).map(([id, label]) => html`<option value="${id}" ${id === sort ? 'selected' : ''}>${label}</option>`)}
+        </select>
         <select class="input" style="width:auto" data-type aria-label="Tenant type">
           ${[['all', 'All types'], ['individual', 'Individuals'], ['company', 'Companies']].map(([id, label]) => html`<option value="${id}" ${id === type ? 'selected' : ''}>${label}</option>`)}
         </select>
@@ -120,8 +154,10 @@ export default async function tenantsPage(ctx) {
     mount(root) {
       const cleanup = createCleanup();
       const results = $('[data-results]', root);
-      const rerender = () => mount(results, table());
+      const rerender = (keep = false) => { if (!keep) shown = PAGE; mount(results, table()); };
+      cleanup.add(delegate(root, 'click', '[data-more]', () => { shown += PAGE; rerender(true); }));
       cleanup.add(delegate(root, 'input', '[data-filter]', (_e, el) => { q = el.value; ctx.setQuery({ q: q || null }); rerender(); }));
+      cleanup.add(delegate(root, 'change', '[data-sort]', (_e, el) => { sort = el.value; ctx.setQuery({ sort: sort === 'name' ? null : sort }); rerender(); }));
       cleanup.add(delegate(root, 'change', '[data-type]', (_e, el) => { type = el.value; ctx.setQuery({ type: type === 'all' ? null : type }); rerender(); }));
       cleanup.add(delegate(root, 'click', '[data-view]', (_e, el) => {
         view = el.dataset.view;

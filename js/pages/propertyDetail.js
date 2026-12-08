@@ -130,8 +130,10 @@ function listingCard(p) {
 function overviewTab(p) {
   const open = p.maintenance.filter((m) => m.status !== 'resolved');
   return html`
-    <!-- On phones these cards become slides (data-swipe); the row takes the height of the card in view. -->
-    <div class="grid grid--2 property-overview" data-swipe data-swipe-fit data-swipe-label="Property overview">
+    <div class="grid grid--2 property-overview">
+      <!-- Phones: the website listing and At a glance are slides (the row fits the card in view).
+           Wider screens: display:contents, so both join the grid as before. -->
+      <div class="overview-slides" data-swipe data-swipe-fit data-swipe-label="Listing and summary">
       ${p.listing ? listingCard(p) : ''}
       <article class="card">
         ${cardHead('At a glance', html`<button class="btn btn--ghost btn--sm" type="button" data-tab-link="details">All details ${icon('arrowRight', 14)}</button>`)}
@@ -150,6 +152,7 @@ function overviewTab(p) {
           <dt>Property manager</dt><dd>${p.manager}</dd>
         </dl>
       </article>
+      </div>
 
       <article class="card">
         ${cardHead('Buildings', html`<button class="btn btn--ghost btn--sm" type="button" data-tab-link="structure">Manage structure ${icon('arrowRight', 14)}</button>`)}
