@@ -1,0 +1,201 @@
+/**
+ * A team member's profile: role, what it lets them do, the properties in
+ * their charge, account details and history. Everyone can open their own
+ * profile; owners and portfolio managers can open and change anyone's.
+ */
+
+import { html, delegate, createCleanup } from '../utils/dom.js';
+import { date, timeAgo, pluralize } from '../utils/format.js';
+import * as repo from '../services/repository.js';
+import { icon } from '../components/icons.js';
+import { avatar, badge, emptyState, cardHead, ACTIVITY_ICONS } from '../components/ui.js';
+import { openMemberForm, openMemberStatusDialog, openAssignPropertiesDialog, accessList } from '../components/teamForms.js';
+import { toast } from '../components/toast.js';
+import { signInAs } from '../components/signIn.js';
+import { confirmDialog } from '../components/modal.js';
+
+const kv = (rows) => html`<dl class="kv">${rows.filter((r) => r && r[1]).map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
+
+export default async function teamMemberPage(ctx) {
+  const { orgId } = ctx;
+  const [m, catalog, allProperties] = await Promise.all([repo.getMember(ctx.params.id), repo.listRoles(), repo.listProperties(orgId)]);
+  if (!m) {
+    return {
+      title: 'Team member not found',
+      breadcrumbs: [{ label: 'Team & access', href: '#/team' }, { label: 'Not found' }],
+      html: html`<div class="card">${emptyState({ iconName: 'users', title: 'This team member was not found', action: html`<a class="btn btn--secondary" href="#/team">Back to the team</a>` })}</div>`,
+    };
+  }
+  const manage = repo.can('team', 'manage');
+  const active = m.status === 'active';
+
+  const edit = () => openMemberForm({ orgId, member: m, onSaved: () => ctx.reload() });
+  const changeStatus = () => openMemberStatusDialog({ member: m, onSaved: () => ctx.reload() });
+  const switchTo = async () => {
+    const ok = await confirmDialog({
+      title: `Sign in as ${m.name}?`,
+      text: `Demonstration: you’ll be signed out and FIE reopens as ${m.name} (${m.roleLabel}), showing only what they can see. Sign out to come back.`,
+      confirmLabel: `Sign in as ${m.name.split(' ')[0]}`,
+    });
+    if (ok) signInAs(m.email);
+  };
+
+  const actions = manage ? [
+    ...(active && !m.isYou ? [{ id: 'switch', label: 'Sign in as them', icon: 'swap' }] : []),
+    ...(!m.isYou ? [{ id: 'status', label: active ? 'Suspend' : 'Reactivate', icon: active ? 'lock' : 'restore' }] : []),
+    { id: 'edit', label: 'Edit', icon: 'edit', variant: 'primary' },
+  ] : [];
+
+  const properties = m.scope === 'assigned' ? m.properties : allProperties.map((p) => ({ id: p.id, name: p.name, area: p.area }));
+  const canOpenProperty = (id) => repo.canSeeProperty(id);
+  // Owners and portfolio managers always see everything; anyone else's properties can be changed here.
+  const editProps = manage && !['owner', 'manager'].includes(m.role);
+
+  const addProperties = () => openAssignPropertiesDialog({ orgId, member: m, onSaved: () => ctx.reload() });
+  const removeProperty = async (id) => {
+    const p = m.properties.find((x) => x.id === id);
+    if (!p) return;
+    const last = m.properties.length === 1;
+    const ok = await confirmDialog({
+      title: `Remove ${p.name} from ${m.name}?`,
+      text: last
+        ? `It’s the only property in their charge, so they won’t see any property, tenant or maintenance request until you add another.`
+        : `They’ll no longer see ${p.name}, its rooms, tenants or maintenance. Anything they recorded there keeps their name.`,
+      confirmLabel: 'Remove property',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await repo.assignProperties(m.id, { propertyIds: m.propertyIds.filter((x) => x !== id) });
+      toast({ tone: 'success', title: `${p.name} removed`, text: `${m.name} is now in charge of ${last ? 'no properties' : pluralize(m.properties.length - 1, 'property', 'properties')}.` });
+      ctx.reload();
+    } catch (error) {
+      toast({ tone: 'warning', title: 'Not changed', text: error.message });
+    }
+  };
+  const allPropertiesAccess = async () => {
+    const ok = await confirmDialog({
+      title: `Give ${m.name} every property?`,
+      text: `They’ll see all ${pluralize(allProperties.length, 'property', 'properties')}, within what their role (${m.roleLabel}) allows.`,
+      confirmLabel: 'Give all properties',
+    });
+    if (!ok) return;
+    try {
+      await repo.assignProperties(m.id, { scope: 'all' });
+      toast({ tone: 'success', title: `${m.name} now sees every property` });
+      ctx.reload();
+    } catch (error) {
+      toast({ tone: 'warning', title: 'Not changed', text: error.message });
+    }
+  };
+
+  return {
+    title: m.name,
+    hero: 'compact',
+    breadcrumbs: manage ? [{ label: 'Team & access', href: '#/team' }, { label: m.name }] : [{ label: 'Overview', href: '#/' }, { label: 'My role & access' }],
+    actions,
+    onAction(id) {
+      if (id === 'edit') edit();
+      if (id === 'status') changeStatus();
+      if (id === 'switch') switchTo();
+    },
+    html: html`
+      <section class="page-head">
+        <div class="row gap-4" style="align-items:center">
+          ${avatar(m.name, { size: 'xl', photo: m.photo })}
+          <div>
+            <p class="page-head__meta">${m.jobTitle} · ${m.groupLabel}${m.isYou ? ' · This is you' : ''}</p>
+            <h1 class="display page-head__title" style="max-width:none">${m.name}</h1>
+            <div class="property-head__tags">
+              <span class="glass-tag">${m.roleLabel}</span>
+              <span class="glass-tag">${m.clearanceLabel}</span>
+              ${active ? '' : html`<span class="glass-tag">Suspended</span>`}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      ${active ? '' : html`
+        <div class="notice notice--warning archived-banner" role="status">
+          ${icon('lock', 16)}<span>Suspended: ${m.name} can’t sign in. Everything they recorded keeps their name.</span>
+          ${manage ? html`<button class="btn btn--secondary btn--sm" type="button" data-action="status">${icon('restore', 14)} Reactivate</button>` : ''}
+        </div>`}
+
+      <div class="grid grid--2" style="align-items:start">
+        <article class="card">
+          ${cardHead('Role & access', manage ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="edit">${icon('edit', 14)} Change</button>` : '')}
+          <p class="role-summary__blurb"><strong>${m.roleLabel}.</strong> ${m.roleBlurb}</p>
+          ${accessList(m.access, catalog)}
+          <p class="meta" style="margin-top:12px">“View only” areas can be opened but nothing in them can be changed. Areas with no access are hidden from their menus and search.</p>
+        </article>
+
+        <article class="card">
+          ${cardHead(m.scope === 'assigned' ? 'Properties in their charge' : 'Properties', editProps && m.scope === 'assigned'
+            ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="add-properties">${icon('plus', 14)} Add</button>`
+            : html`<span class="meta">${m.scope === 'assigned' ? pluralize(properties.length, 'property', 'properties') : 'All'}</span>`)}
+          ${m.scope === 'assigned'
+            ? (properties.length ? html`
+              <ul class="member-props">
+                ${properties.map((p) => html`<li>
+                  ${canOpenProperty(p.id)
+                    ? html`<a href="#/properties/${p.id}">${icon('building', 15)} <span>${p.name}</span> <span class="meta">${p.area || ''}</span></a>`
+                    : html`<span>${icon('building', 15)} <span>${p.name}</span></span>`}
+                  ${editProps ? html`<button class="icon-btn icon-btn--sm member-props__remove" type="button" data-unassign="${p.id}" aria-label="Remove ${p.name} from ${m.name}" title="Remove">${icon('close', 15)}</button>` : ''}
+                </li>`)}
+              </ul>
+              <p class="meta" style="margin-top:12px">${pluralize(properties.length, 'property', 'properties')}. They see these properties’ rooms, tenants and maintenance, and nothing at other properties.</p>`
+              : emptyState({ iconName: 'building', title: 'No properties yet', text: 'They can’t see any property until one is added.', action: editProps ? html`<button class="btn btn--primary btn--sm" type="button" data-action="add-properties">${icon('plus', 14)} Add properties</button>` : '' }))
+            : html`<p class="muted">${editProps ? 'This account' : 'Owners and portfolio managers'} can see every property (${pluralize(allProperties.length, 'property', 'properties')}).</p>`}
+          ${editProps ? html`
+            <div class="row gap-2 member-props__actions">
+              ${m.scope === 'assigned'
+                ? html`${properties.length ? html`<button class="btn btn--secondary btn--sm" type="button" data-action="add-properties">${icon('plus', 14)} Add properties</button>` : ''}
+                  <button class="btn btn--ghost btn--sm" type="button" data-action="all-properties">${icon('building', 14)} Give all properties</button>`
+                : html`<button class="btn btn--secondary btn--sm" type="button" data-action="add-properties">${icon('pin', 14)} Limit to chosen properties</button>`}
+            </div>` : ''}
+        </article>
+
+        <article class="card">
+          ${cardHead('Account')}
+          ${kv([
+            ['Sign-in email', html`<a href="mailto:${m.email}">${m.email}</a>`],
+            ['Phone', m.phone ? html`<a class="num" href="tel:${m.phone}">${m.phone}</a>` : ''],
+            ['Team', m.groupLabel],
+            ['Status', active ? badge('Active', 'success') : badge('Suspended', 'danger')],
+            ['Last sign-in', m.lastSignInAt ? `${date(m.lastSignInAt)} (${timeAgo(m.lastSignInAt)})` : 'Not yet'],
+            ['Account added', `${date(m.createdAt)} by ${m.createdBy}`],
+            ['Source', m.source === 'g29-website' ? 'G29’s published team (name, title, photo); role and email are demonstration values' : m.source === 'demo' ? 'Demonstration account' : 'Added in FIE'],
+          ])}
+        </article>
+
+        <article class="card">
+          ${cardHead('History')}
+          ${m.history.length ? html`<div class="list">${m.history.map((h) => html`
+            <div class="list-row">
+              <span class="building__icon">${icon('shield', 16)}</span>
+              <span class="list-row__body"><span class="list-row__title" style="display:block;white-space:normal">${h.text}</span><span class="list-row__sub" style="display:block">by ${h.by}</span></span>
+              <span class="list-row__end meta">${timeAgo(h.at)}</span>
+            </div>`)}</div>` : emptyState({ iconName: 'clock', title: 'No changes yet', text: 'Role, clearance and status changes are listed here.' })}
+        </article>
+      </div>
+
+      <article class="card" style="margin-top:var(--space-5)">
+        ${cardHead('What they recorded recently')}
+        ${m.activity.length ? html`<div class="list">${m.activity.map((a) => html`
+          <div class="list-row">
+            <span class="building__icon">${icon((ACTIVITY_ICONS[a.type] || ['clock'])[0], 16)}</span>
+            <span class="list-row__body"><span class="list-row__title" style="display:block">${a.title}</span><span class="list-row__sub" style="display:block">${[a.propertyName, a.detail].filter(Boolean).join(' · ')}</span></span>
+            <span class="list-row__end meta">${timeAgo(a.at)}</span>
+          </div>`)}</div>` : emptyState({ iconName: 'clock', title: 'Nothing recorded yet' })}
+      </article>`,
+    mount(root) {
+      const cleanup = createCleanup();
+      cleanup.add(delegate(root, 'click', '[data-action="edit"]', edit));
+      cleanup.add(delegate(root, 'click', '[data-action="status"]', changeStatus));
+      cleanup.add(delegate(root, 'click', '[data-action="add-properties"]', addProperties));
+      cleanup.add(delegate(root, 'click', '[data-action="all-properties"]', allPropertiesAccess));
+      cleanup.add(delegate(root, 'click', '[data-unassign]', (_e, el) => removeProperty(el.dataset.unassign)));
+      return cleanup.run;
+    },
+  };
+}

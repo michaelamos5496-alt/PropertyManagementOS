@@ -1,0 +1,225 @@
+/**
+ * Team members (mini accounts): add, edit, suspend and reactivate, with a
+ * role and property clearance each. Only members whose role can manage the
+ * team (owners and portfolio managers) may change anything here.
+ *
+ * Nothing is deleted: a member who leaves is suspended, so their name stays
+ * on the activity and payment records they created.
+ *
+ * Demonstration only: "accounts" are records in this browser. With Supabase
+ * a new member gets an email invitation from Supabase Auth, and the role and
+ * clearance are enforced by Row Level Security.
+ */
+
+import { db, byId, latency, clone, newId, commit, saveQuietly } from './demoDatabase.js';
+import { ValidationError } from './errors.js';
+import { ROLES, MODULES, LEVELS, LEVEL_LABELS, TEAM_GROUPS } from '../data/team.js';
+import { actor, actorName, accessOf, assertCan, can } from './access.js';
+
+const fail = (message, field) => { throw new ValidationError(message, field); };
+const text = (v, max = 120) => (v == null ? '' : String(v).trim()).slice(0, max);
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE = /^(\+233|0)\d{9}$|^\+\d{7,15}$/;
+
+const teamOf = (orgId) => (db.team || []).filter((m) => m.organisationId === orgId);
+const managesTeam = (m) => m.status === 'active' && accessOf(m).team === 'manage';
+
+function describeMember(m) {
+  const role = ROLES[m.role] || { label: m.role, access: {} };
+  const properties = m.scope === 'assigned'
+    ? m.propertyIds.map((id) => byId(db.properties, id)).filter(Boolean).map((p) => ({ id: p.id, name: p.name, area: p.area, archived: Boolean(p.archivedAt) }))
+    : [];
+  return {
+    ...m,
+    roleLabel: role.label,
+    roleBlurb: role.blurb,
+    groupLabel: TEAM_GROUPS[m.group] || TEAM_GROUPS.other,
+    access: accessOf(m),
+    properties,
+    clearanceLabel: m.scope === 'assigned'
+      ? (properties.length ? `${properties.length} ${properties.length === 1 ? 'property' : 'properties'}` : 'No properties yet')
+      : 'All properties',
+    isYou: m.id === actor()?.id,
+    history: m.history || [],
+  };
+}
+
+/** Roles with their access per module, for the form and the access matrix. */
+export async function listRoles() {
+  await latency(10);
+  return clone({
+    modules: MODULES,
+    levels: LEVEL_LABELS,
+    roles: Object.entries(ROLES).map(([id, r]) => ({ id, ...r })),
+    groups: TEAM_GROUPS,
+  });
+}
+
+export async function listTeam(orgId, { query = '', status = 'all' } = {}) {
+  await latency(40);
+  const q = text(query).toLowerCase();
+  const order = Object.keys(ROLES);
+  return clone(teamOf(orgId)
+    .filter((m) => status === 'all' || m.status === status)
+    .filter((m) => !q || `${m.name} ${m.email} ${m.jobTitle} ${ROLES[m.role]?.label}`.toLowerCase().includes(q))
+    .sort((a, b) => (a.status === 'suspended') - (b.status === 'suspended') || order.indexOf(a.role) - order.indexOf(b.role) || a.name.localeCompare(b.name))
+    .map(describeMember));
+}
+
+export async function getMember(id) {
+  await latency(30);
+  const m = byId(db.team || [], id);
+  if (!m) return null;
+  // Members without team access may only open their own profile.
+  if (!can('team') && m.id !== actor()?.id) return null;
+  const activity = db.activities.filter((a) => a.actor === m.name).slice(0, 8)
+    .map((a) => ({ ...a, propertyName: byId(db.properties, a.propertyId)?.name }));
+  return clone({ ...describeMember(m), activity });
+}
+
+/** The signed-in member, described (role, access, properties). */
+export async function getCurrentMember() {
+  await latency(10);
+  const m = actor();
+  return m ? clone(describeMember(m)) : null;
+}
+
+/** Validate and normalise the member form. */
+function memberFields(orgId, input, existing) {
+  const name = text(input.name, 80);
+  if (name.length < 2) fail('Enter the person’s full name.', 'name');
+  const email = text(input.email, 120).toLowerCase();
+  if (!EMAIL.test(email)) fail('Enter a valid email address. It is the person’s sign-in.', 'email');
+  const clash = (db.team || []).find((m) => m.email.toLowerCase() === email && m.id !== existing?.id);
+  if (clash) fail(`${clash.name} already signs in with this email.`, 'email');
+  const phone = text(input.phone, 30).replace(/[\s-]/g, '');
+  if (phone && !PHONE.test(phone)) fail('Enter a valid phone number, e.g. 024 123 4567.', 'phone');
+  const role = String(input.role || '');
+  if (!ROLES[role]) fail('Choose a role.', 'role');
+  const scope = input.scope === 'assigned' ? 'assigned' : 'all';
+  const known = new Set(db.properties.filter((p) => p.organisationId === orgId).map((p) => p.id));
+  const propertyIds = scope === 'assigned' ? [...new Set([].concat(input.propertyIds || []))].filter((id) => known.has(id)) : [];
+  if (scope === 'assigned' && !propertyIds.length) fail('Choose at least one property this person is in charge of, or give them all properties.', 'propertyIds');
+  if (['owner', 'manager'].includes(role) && scope === 'assigned') fail('Owners and portfolio managers always see every property.', 'scope');
+  const group = TEAM_GROUPS[input.group] ? input.group : 'other';
+  return { name, email, phone, role, scope, propertyIds, group, jobTitle: text(input.jobTitle, 80) || ROLES[role].label };
+}
+
+const describeChange = (before, after) => {
+  const notes = [];
+  if (before.role !== after.role) notes.push(`role ${ROLES[before.role]?.label} → ${ROLES[after.role]?.label}`);
+  if (before.scope !== after.scope || before.propertyIds.join() !== after.propertyIds.join()) {
+    notes.push(after.scope === 'all' ? 'clearance: all properties' : `clearance: ${after.propertyIds.length} ${after.propertyIds.length === 1 ? 'property' : 'properties'}`);
+  }
+  if (before.email !== after.email) notes.push('sign-in email changed');
+  if (before.name !== after.name || before.jobTitle !== after.jobTitle || before.phone !== after.phone || before.group !== after.group) notes.push('profile details');
+  return notes.join(', ');
+};
+
+const note = (m, textValue) => {
+  m.history = [{ at: new Date().toISOString(), by: actorName(), text: textValue }, ...(m.history || [])].slice(0, 30);
+};
+
+export async function createMember(orgId, input) {
+  assertCan('team');
+  await latency(120);
+  const fields = memberFields(orgId, input, null);
+  const member = {
+    id: newId('mem'),
+    organisationId: orgId,
+    ...fields,
+    status: 'active',
+    photo: null,
+    demoAccount: false,
+    source: 'added',
+    createdAt: new Date().toISOString(),
+    createdBy: actorName(),
+    lastSignInAt: null,
+  };
+  note(member, `Account created as ${ROLES[member.role].label}`);
+  db.team.push(member);
+  commit({ type: 'team:created', id: member.id });
+  return clone(describeMember(member));
+}
+
+export async function updateMember(id, input) {
+  assertCan('team');
+  await latency(100);
+  const m = byId(db.team, id);
+  if (!m) fail('This team member no longer exists.');
+  const fields = memberFields(m.organisationId, input, m);
+  const before = { ...m, propertyIds: [...m.propertyIds] };
+  const after = { ...m, ...fields };
+  // Someone must always be able to manage the team.
+  if (managesTeam(before) && !managesTeam(after) && !teamOf(m.organisationId).some((x) => x.id !== m.id && managesTeam(x))) {
+    fail('At least one active owner or portfolio manager must remain.', 'role');
+  }
+  if (m.id === actor()?.id && managesTeam(before) && !managesTeam(after)) {
+    fail('You can’t remove your own team access. Ask another owner to change your role.', 'role');
+  }
+  const change = describeChange(before, after);
+  Object.assign(m, fields);
+  if (change) note(m, `Updated: ${change}`);
+  commit({ type: 'team:updated', id });
+  return clone(describeMember(m));
+}
+
+/** Suspend (can no longer sign in) or reactivate a member. */
+export async function setMemberStatus(id, status, { reason = '' } = {}) {
+  assertCan('team');
+  await latency(80);
+  const m = byId(db.team, id);
+  if (!m) fail('This team member no longer exists.');
+  if (!['active', 'suspended'].includes(status)) fail('Unknown status.');
+  if (status === m.status) return clone(describeMember(m));
+  if (status === 'suspended') {
+    if (m.id === actor()?.id) fail('You can’t suspend your own account.');
+    if (managesTeam(m) && !teamOf(m.organisationId).some((x) => x.id !== m.id && managesTeam(x))) fail('At least one active owner or portfolio manager must remain.');
+  }
+  m.status = status;
+  const why = text(reason, 200);
+  note(m, status === 'suspended' ? `Suspended${why ? `: ${why}` : ''}` : 'Reactivated');
+  commit({ type: 'team:status', id, status });
+  return clone(describeMember(m));
+}
+
+/**
+ * Change only the properties a member is in charge of: add some, remove
+ * some, or give them every property again (scope 'all'). Owners and
+ * portfolio managers always see every property.
+ */
+export async function assignProperties(id, { propertyIds = [], scope = 'assigned' } = {}) {
+  assertCan('team');
+  await latency(80);
+  const m = byId(db.team || [], id);
+  if (!m) fail('This team member no longer exists.');
+  if (['owner', 'manager'].includes(m.role)) fail('Owners and portfolio managers always see every property.');
+  const known = new Map(db.properties.filter((p) => p.organisationId === m.organisationId).map((p) => [p.id, p.name]));
+  const before = m.scope === 'assigned' ? m.propertyIds : [];
+  if (scope === 'all') {
+    if (m.scope !== 'all') note(m, 'Clearance: all properties');
+    m.scope = 'all';
+    m.propertyIds = [];
+  } else {
+    const next = [...new Set([].concat(propertyIds))].filter((pid) => known.has(pid));
+    const added = next.filter((pid) => !before.includes(pid)).map((pid) => known.get(pid));
+    const removed = before.filter((pid) => !next.includes(pid)).map((pid) => known.get(pid) || 'a property');
+    const parts = [added.length ? `added ${added.join(', ')}` : '', removed.length ? `removed ${removed.join(', ')}` : ''].filter(Boolean);
+    if (m.scope !== 'assigned') parts.unshift('limited to chosen properties');
+    m.scope = 'assigned';
+    m.propertyIds = next;
+    if (parts.length) note(m, `Properties: ${parts.join('; ')}`);
+  }
+  commit({ type: 'team:properties', id });
+  return clone(describeMember(m));
+}
+
+/** Record a demo sign-in (shown on the member's profile). */
+export function noteSignIn(id) {
+  const m = byId(db.team || [], id);
+  if (!m) return;
+  m.lastSignInAt = new Date().toISOString();
+  saveQuietly();
+}
+
+export { LEVELS };

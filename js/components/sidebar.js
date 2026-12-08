@@ -4,7 +4,8 @@
 
 import { html, mount, $$ } from '../utils/dom.js';
 import { store } from '../utils/store.js';
-import { NAV_SECTIONS } from '../navigation.js';
+import { navFor } from '../navigation.js';
+import { can } from '../services/repository.js';
 import { icon } from './icons.js';
 
 export function createSidebar(el, { onToggle } = {}) {
@@ -21,7 +22,7 @@ export function createSidebar(el, { onToggle } = {}) {
       </div>
 
       <nav class="sidebar__nav" aria-label="Main navigation">
-        ${NAV_SECTIONS.map((section) => html`
+        ${navFor(can).map((section) => html`
           <div class="sidebar__section-label eyebrow" data-collapsible>${section.label}</div>
           ${section.items.map((item) => {
             const count = counts[item.id];

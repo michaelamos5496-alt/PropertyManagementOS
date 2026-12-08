@@ -11,6 +11,7 @@ import { html, escapeHTML, raw } from '../utils/dom.js';
 import { icon } from './icons.js';
 import { openModal } from './modal.js';
 import { NAV_ITEMS } from '../navigation.js';
+import { can } from '../services/repository.js';
 import * as repo from '../services/repository.js';
 import { money, date } from '../utils/format.js';
 
@@ -34,21 +35,21 @@ function tenantPreview(t) {
     <p class="eyebrow palette__preview-section">Tenancy</p>
     ${t.unitId ? kv([
       ['Lives in', html`<a href="#/properties/${t.propertyId}/units/${t.unitId}">Unit ${t.unitLabel}</a> · <a href="#/properties/${t.propertyId}">${t.propertyName}</a>`],
-      ['Lease', html`<a href="#/leases/${t.leaseId}">${date(t.leaseStart)} – ${date(t.leaseEnd)}</a> · ${t.leaseStatus}`],
-      ['Rent', t.rent ? `${money(t.rent)} a month` : null],
+      ['Lease', can('leases') ? html`<a href="#/leases/${t.leaseId}">${date(t.leaseStart)} – ${date(t.leaseEnd)}</a> · ${t.leaseStatus}` : `${date(t.leaseStart)} – ${date(t.leaseEnd)} · ${t.leaseStatus}`],
+      ['Rent', t.rent && (can('finance') || can('leases')) ? `${money(t.rent)} a month` : null],
       ['Tenant since', t.moveInDate ? date(t.moveInDate) : null],
       ['Leases held', String(t.leaseCount)],
       ['Open issues', t.openIssues ? String(t.openIssues) : null],
     ]) : html`<p class="meta">No lease yet.</p>`}
-    <p class="eyebrow palette__preview-section">Account</p>
+    ${can('finance') ? html`<p class="eyebrow palette__preview-section">Account</p>
     ${kv([
       ['Balance due', html`<span class="${t.balance ? 'text-danger' : 'text-success'}">${t.balance ? money(t.balance) : 'Paid up'}</span>`],
       ['Overdue', t.overdue ? html`<span class="text-danger">${money(t.overdue)}</span>` : null],
-    ])}
+    ])}` : ''}
     <div class="palette__preview-links">
       <a class="btn btn--primary btn--sm" href="#/tenants/${t.id}">Full profile</a>
-      <a class="btn btn--secondary btn--sm" href="#/tenants/${t.id}?tab=financial">Payments &amp; balance</a>
-      ${t.leaseId ? html`<a class="btn btn--ghost btn--sm" href="#/leases/${t.leaseId}">Lease</a>` : ''}
+      ${can('finance') ? html`<a class="btn btn--secondary btn--sm" href="#/tenants/${t.id}?tab=financial">Payments &amp; balance</a>` : ''}
+      ${t.leaseId && can('leases') ? html`<a class="btn btn--ghost btn--sm" href="#/leases/${t.leaseId}">Lease</a>` : ''}
     </div>`;
 }
 
@@ -66,8 +67,8 @@ function unitPreview(u) {
     ${u.tenantId ? kv([
       ['Name', html`<a href="#/tenants/${u.tenantId}">${u.tenantName}</a>`],
       ['Phone', u.tenantPhone ? html`<a href="${tel(u.tenantPhone)}">${u.tenantPhone}</a>` : null],
-      ['Lease', u.leaseId ? html`<a href="#/leases/${u.leaseId}">${date(u.leaseStart)} – ${date(u.leaseEnd)}</a>` : null],
-      ['Balance due', html`<span class="${u.balance ? 'text-danger' : 'text-success'}">${u.balance ? money(u.balance) : 'Paid up'}</span>`],
+      ['Lease', u.leaseId ? (can('leases') ? html`<a href="#/leases/${u.leaseId}">${date(u.leaseStart)} – ${date(u.leaseEnd)}</a>` : `${date(u.leaseStart)} – ${date(u.leaseEnd)}`) : null],
+      ['Balance due', !can('finance') ? null : html`<span class="${u.balance ? 'text-danger' : 'text-success'}">${u.balance ? money(u.balance) : 'Paid up'}</span>`],
     ]) : html`<p class="meta">${u.status === 'maintenance' ? 'Off the market for maintenance.' : 'No current tenant.'}</p>`}
     <p class="eyebrow palette__preview-section">Maintenance</p>
     ${u.issues.length ? html`<ul class="palette__issues">${u.issues.map((m) => html`<li><a href="#/properties/${u.propertyId}/units/${u.id}?issue=${m.id}">${m.title}</a> <span class="meta">${m.status.replace('_', ' ')}${m.blocks ? ' · off the market' : ''}</span></li>`)}</ul>` : html`<p class="meta">No open issues.</p>`}
@@ -169,6 +170,7 @@ export function openCommandPalette({ orgId, initialQuery = '', actions = [], nav
     const q = query.toLowerCase();
 
     const pages = NAV_ITEMS
+      .filter((n) => !n.module || can(n.module))
       .filter((n) => !q || n.label.toLowerCase().includes(q))
       .map((n) => ({ title: n.label, subtitle: 'Go to page', icon: n.icon, href: n.href }));
 

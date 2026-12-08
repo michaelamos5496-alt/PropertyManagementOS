@@ -33,7 +33,86 @@ export * from './portfolioService.js';
 export * from './tenancyService.js';
 export * from './financeService.js';
 export * from './deletionService.js';
+export * from './teamService.js';
 export { onDataChange } from './demoDatabase.js';
+export {
+  can, canSeeRecord, canSeeProperty, moduleOfPath, memberForEmail, PermissionError,
+} from './access.js';
+import { setActorByEmail, actor, actorName, accessOf, assertCan, can, moduleOfPath, canSeeRecord } from './access.js';
+import { ROLES } from '../data/team.js';
+import { noteSignIn } from './teamService.js';
+import * as portfolio from './portfolioService.js';
+import * as tenancy from './tenancyService.js';
+import * as finance from './financeService.js';
+import * as deletion from './deletionService.js';
+
+/* ---------------------------------------------------------------------- */
+/* Permission checks on every write                                        */
+/* ---------------------------------------------------------------------- */
+// These names shadow the `export *` re-exports above, so the UI always gets
+// the checked version: the member's role must allow changing the module,
+// and the record must be at one of their properties. (Demo only: Supabase
+// enforces the same rules with Row Level Security.)
+
+const guard = (module, fn) => async (...args) => { assertCan(module, args); return fn(...args); };
+
+export const createProperty = guard('properties', portfolio.createProperty);
+export const updateProperty = guard('properties', portfolio.updateProperty);
+export const archiveProperty = guard('properties', portfolio.archiveProperty);
+export const restoreProperty = guard('properties', portfolio.restoreProperty);
+export const createBuilding = guard('properties', portfolio.createBuilding);
+export const updateBuilding = guard('properties', portfolio.updateBuilding);
+export const archiveBuilding = guard('properties', portfolio.archiveBuilding);
+export const restoreBuilding = guard('properties', portfolio.restoreBuilding);
+export const createFloor = guard('properties', portfolio.createFloor);
+export const updateFloor = guard('properties', portfolio.updateFloor);
+export const archiveFloor = guard('properties', portfolio.archiveFloor);
+export const restoreFloor = guard('properties', portfolio.restoreFloor);
+export const createUnit = guard('properties', portfolio.createUnit);
+export const updateUnit = guard('properties', portfolio.updateUnit);
+export const archiveUnit = guard('properties', portfolio.archiveUnit);
+export const restoreUnit = guard('properties', portfolio.restoreUnit);
+export const createVariant = guard('properties', portfolio.createVariant);
+export const updateVariant = guard('properties', portfolio.updateVariant);
+export const createUnitsFromVariant = guard('properties', portfolio.createUnitsFromVariant);
+export const archiveVariant = guard('properties', portfolio.archiveVariant);
+export const restoreVariant = guard('properties', portfolio.restoreVariant);
+export const addDocumentRecord = guard('properties', portfolio.addDocumentRecord);
+export const removeDocumentRecord = guard('properties', portfolio.removeDocumentRecord);
+
+export const createTenant = guard('tenants', tenancy.createTenant);
+export const updateTenant = guard('tenants', tenancy.updateTenant);
+export const archiveTenant = guard('tenants', tenancy.archiveTenant);
+export const restoreTenant = guard('tenants', tenancy.restoreTenant);
+export const createLease = guard('leases', tenancy.createLease);
+export const renewLease = guard('leases', tenancy.renewLease);
+export const terminateLease = guard('leases', tenancy.terminateLease);
+export const reinstateLease = guard('leases', tenancy.reinstateLease);
+export const extendLease = guard('leases', tenancy.extendLease);
+export const rescheduleLease = guard('leases', tenancy.rescheduleLease);
+export const updateLease = guard('leases', tenancy.updateLease);
+
+export const generateChargesForPeriod = guard('finance', finance.generateChargesForPeriod);
+export const createCharge = guard('finance', finance.createCharge);
+export const updateCharge = guard('finance', finance.updateCharge);
+export const adjustCharge = guard('finance', finance.adjustCharge);
+export const cancelCharge = guard('finance', finance.cancelCharge);
+export const recordPayment = guard('finance', finance.recordPayment);
+export const reversePayment = guard('finance', finance.reversePayment);
+export const applyCredit = guard('finance', finance.applyCredit);
+export const settleDepositOnExit = guard('finance', finance.settleDepositOnExit);
+export const recordDepositTransaction = guard('finance', finance.recordDepositTransaction);
+export const reverseDepositTransaction = guard('finance', finance.reverseDepositTransaction);
+export const createExpense = guard('finance', finance.createExpense);
+export const updateExpense = guard('finance', finance.updateExpense);
+export const voidExpense = guard('finance', finance.voidExpense);
+export const addFollowUp = guard('finance', finance.addFollowUp);
+
+const DELETE_MODULE = { property: 'properties', building: 'properties', floor: 'properties', unit: 'properties', variant: 'properties', tenant: 'tenants', lease: 'leases', maintenance: 'maintenance' };
+export const deleteRecord = async (kind, id, ...rest) => {
+  assertCan(DELETE_MODULE[kind] || 'team', [id]);
+  return deletion.deleteRecord(kind, id, ...rest);
+};
 
 // Bring occupancy and rent charges up to date with today's date.
 if (syncTenancies()) commit({ type: 'tenancy:synced' });
@@ -49,10 +128,28 @@ const { PROPERTY_TYPES, UNIT_TYPES } = catalogData;
 /* Session & organisations                                                 */
 /* ---------------------------------------------------------------------- */
 
-export async function getSession() {
+/**
+ * The signed-in member and their organisations. `email` comes from the
+ * demonstration sign-in (signIn.js); without it, the demonstration account.
+ * user.access lists the member's level per module; user.scope is 'all' or
+ * 'assigned' (only user.propertyIds).
+ */
+export async function getSession(email) {
   await latency(40);
-  const organisations = db.user.memberships.map((m) => ({ ...byId(db.organisations, m.organisationId), role: m.role }));
-  return clone({ user: db.user, organisations, dataSource: config.dataSource });
+  const member = (email && setActorByEmail(email)) || actor();
+  if (member && email) noteSignIn(member.id);
+  const role = ROLES[member?.role];
+  const organisations = member
+    ? [{ ...byId(db.organisations, member.organisationId), role: role?.label || member.role }]
+    : db.user.memberships.map((m) => ({ ...byId(db.organisations, m.organisationId), role: m.role }));
+  const user = member
+    ? {
+      id: member.id, name: member.name, email: member.email, photo: member.photo, jobTitle: member.jobTitle,
+      role: member.role, roleLabel: role?.label, scope: member.scope, propertyIds: [...member.propertyIds],
+      access: accessOf(member), demoAccount: member.demoAccount,
+    }
+    : db.user;
+  return clone({ user, organisations, dataSource: config.dataSource });
 }
 
 /* ---------------------------------------------------------------------- */
@@ -216,7 +313,16 @@ export async function listActivities(orgId, { limit = 10 } = {}) {
 
 export async function listNotifications(orgId) {
   await latency(40);
-  return clone(ofOrg(db.notifications, orgId));
+  // Keep only notifications that point somewhere the member may go.
+  const allowed = (href = '') => {
+    const path = href.replace(/^#/, '').split('?')[0] || '/';
+    const module = moduleOfPath(path);
+    if (module && !can(module)) return false;
+    const [, first, id] = path.split('/');
+    const kind = { properties: 'property', tenants: 'tenant', leases: 'lease', charges: 'charge', payments: 'payment', receipts: 'payment', deposits: 'deposit', expenses: 'expense' }[first];
+    return !kind || !id || canSeeRecord(kind, id);
+  };
+  return clone(ofOrg(db.notifications, orgId).filter((n) => allowed(n.href)));
 }
 
 /* ---------------------------------------------------------------------- */
@@ -293,6 +399,8 @@ export async function search(orgId, query) {
       };
     });
 
+  // Balances are money: only for roles that can see rent and payments.
+  if (!can('finance')) [...tenants, ...units].forEach((r) => { r.preview.balance = null; r.preview.overdue = null; });
   return clone({ properties, units, tenants });
 }
 
@@ -302,6 +410,7 @@ export async function search(orgId, query) {
 
 /** input: { propertyId, unitId?, title, category, priority, description } */
 export async function createMaintenanceRequest(orgId, input) {
+  assertCan('maintenance', [input]);
   await latency(220);
   const property = byId(db.properties, input.propertyId);
   if (!property || property.organisationId !== orgId) throw new Error('Property not found.');
@@ -317,7 +426,7 @@ export async function createMaintenanceRequest(orgId, input) {
   syncTenancies();
   db.activities.unshift({
     id: `act-${id}`, type: 'maintenance', organisationId: orgId, propertyId: input.propertyId, unitId: record.unitId, at: record.reportedAt,
-    title: 'Maintenance request logged', detail: `${record.title}${record.unitId ? ` · Unit ${byId(db.units, record.unitId)?.label}` : ''}`,
+    title: 'Maintenance request logged', detail: `${record.title}${record.unitId ? ` · Unit ${byId(db.units, record.unitId)?.label}` : ''}`, actor: actorName(),
   });
   commit({ type: 'maintenance:created', id });
   return clone(enrich(record));
@@ -348,6 +457,7 @@ export async function updateMaintenanceStatus(id, status) {
  * (syncTenancies): out of service while open, available again once resolved.
  */
 export async function updateMaintenance(id, patch) {
+  assertCan('maintenance', [id]);
   await latency(160);
   const record = byId(db.maintenance, id);
   if (!record) throw new Error('Request not found.');
@@ -364,7 +474,7 @@ export async function updateMaintenance(id, patch) {
   if (status === 'resolved' && !wasResolved) {
     db.activities.unshift({
       id: `act-${id}-done-${Date.now()}`, type: 'resolved', organisationId: record.organisationId, propertyId: record.propertyId,
-      at: record.resolvedAt, title: 'Maintenance completed', detail: record.title,
+      at: record.resolvedAt, title: 'Maintenance completed', detail: record.title, actor: actorName(),
     });
   }
   commit({ type: 'maintenance:updated', id });
@@ -383,6 +493,7 @@ export async function getDataStatus() {
 
 /** Discard local changes. The page must reload to regenerate the dataset. */
 export async function resetDemoData() {
+  assertCan('team');
   clearSavedData();
 }
 

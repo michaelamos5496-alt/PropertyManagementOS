@@ -92,8 +92,17 @@ every payment is marked *manually recorded* (`verification: manual`).
 | **Maintenance issues** | Clicking a request (Maintenance page, property tab, unit page) opens its room with the issue in full at the top: description, tenant, vendor, cost, dates, the room's availability, a status selector and the off-the-market tick box. Common-area requests open the property's Maintenance tab. |
 | **Search** | `⌘K` or `/` finds tenants by name, phone (with or without spaces), email, ID, or the unit and property they rent; units and rooms by number ("A-101", "unit A-101", "room 9") or current tenant. Selecting a tenant or unit shows everything about it beside the results (contact, ID, work, emergency contact, tenancy, rent, balance, open issues) with links to the profile, payments, lease and unit. |
 | **Change lease status** | *Change status* on every lease (lease page and tenancy cards) lists what can happen from its current status, each with a reason kept in the history. Upcoming: change dates or move in today, cancel. Active / expiring: extend, renew, give notice or end now. On notice: withdraw notice, change the last day, end now. Expired: extend (reactivates) or renew. Terminated / cancelled: reinstate, which restores the rent the early end cancelled. Renewed: open the renewal. |
-| **Splash & sign-in** | A splash screen (FIE mark on the hero artwork) shows while the app loads. A **demonstration** sign-in screen comes first: the demo account (ama.owusu@example.com) signs in with any password of 4+ characters, *Keep me signed in* remembers it in this browser, and *Sign out* in the profile menu returns to it. There is no real authentication until Supabase Auth. |
+| **Splash & sign-in** | A splash screen (FIE mark on the hero artwork) shows while the app loads. A **demonstration** sign-in screen comes first: any active team member's email (default: ama.owusu@example.com, or pick from *Sign in as another team member*) signs in with any password of 4+ characters, *Keep me signed in* remembers it in this browser, and *Sign out* in the profile menu returns to it. There is no real authentication until Supabase Auth. |
+| **Team & access** | `#/team`, `#/team/:id`: mini accounts for G29's published team (names, job titles, groups and headshots from the G29 website; roles and `@example.com` emails are demonstration values), plus the demo account. Each person has a **role** (Owner, Portfolio manager, Accounts, Administration, Facilities supervisor, Facility officer) that sets *no access / view only / view & change* for each area, and a **clearance**: all properties, or only the properties in their charge. A facility officer sees only their properties, with those rooms, tenants and maintenance, and no money or leases. Owners and portfolio managers add members, change roles, **add or remove the properties in someone's charge** straight from their profile, suspend / reactivate (nothing is deleted), and *Sign in as them* to check what they see. Menus, search, the Overview, buttons and record pages all follow the role; pages outside it show *No access*. |
 | **Controls** | Integer amounts only; every financial write is audited (who, when, before/after); reversal instead of deletion; duplicate references refused; balances recomputed from allocations, never stored. Deleting a whole property, lease or tenant (typed confirmation) is the only path that removes payments, and it is audited. |
+
+**Access control is demonstration only.** The checks run in the browser
+(`js/services/access.js`: lists filtered by clearance, every write checked in
+`repository.js`, pages guarded in `app.js`), so they shape what each person
+sees but are not security. With Supabase the same rules are enforced by Row
+Level Security (`database/schema.sql`: `member_properties`,
+`can_access_property()`, `member_can()`), and new members are invited with
+Supabase Auth from a server-side function.
 
 **Simulated in this phase:** all data (localStorage), the signed-in user, the
 reference sequences, the PDF and print output (generated in the browser),
@@ -197,6 +206,7 @@ fie/
 │   ├── portfolio.css          Phase 2: forms, image picker, portfolio, structure, unit workspace
 │   ├── tenancy.css            Phase 3: tenancy cards, availability notices
 │   ├── finance.css            Phase 4: KPIs, ledger, wizard, A4 documents, print
+│   ├── team.css               Team & access: members, roles, access levels
 │   ├── auth.css               Splash screen and demo sign-in
 │   ├── responsive.css         Breakpoints: 1360 / 1180 / 900 / 600
 │   └── mobile.css             Swipeable card rows, bottom action bar, touch sizing
@@ -212,7 +222,9 @@ fie/
 │   │   ├── tenancyService.js  Tenants and leases: profiles, availability, sign / renew / end
 │   │   ├── ledger.js / financeService.js  Phase 4 ledger: charges, payments, allocations, deposits, expenses, audit
 │   │   ├── rentSchedule.js    Rent periods and due dates for a lease
-│   │   ├── relations.js       Joins and derived fields (placement, stats)
+│   │   ├── access.js          Signed-in member, role checks, property clearance (demo only)
+│   │   ├── teamService.js     Team members: add, edit, assign properties, suspend
+│   │   ├── relations.js       Joins and derived fields (placement, stats); lists filtered by clearance
 │   │   ├── demoDatabase.js    Demo dataset + localStorage persistence + change events
 │   │   └── metrics.js         Pure business calculations (occupancy, arrears, monthly rent…)
 │   ├── components/            Sidebar, topbar, modal, popover, palette, charts…

@@ -6,18 +6,20 @@
 
 import { html, mount } from '../utils/dom.js';
 import { icon } from './icons.js';
+import { can } from '../services/repository.js';
 
 const SHORTCUTS = [
-  { label: 'Vacant units', href: '#/properties?view=vacant' },
-  { label: 'Overdue rent', href: '#/payments?status=overdue' },
-  { label: 'Leases expiring soon', href: '#/leases?filter=expiring' },
-  { label: 'Open maintenance', href: '#/maintenance?status=active' },
+  { label: 'Vacant units', href: '#/properties?view=vacant', module: 'properties' },
+  { label: 'Overdue rent', href: '#/payments?status=overdue', module: 'finance' },
+  { label: 'Leases expiring soon', href: '#/leases?filter=expiring', module: 'leases' },
+  { label: 'Open maintenance', href: '#/maintenance?status=active', module: 'maintenance' },
 ];
 
 export function createDock(el, { onSearch, onShortcuts }) {
-  mount(el, html`
+  // Rendered when shown, so the chips follow the signed-in member's role.
+  const render = () => mount(el, html`
     <div class="dock__chips" role="list" aria-label="Shortcuts">
-      ${SHORTCUTS.map((s) => html`<a class="chip" role="listitem" href="${s.href}">${s.label} ${icon('arrowUpRight', 13)}</a>`)}
+      ${SHORTCUTS.filter((s) => can(s.module)).map((s) => html`<a class="chip" role="listitem" href="${s.href}">${s.label} ${icon('arrowUpRight', 13)}</a>`)}
     </div>
     <div class="dock__bar">
       <span class="icon-btn icon-btn--plain" aria-hidden="true">${icon('search', 18)}</span>
@@ -25,6 +27,7 @@ export function createDock(el, { onSearch, onShortcuts }) {
       <button class="icon-btn icon-btn--plain" type="button" data-action="dock-help" aria-label="Keyboard shortcuts">${icon('help', 18)}</button>
     </div>
   `);
+  render();
 
   el.addEventListener('click', (event) => {
     const action = event.target.closest('[data-action]')?.dataset.action;
@@ -34,6 +37,7 @@ export function createDock(el, { onSearch, onShortcuts }) {
 
   return {
     setVisible(visible) {
+      if (visible) render();
       el.classList.toggle('is-hidden', !visible);
       el.inert = !visible;
     },

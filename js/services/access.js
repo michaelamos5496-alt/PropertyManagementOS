@@ -1,0 +1,159 @@
+/**
+ * Access control: who is signed in, what their role lets them do, and which
+ * properties they can see (their "clearance").
+ *
+ * Every list the service layer returns passes through visible() (see
+ * relations.js ofOrg / activePropertiesOf), every write goes through
+ * assertCan() (see repository.js), and the router refuses pages outside the
+ * member's role or properties (app.js).
+ *
+ * IMPORTANT: in this demonstration build these checks run in the browser, so
+ * they shape what each person sees but are NOT security: anyone with the
+ * browser's developer tools can read the local data. With Supabase the same
+ * rules are enforced by Row Level Security in the database (see
+ * database/schema.sql: can_access_property(), member_can()).
+ */
+
+import { db, byId, setActorResolver } from './demoDatabase.js';
+import { ROLES, LEVELS, MODULES } from '../data/team.js';
+
+export class PermissionError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'PermissionError';
+  }
+}
+
+let actorId = null;
+
+/** The signed-in member, or the demonstration account before sign-in. */
+export function actor() {
+  const team = db.team || [];
+  return byId(team, actorId) || team.find((m) => m.demoAccount) || team[0] || null;
+}
+
+export const actorName = () => actor()?.name || db.user?.name || 'FIE';
+setActorResolver(actorName);
+
+/** Set the signed-in member by email. Returns the member, or null if unknown or suspended. */
+export function setActorByEmail(email) {
+  const e = String(email || '').trim().toLowerCase();
+  const member = (db.team || []).find((m) => m.email.toLowerCase() === e && m.status === 'active');
+  actorId = member?.id || null;
+  return member || null;
+}
+
+/** The active member with this email (sign-in check), without signing in. */
+export function memberForEmail(email) {
+  const e = String(email || '').trim().toLowerCase();
+  return (db.team || []).find((m) => m.email.toLowerCase() === e) || null;
+}
+
+/** Effective access per module for a member (role defaults). */
+export function accessOf(member) {
+  return { ...(ROLES[member?.role]?.access || {}) };
+}
+
+/** Does the signed-in member have at least `level` on `module`? */
+export function can(module, level = 'view') {
+  const member = actor();
+  if (!member) return true; // no team yet (very old saved data): behave as before
+  return (LEVELS[accessOf(member)[module]] ?? 0) >= LEVELS[level];
+}
+
+/** Property ids the member may see, or null for every property. */
+export function scopeIds(member = actor()) {
+  if (!member || member.scope !== 'assigned') return null;
+  return new Set(member.propertyIds || []);
+}
+
+export function canSeeProperty(propertyId) {
+  const ids = scopeIds();
+  return !ids || ids.has(propertyId);
+}
+
+/** A tenant is visible when any of their leases is at a visible property. */
+export function canSeeTenant(tenantId) {
+  const ids = scopeIds();
+  if (!ids) return true;
+  return db.leases.some((l) => l.tenantId === tenantId && ids.has(l.propertyId));
+}
+
+/** Filter any collection to what the member may see. */
+export function visible(list) {
+  const ids = scopeIds();
+  if (!ids) return list;
+  if (list === db.tenants) {
+    const seen = new Set(db.leases.filter((l) => ids.has(l.propertyId)).map((l) => l.tenantId));
+    return list.filter((t) => seen.has(t.id));
+  }
+  if (list === db.properties) return list.filter((p) => ids.has(p.id));
+  return list.filter((item) => {
+    if (item.propertyId) return ids.has(item.propertyId);
+    if (item.tenantId) return canSeeTenant(item.tenantId);
+    return true;
+  });
+}
+
+const COLLECTIONS = {
+  property: 'properties', unit: 'units', building: 'buildings', floor: 'floors', variant: 'variants',
+  tenant: 'tenants', lease: 'leases', charge: 'charges', payment: 'payments', deposit: 'deposits',
+  expense: 'expenses', maintenance: 'maintenance', document: 'documents',
+};
+
+/** Can the member open this record? kind is one of COLLECTIONS' keys. */
+export function canSeeRecord(kind, id) {
+  if (kind === 'property') return canSeeProperty(id);
+  if (kind === 'tenant') return canSeeTenant(id);
+  const record = byId(db[COLLECTIONS[kind]] || [], id);
+  if (!record) return true; // let the page say "not found"
+  if (record.propertyId) return canSeeProperty(record.propertyId);
+  if (record.tenantId) return canSeeTenant(record.tenantId);
+  return true;
+}
+
+/** The property a write touches, from its first argument (an id or a payload). */
+function propertyOfArg(arg) {
+  if (!arg) return null;
+  if (typeof arg === 'object') {
+    if (arg.propertyId) return arg.propertyId;
+    for (const [key, kind] of [['unitId', 'units'], ['leaseId', 'leases'], ['chargeId', 'charges']]) {
+      if (arg[key]) return byId(db[kind], arg[key])?.propertyId || null;
+    }
+    return null;
+  }
+  if (typeof arg !== 'string') return null;
+  if (byId(db.properties, arg)) return arg;
+  for (const kind of Object.values(COLLECTIONS)) {
+    const record = byId(db[kind] || [], arg);
+    if (record?.propertyId) return record.propertyId;
+  }
+  return null;
+}
+
+const moduleLabel = (id) => MODULES.find((m) => m.id === id)?.label.toLowerCase() || id;
+
+/** Throw PermissionError unless the member may change `module` (and the touched property). */
+export function assertCan(module, args = []) {
+  const member = actor();
+  if (!can(module, 'manage')) {
+    throw new PermissionError(`Your role (${ROLES[member?.role]?.label || 'member'}) can’t change ${moduleLabel(module)}. Ask an owner or portfolio manager.`);
+  }
+  const ids = scopeIds(member);
+  if (!ids) return;
+  for (const arg of args.slice(0, 2)) {
+    const pid = propertyOfArg(arg);
+    if (pid && !ids.has(pid)) throw new PermissionError('That property is outside your clearance. Ask an owner or portfolio manager to assign it to you.');
+  }
+}
+
+/** Route → module, for page guards and navigation. */
+export function moduleOfPath(path) {
+  if (path === '/') return 'overview';
+  const first = path.split('/')[1];
+  return {
+    properties: 'properties', tenants: 'tenants', leases: 'leases', maintenance: 'maintenance',
+    finance: 'finance', charges: 'finance', payments: 'finance', receipts: 'finance', arrears: 'finance', deposits: 'finance', expenses: 'finance',
+    reports: 'reports', team: 'team', settings: null,
+  }[first] ?? null;
+}

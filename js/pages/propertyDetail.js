@@ -27,6 +27,15 @@ import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
 
+// What the signed-in member may change (their role; see services/access.js).
+const canEditProperty = () => repo.can('properties', 'manage');
+const canEditLeases = () => repo.can('leases', 'manage');
+const canLogIssues = () => repo.can('maintenance', 'manage');
+/** Tabs that need a module the member may not have. */
+const TAB_MODULE = { leases: 'leases', payments: 'finance' };
+
+const tabsFor = () => TABS.filter((t) => !TAB_MODULE[t.id] || repo.can(TAB_MODULE[t.id]));
+
 const TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'details', label: 'Details' },
@@ -180,7 +189,7 @@ function overviewTab(p) {
       </article>
 
       <article class="card">
-        ${cardHead('Open maintenance', p.archived ? '' : html`<button class="btn btn--ghost btn--sm" type="button" data-action="log-maintenance">${icon('plus', 14)} Log issue</button>`)}
+        ${cardHead('Open maintenance', p.archived || !canLogIssues() ? '' : html`<button class="btn btn--ghost btn--sm" type="button" data-action="log-maintenance">${icon('plus', 14)} Log issue</button>`)}
         ${open.length ? html`<div class="list">${open.slice(0, 4).map(maintenanceRow)}</div>`
           : emptyState({ iconName: 'checkCircle', title: 'Nothing outstanding', text: 'No open maintenance requests for this property.' })}
       </article>
@@ -307,7 +316,7 @@ function archivedSection(p) {
 
 function structureTab(p, { showArchived }) {
   const archivedTotal = p.archivedStructure.buildings.length + p.archivedStructure.floors.length + p.archivedStructure.units.length;
-  const editable = !p.archived;
+  const editable = !p.archived && canEditProperty();
   const toolbar = html`
     <div class="toolbar structure-toolbar">
       <div class="legend" aria-label="Unit status legend">
@@ -401,7 +410,7 @@ const variantSpecs = (v) => [
 ].filter(Boolean).join(' · ');
 
 function variantCard(p, v) {
-  const editable = !p.archived;
+  const editable = !p.archived && canEditProperty();
   const rate = v.units ? v.occupied / v.units : 0;
   return html`
     <article class="card variant-card">
@@ -431,7 +440,7 @@ function variantCard(p, v) {
 }
 
 function variantsTab(p) {
-  const editable = !p.archived;
+  const editable = !p.archived && canEditProperty();
   const linked = p.units.filter((u) => u.variantId).length;
   return html`
     <div class="toolbar">
@@ -484,7 +493,7 @@ function unitsTable(p, filter, q) {
           return html`<button class="segmented__option" type="button" data-unit-filter="${f.id}" aria-pressed="${f.id === filter}">${f.label} <span class="tab__count">${count}</span></button>`;
         })}
       </div>
-      ${p.archived ? '' : html`<button class="btn btn--primary btn--sm ml-auto" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>`}
+      ${p.archived || !canEditProperty() ? '' : html`<button class="btn btn--primary btn--sm ml-auto" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>`}
     </div>
     <div class="card card--flush">
       ${rows.length ? html`
@@ -512,7 +521,7 @@ function unitsTable(p, filter, q) {
           </table>
         </div>` : p.units.length
           ? emptyState({ iconName: 'search', title: 'No units in this view', text: 'Try another filter or search.' })
-          : emptyState({ iconName: 'door', title: 'No rooms or units yet', text: 'Add rooms directly, or set up buildings and floors in Structure.', action: p.archived ? '' : html`<button class="btn btn--primary btn--sm" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>` })}
+          : emptyState({ iconName: 'door', title: 'No rooms or units yet', text: 'Add rooms directly, or set up buildings and floors in Structure.', action: p.archived || !canEditProperty() ? '' : html`<button class="btn btn--primary btn--sm" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>` })}
     </div>`;
 }
 
@@ -523,7 +532,7 @@ function unitsTable(p, filter, q) {
 function documentsTab(p) {
   return html`
     <article class="card">
-      ${cardHead('Documents', p.archived ? '' : html`<button class="btn btn--secondary btn--sm" type="button" data-action="add-document">${icon('plus', 14)} Record document</button>`)}
+      ${cardHead('Documents', p.archived || !canEditProperty() ? '' : html`<button class="btn btn--secondary btn--sm" type="button" data-action="add-document">${icon('plus', 14)} Record document</button>`)}
       <div class="notice" style="margin-bottom:16px">${icon('info', 16)}<span>File storage arrives with Supabase Storage in a later phase. For now FIE records each document’s details; sample documents have no file behind them.</span></div>
       ${p.documents.length ? html`
         <div class="list">
@@ -565,7 +574,7 @@ const RELATION_LABEL = { current: 'Current', upcoming: 'Moving in', past: 'Forme
 const RELATION_TONE = { current: 'success', upcoming: 'info', past: 'plain' };
 
 function tenantsTab(p) {
-  const editable = !p.archived;
+  const editable = !p.archived && canEditLeases();
   const newLeaseBtn = editable ? html`<button class="btn btn--primary btn--sm" type="button" data-new-lease>${icon('plus', 14)} New lease</button>` : '';
   if (!p.tenants.length) return html`<div class="card">${emptyState({ iconName: 'users', title: 'No tenants yet', text: 'Sign a lease for a vacant unit and the tenant appears here.', action: newLeaseBtn })}</div>`;
   const balanceOf = (tenantId) => p.charges.filter((c) => c.tenantId === tenantId && c.status !== 'paid').reduce((s, c) => s + c.balance, 0);
@@ -580,7 +589,7 @@ function tenantsTab(p) {
       </div>
       <div class="table-wrap" style="margin:0">
         <table class="table">
-          <thead><tr><th scope="col">Tenant</th><th scope="col">Unit</th><th scope="col">Tenancy</th><th scope="col">Phone</th><th scope="col">Dates</th><th scope="col" class="is-num">Balance</th></tr></thead>
+          <thead><tr><th scope="col">Tenant</th><th scope="col">Unit</th><th scope="col">Tenancy</th><th scope="col">Phone</th><th scope="col">Dates</th>${repo.can('finance') ? html`<th scope="col" class="is-num">Balance</th>` : ''}</tr></thead>
           <tbody>
             ${rows.map((t) => {
               const bal = balanceOf(t.id);
@@ -591,7 +600,7 @@ function tenantsTab(p) {
                   <td>${badge(RELATION_LABEL[t.relation] || t.relation, RELATION_TONE[t.relation])}</td>
                   <td class="num">${t.phone}</td>
                   <td>${date(t.leaseStart)} – ${date(t.leaseEnd)}</td>
-                  <td class="is-num ${bal ? 'text-danger' : ''}">${money(bal)}</td>
+                  ${repo.can('finance') ? html`<td class="is-num ${bal ? 'text-danger' : ''}">${money(bal)}</td>` : ''}
                 </tr>`;
             })}
           </tbody>
@@ -601,7 +610,7 @@ function tenantsTab(p) {
 }
 
 function leasesTab(p) {
-  const editable = !p.archived;
+  const editable = !p.archived && canEditLeases();
   const newLeaseBtn = editable ? html`<button class="btn btn--primary btn--sm" type="button" data-new-lease>${icon('plus', 14)} New lease</button>` : '';
   if (!p.leases.length) return html`<div class="card">${emptyState({ iconName: 'lease', title: 'No leases yet', text: 'Leases signed for this property’s units appear here, and stay as history once they end.', action: newLeaseBtn })}</div>`;
   const live = p.leases.filter((l) => l.current || l.status === 'upcoming').sort((a, b) => (a.status === 'upcoming') - (b.status === 'upcoming') || a.daysLeft - b.daysLeft);
@@ -706,9 +715,9 @@ function maintenanceRow(m) {
 
 function maintenanceTab(p, issue) {
   return html`
-    ${issue ? issueCard(issue, { editable: !p.archived }) : ''}
+    ${issue ? issueCard(issue, { editable: !p.archived && canLogIssues() }) : ''}
     <article class="card">
-      ${cardHead('Maintenance requests', html`<button class="btn btn--secondary btn--sm" type="button" data-action="log-maintenance">${icon('plus', 14)} Log issue</button>`)}
+      ${cardHead('Maintenance requests', canLogIssues() ? html`<button class="btn btn--secondary btn--sm" type="button" data-action="log-maintenance">${icon('plus', 14)} Log issue</button>` : '')}
       ${p.maintenance.length ? html`<div class="list">${p.maintenance.map(maintenanceRow)}</div>`
         : emptyState({ iconName: 'checkCircle', title: 'No maintenance history' })}
     </article>`;
@@ -741,7 +750,7 @@ export default async function propertyDetailPage(ctx) {
   }
 
   const state = {
-    tab: TABS.some((t) => t.id === query.tab) ? query.tab : 'overview',
+    tab: tabsFor().some((t) => t.id === query.tab) ? query.tab : 'overview',
     unitFilter: UNIT_FILTERS.some((f) => f.id === query.units) ? query.units : 'all',
     unitQuery: query.uq || '',
     activityFilter: ACTIVITY_FILTERS.some((f) => f.id === query.activity) ? query.activity : 'all',
@@ -798,14 +807,14 @@ export default async function propertyDetailPage(ctx) {
         <div class="card stat-tile"><div class="stat-tile__label">${icon('key', 14)} Occupied</div><div class="stat-tile__value figure num">${s.occupied}</div><div class="stat-tile__note">${pluralize(s.tenants, 'current tenant')}</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">${icon('door', 14)} Vacant</div><div class="stat-tile__value figure num ${s.vacant ? 'text-danger' : ''}">${s.vacant}</div><div class="stat-tile__note">${[s.reserved ? `${s.reserved} reserved` : '', s.maintenance ? `${s.maintenance} under maintenance` : ''].filter(Boolean).join(' · ') || 'Available to let'}</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">${icon('chart', 14)} Occupancy</div><div class="stat-tile__value figure num">${percent(s.occupancyRate)}</div><div style="margin-top:10px">${meter(s.occupancyRate)}</div></div>
-        <div class="card stat-tile"><div class="stat-tile__label">${icon('wallet', 14)} Rent roll / month</div><div class="stat-tile__value figure num">${money(s.rentRoll, { whole: true })}</div><div class="stat-tile__note">of ${money(s.potentialRent, { whole: true })} if fully let</div></div>
-        <div class="card stat-tile"><div class="stat-tile__label">${icon('alert', 14)} Outstanding rent</div><div class="stat-tile__value figure num ${s.overdue ? 'text-danger' : ''}">${money(s.outstanding, { whole: true })}</div><div class="stat-tile__note">${money(s.overdue, { whole: true })} overdue</div></div>
+        ${repo.can('finance') ? html`<div class="card stat-tile"><div class="stat-tile__label">${icon('wallet', 14)} Rent roll / month</div><div class="stat-tile__value figure num">${money(s.rentRoll, { whole: true })}</div><div class="stat-tile__note">of ${money(s.potentialRent, { whole: true })} if fully let</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">${icon('alert', 14)} Outstanding rent</div><div class="stat-tile__value figure num ${s.overdue ? 'text-danger' : ''}">${money(s.outstanding, { whole: true })}</div><div class="stat-tile__note">${money(s.overdue, { whole: true })} overdue</div></div>` : ''}
       </div>
     </section>
 
     <div class="workspace-tabs">
       <div class="tabs" role="tablist" aria-label="Property sections">
-        ${TABS.map((t) => html`
+        ${tabsFor().map((t) => html`
           <button class="tab" type="button" role="tab" id="tab-${t.id}" data-tab="${t.id}" aria-selected="${t.id === state.tab}" aria-controls="property-panel" tabindex="${t.id === state.tab ? 0 : -1}">
             ${t.label}${tabCount[t.id] ? html` <span class="tab__count">${tabCount[t.id]}</span>` : ''}
           </button>`)}
@@ -977,7 +986,7 @@ export default async function propertyDetailPage(ctx) {
       }));
       // Arrow-key navigation between tabs (WAI-ARIA tabs pattern).
       cleanup.add(delegate(root, 'keydown', '[data-tab]', (event, el) => {
-        const ids = TABS.map((t) => t.id);
+        const ids = tabsFor().map((t) => t.id);
         const i = ids.indexOf(el.dataset.tab);
         const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ids.length - 1 }[event.key];
         if (next === undefined) return;

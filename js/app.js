@@ -18,7 +18,7 @@ import { createTopbar } from './components/topbar.js';
 import { createDock } from './components/dock.js';
 import { createMobileActions } from './components/mobileActions.js';
 import { createMobileNav } from './components/mobileNav.js';
-import { isSignedIn, showSignIn, hideSplash, signOut } from './components/signIn.js';
+import { isSignedIn, showSignIn, hideSplash, signOut, currentDemoAuth } from './components/signIn.js';
 import { watchSwipers } from './components/swipe.js';
 import { openCommandPalette } from './components/commandPalette.js';
 import { openMaintenanceModal } from './components/forms.js';
@@ -53,7 +53,78 @@ const routes = [
   { path: '/maintenance', load: () => import('./pages/maintenance.js') },
   { path: '/reports', load: () => import('./pages/reports.js') },
   { path: '/settings', load: () => import('./pages/settings.js') },
+  { path: '/team', load: () => import('./pages/team.js') },
+  { path: '/team/:id', load: () => import('./pages/teamMember.js') },
 ];
+
+/* ---------------------------------------------------------------------- */
+/* Access: pages and buttons follow the member's role and clearance        */
+/* ---------------------------------------------------------------------- */
+
+// Page buttons that only read (export, print, open a receipt).
+const READ_ONLY_ACTIONS = new Set(['csv', 'print', 'pdf']);
+// Buttons that change another area than the page they sit on.
+const ACTION_MODULE = {
+  issue: 'maintenance', 'log-maintenance': 'maintenance', log: 'maintenance',
+  record: 'finance', 'record-payment': 'finance', payment: 'finance', expense: 'finance',
+  'new-lease': 'leases', renew: 'leases', status: 'leases', lease: 'leases',
+};
+
+/** Which record a detail route shows, so pages outside the member's properties are refused. */
+function recordOfPath(path) {
+  const parts = path.split('/').filter(Boolean);
+  if (parts[0] === 'properties' && parts[1]) return parts[3] ? ['unit', parts[3]] : ['property', parts[1]];
+  const kinds = { tenants: 'tenant', leases: 'lease', charges: 'charge', payments: 'payment', receipts: 'payment', deposits: 'deposit', expenses: 'expense' };
+  return kinds[parts[0]] && parts[1] ? [kinds[parts[0]], parts[1]] : null;
+}
+
+function canOpen(path) {
+  if (session?.user.id && path === `/team/${session.user.id}`) return true; // everyone may see their own access
+  const module = repo.moduleOfPath(path);
+  if (module && !repo.can(module)) return false;
+  const record = recordOfPath(path);
+  return !record || repo.canSeeRecord(...record);
+}
+
+function allowedActions(list, path) {
+  const module = repo.moduleOfPath(path);
+  const keep = list.filter((a) => {
+    if (READ_ONLY_ACTIONS.has(a.id) || (a.id === 'receipt' && /^\/payments\//.test(path))) return true;
+    const m = ACTION_MODULE[a.id] || module;
+    return !m || repo.can(m, 'manage');
+  });
+  // Facility staff can't use a property's "More" menu, so give them its maintenance button directly.
+  if (keep.length < list.length && repo.can('maintenance', 'manage') && /^\/properties\/[^/]+/.test(path)
+    && !keep.some((a) => ACTION_MODULE[a.id] === 'maintenance') && list.some((a) => a.id === 'more')) {
+    const unit = /\/units\//.test(path);
+    keep.push({ id: unit ? 'issue' : 'log-maintenance', label: 'Log issue', icon: 'wrench', variant: 'primary' });
+  }
+  return keep;
+}
+
+function deniedPage(path) {
+  const module = repo.moduleOfPath(path);
+  const outsideScope = !module || repo.can(module);
+  return {
+    title: 'No access',
+    breadcrumbs: [{ label: 'Overview', href: '#/' }, { label: 'No access' }],
+    html: html`
+      <div class="page-head"><div><p class="page-head__meta">${session?.user.roleLabel || ''}</p><h1 class="display">You don’t have access to this</h1></div></div>
+      <div class="card">${emptyState({
+        iconName: 'lock',
+        title: outsideScope ? 'This record is at a property outside your clearance' : 'Your role doesn’t include this part of FIE',
+        text: outsideScope
+          ? 'You can open the properties you are in charge of, with their rooms, tenants and maintenance. Ask an owner or portfolio manager if you need another property.'
+          : `As ${session?.user.roleLabel || 'a team member'} you can reach: ${accessSummary()}. Ask an owner or portfolio manager if you need more.`,
+        action: html`<a class="btn btn--secondary" href="#/">${icon('overview', 16)} Back to Overview</a>`,
+      })}</div>`,
+  };
+}
+
+const MODULE_NAMES = { overview: 'Overview', properties: 'properties', tenants: 'tenants', leases: 'leases', maintenance: 'maintenance', finance: 'rent & payments', reports: 'reports', team: 'the team' };
+function accessSummary() {
+  return Object.keys(MODULE_NAMES).filter((m) => repo.can(m)).map((m) => MODULE_NAMES[m]).join(', ');
+}
 
 const appEl = $('#app');
 const view = $('#view');
@@ -91,6 +162,13 @@ function toggleSidebar() {
 
 const sidebar = createSidebar($('#sidebar'), { onToggle: toggleSidebar });
 
+/** Run a quick action only if the member's role allows it. */
+const allow = (module, fn) => (...args) => {
+  if (repo.can(module, 'manage')) return fn(...args);
+  toast({ title: 'Not available for your role', text: `Ask an owner or portfolio manager. You can reach: ${accessSummary()}.`, tone: 'warning' });
+  return undefined;
+};
+
 const actions = {
   addProperty: () => openPropertyForm({
     orgId: store.get().organisationId,
@@ -108,6 +186,7 @@ const actions = {
   addTenant: () => openTenantForm({ orgId: store.get().organisationId, onSaved: (t) => router.navigate(`#/tenants/${t.id}`) }),
   newLease: (preset = {}) => openLeaseForm({ orgId: store.get().organisationId, preset, onSaved: (l) => router.navigate(`#/leases/${l.id}`) }),
   openSearch: (initialQuery = '') => openCommandPalette({
+    can: (module) => repo.can(module),
     orgId: store.get().organisationId,
     initialQuery,
     navigate: (href) => router.navigate(href),
@@ -117,10 +196,13 @@ const actions = {
       { id: 'new-lease', label: 'Sign a new lease', icon: 'lease', run: () => actions.newLease() },
       { id: 'record-payment', label: 'Record a payment', icon: 'wallet', run: () => actions.recordPayment() },
       { id: 'record-expense', label: 'Record an expense', icon: 'receipt', run: () => actions.addExpense() },
-      { id: 'log-maintenance', label: 'Log a maintenance request', icon: 'wrench', run: () => actions.logMaintenance() },
-    ],
+      { id: 'log-maintenance', label: 'Log a maintenance request', icon: 'wrench', run: () => actions.logMaintenance(), module: 'maintenance' },
+    ].filter((a) => repo.can(a.module || { 'add-property': 'properties', 'add-tenant': 'tenants', 'new-lease': 'leases' }[a.id] || 'finance', 'manage')),
   }),
 };
+for (const [name, module] of Object.entries({ addProperty: 'properties', editProperty: 'properties', recordPayment: 'finance', addExpense: 'finance', logMaintenance: 'maintenance', addTenant: 'tenants', newLease: 'leases' })) {
+  actions[name] = allow(module, actions[name]);
+}
 
 const topbar = createTopbar($('#topbar'), {
   onSearch: () => actions.openSearch(),
@@ -146,12 +228,15 @@ const dock = createDock($('#dock'), {
 
 async function refreshChrome() {
   const orgId = store.get().organisationId;
-  const [notes, maintenance, expiring, arrears] = await Promise.all([
+  const none = Promise.resolve(null);
+  const [notes, maintenance, expiringList, arrearsData] = await Promise.all([
     repo.listNotifications(orgId),
-    repo.listMaintenance(orgId, { status: 'active' }),
-    repo.listLeases(orgId, { filter: 'expiring' }),
-    repo.getArrears(orgId, { status: 'overdue' }),
+    repo.can('maintenance') ? repo.listMaintenance(orgId, { status: 'active' }) : Promise.resolve([]),
+    repo.can('leases') ? repo.listLeases(orgId, { filter: 'expiring' }) : none,
+    repo.can('finance') ? repo.getArrears(orgId, { status: 'overdue' }) : none,
   ]);
+  const expiring = expiringList || [];
+  const arrears = arrearsData || { tenants: 0, rows: [] };
   notifications = notes;
   sidebar.setCounts({
     maintenance: { value: maintenance.length, alert: maintenance.some((m) => m.priority === 'urgent'), hint: 'open requests' },
@@ -161,6 +246,7 @@ async function refreshChrome() {
   mobileNav.setCounts({
     finance: { value: arrears.tenants, alert: arrears.rows.some((r) => r.daysOverdue > 30), hint: 'tenants overdue' },
     menu: { value: maintenance.length, alert: maintenance.some((m) => m.priority === 'urgent'), hint: 'open maintenance requests' },
+    maintenance: { value: maintenance.length, alert: maintenance.some((m) => m.priority === 'urgent'), hint: 'open maintenance requests' },
   });
   topbar.render();
 }
@@ -221,6 +307,7 @@ async function renderRoute({ route, params, query, path }, { preserveScroll = fa
 
   let page;
   try {
+    if (!canOpen(path)) throw Object.assign(new Error('No access'), { denied: true });
     const module = await route.load();
     page = await module.default({
       params,
@@ -233,16 +320,20 @@ async function renderRoute({ route, params, query, path }, { preserveScroll = fa
       reload: () => router.reload(),
     });
   } catch (error) {
-    console.error('[FIE] page failed to render', error);
-    page = errorPage(error);
+    if (error?.denied) page = deniedPage(path);
+    else {
+      console.error('[FIE] page failed to render', error);
+      page = errorPage(error);
+    }
   }
   clearTimeout(skeletonTimer);
   if (token !== navToken) return; // superseded by a newer navigation
 
   appEl.dataset.hero = page.hero || 'compact';
   document.title = `${page.title} · ${config.appName}`;
-  topbar.update({ breadcrumbs: page.breadcrumbs || [{ label: page.title }], actions: page.actions || [] });
-  mobileActions.update(page.actions || []);
+  const pageActions = allowedActions(page.actions || [], path);
+  topbar.update({ breadcrumbs: page.breadcrumbs || [{ label: page.title }], actions: pageActions });
+  mobileActions.update(pageActions);
 
   view.classList.remove('is-leaving', 'is-entering');
   mount(view, page.html);
@@ -319,7 +410,7 @@ document.addEventListener('keydown', (event) => {
 
   const now = Date.now();
   if (lastKey === 'g' && now - lastKeyAt < 900) {
-    const map = { o: '#/', p: '#/properties', t: '#/tenants', l: '#/leases', y: '#/payments', m: '#/maintenance', r: '#/reports', s: '#/settings' };
+    const map = { o: '#/', p: '#/properties', t: '#/tenants', l: '#/leases', y: '#/payments', m: '#/maintenance', r: '#/reports', s: '#/settings', a: '#/team' };
     if (map[event.key]) router.navigate(map[event.key]);
     lastKey = '';
     return;
@@ -342,14 +433,20 @@ mqMobile.addEventListener('change', () => {
 /* ---------------------------------------------------------------------- */
 
 async function boot() {
-  session = await repo.getSession();
-  if (!isSignedIn()) {
+  session = await repo.getSession(currentDemoAuth()?.email);
+  // Signed out, or the saved account was suspended or removed: show sign-in.
+  if (!isSignedIn() || session.user.email !== currentDemoAuth()?.email?.toLowerCase()) {
     // Demonstration sign-in (no real authentication; see signIn.js).
     window.__fieBooted = true; // the app loaded; waiting for the user is not a failure
-    const signedIn = showSignIn(session.user);
+    const signedIn = showSignIn(session.user, {
+      check: (email) => repo.memberForEmail(email),
+      accounts: (await repo.listTeam(session.organisations[0].id, { status: 'active' })).map((m) => ({ name: m.name, email: m.email, roleLabel: m.roleLabel, photo: m.photo })),
+    });
     await hideSplash();
-    await signedIn;
+    const email = await signedIn;
+    session = await repo.getSession(email);
   }
+  document.documentElement.dataset.role = session.user.role || '';
   const saved = store.get().organisationId;
   // Open the first client (G29) when the data is new, e.g. after an upgrade.
   const fresh = (await repo.getDataStatus()).generated;

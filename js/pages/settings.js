@@ -56,10 +56,12 @@ export default async function settingsPage(ctx) {
               ${org?.website ? html`<dt>Website</dt><dd><a href="${org.website}" target="_blank" rel="noopener noreferrer">${org.website.replace(/^https?:\/\//, '')}</a></dd>` : ''}
               <dt>Currency</dt><dd>${currency().name} (${currency().code}, ${currency().symbol})</dd>
               <dt>Data</dt><dd>${org?.client ? 'Client portfolio from its published listings; units, tenants and payments are demonstration data' : 'Demonstration data'}</dd>
-              <dt>Your role</dt><dd>${org?.role}</dd>
+              <dt>Your role</dt><dd>${org?.role}${session.user.scope ? ` · ${session.user.scope === 'assigned' ? `${session.user.propertyIds.length} ${session.user.propertyIds.length === 1 ? 'property' : 'properties'}` : 'all properties'}` : ''}${session.user.id ? html` · <a href="#/team/${session.user.id}">See what you can access</a>` : ''}</dd>
               <dt>Signed in as</dt><dd>${session.user.name} · ${session.user.email}</dd>
             </dl>
-            <div class="notice" style="margin-top:20px">${icon('info', 16)}<span>Editing organisation details and inviting team members will be available once accounts are backed by Supabase Auth.</span></div>
+            ${repo.can('team', 'manage')
+              ? html`<div class="notice" style="margin-top:20px">${icon('shield', 16)}<span>Add team members, change their roles and choose which properties they can see in <a href="#/team">Team &amp; access</a>. Editing organisation details arrives with Supabase.</span></div>`
+              : html`<div class="notice" style="margin-top:20px">${icon('info', 16)}<span>Your role and properties are set by an owner or portfolio manager.</span></div>`}
           </article>
 
           <article class="card" id="settings-prefs">
@@ -88,10 +90,10 @@ export default async function settingsPage(ctx) {
               <div><div class="setting-row__title">Supabase</div><div class="setting-row__text">Database, authentication and file storage. The repository layer is ready for a Supabase adapter; no connection is configured.</div></div>
               ${badge(config.supabase.url ? 'Configured' : 'Not connected', config.supabase.url ? 'success' : '')}
             </div>
-            <div class="setting-row">
+            ${repo.can('team', 'manage') ? html`<div class="setting-row">
               <div><div class="setting-row__title">Reset demonstration data</div><div class="setting-row__text">Discard everything you have added or changed in this browser and regenerate the sample portfolio.</div></div>
               <button class="btn btn--secondary btn--sm" type="button" data-action="reset-data">${icon('refresh', 14)} Reset</button>
-            </div>
+            </div>` : ''}
           </article>
 
           <article class="card" id="settings-about">

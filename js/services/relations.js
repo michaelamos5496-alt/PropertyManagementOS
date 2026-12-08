@@ -6,6 +6,7 @@
  */
 
 import { db, byId, isLive } from './demoDatabase.js';
+import { visible } from './access.js';
 import { PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, OWNERSHIP_TYPES, FURNISHING } from '../data/catalog.js';
 import { occupancyOf, monthlyRentOf, isCurrentLease, monthlyLeaseRent } from './metrics.js';
 import { outstandingOfCharges } from './ledger.js';
@@ -14,12 +15,15 @@ export const DIRECT_PLACEMENT = 'Directly under property';
 
 /* ---- Scoped lists (live = not archived) --------------------------------- */
 
-export const activePropertiesOf = (orgId) => db.properties.filter((p) => p.organisationId === orgId && isLive(p));
+/* Lists are limited to the signed-in member's properties (access.js visible()). */
+export const activePropertiesOf = (orgId) => visible(db.properties).filter((p) => p.organisationId === orgId && isLive(p));
 export const liveBuildingsOf = (propertyId) => db.buildings.filter((b) => b.propertyId === propertyId && isLive(b));
 export const liveFloorsOf = (buildingId) => db.floors.filter((f) => f.buildingId === buildingId && isLive(f)).sort((a, b) => b.level - a.level);
 export const liveUnitsOf = (propertyId) => db.units.filter((u) => u.propertyId === propertyId && isLive(u));
 export const liveVariantsOf = (propertyId) => db.variants.filter((v) => v.propertyId === propertyId && isLive(v));
-export const ofOrg = (list, orgId) => list.filter((item) => item.organisationId === orgId);
+export const ofOrg = (list, orgId) => visible(list).filter((item) => item.organisationId === orgId);
+/** Every record of the organisation, whatever the member's clearance: for system jobs and duplicate checks only. */
+export const ofOrgAll = (list, orgId) => list.filter((item) => item.organisationId === orgId);
 
 /** Live units across an organisation's active properties. */
 export function liveUnitsOfOrg(orgId) {

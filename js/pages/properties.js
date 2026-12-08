@@ -178,7 +178,7 @@ export default async function propertiesPage(ctx) {
         ${isFiltered() ? html`<button class="link-btn" type="button" data-action="clear">Clear filters</button>` : ''}
       </div>`;
     if (!all.length) {
-      return html`<div class="card">${emptyState({ iconName: 'building', title: 'No properties yet', text: 'Add your first property to start organising buildings, floors and rooms.', action: html`<button class="btn btn--primary" type="button" data-action="add-property">${icon('plus', 16)} Add a property</button>` })}</div>`;
+      return html`<div class="card">${emptyState({ iconName: 'building', title: 'No properties yet', text: 'Add your first property to start organising buildings, floors and rooms.', action: repo.can('properties', 'manage') ? html`<button class="btn btn--primary" type="button" data-action="add-property">${icon('plus', 16)} Add a property</button>` : '' })}</div>`;
     }
     if (!list.length) {
       return html`${summary}<div class="card">${emptyState({
@@ -190,7 +190,7 @@ export default async function propertiesPage(ctx) {
     }
     return html`${summary}${state.view === 'table'
       ? propertyTable(list)
-      : html`<div class="property-grid" data-swipe data-swipe-label="Properties">${list.map((p) => propertyCard(p, { menu: true }))}${!isFiltered() ? addPropertyCard() : ''}</div>`}`;
+      : html`<div class="property-grid" data-swipe data-swipe-label="Properties">${list.map((p) => propertyCard(p, { menu: repo.can('properties', 'manage') }))}${!isFiltered() && repo.can('properties', 'manage') ? addPropertyCard() : ''}</div>`}`;
   }
 
   const select = (name, label, entries, value) => html`

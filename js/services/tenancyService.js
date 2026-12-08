@@ -21,7 +21,7 @@
  */
 
 import { db, byId, isLive, latency, clone, newId, commit, logActivity } from './demoDatabase.js';
-import { enrich, ofOrg } from './relations.js';
+import { enrich, ofOrg, ofOrgAll } from './relations.js';
 import {
   leaseStatus, isCurrentLease, ENDED_LEASE_STATUSES, leaseLastDay, rangesOverlap, monthlyLeaseRent, daysUntil,
 } from './metrics.js';
@@ -244,7 +244,7 @@ function tenantFields(input, orgId, existing = null) {
   if (emergencyPhone && !PHONE.test(emergencyPhone)) fail('Enter a valid phone number for the emergency contact.', 'emergencyPhone');
 
   // The same phone or email on another tenant is almost always a duplicate profile.
-  const others = ofOrg(db.tenants, orgId).filter((t) => t.id !== existing?.id && !t.archivedAt);
+  const others = ofOrgAll(db.tenants, orgId).filter((t) => t.id !== existing?.id && !t.archivedAt);
   const samePhone = others.find((t) => cleanPhone(t.phone) === phone);
   if (samePhone) fail(`This number belongs to ${samePhone.name}. Open their profile instead of adding them again.`, 'phone');
   const sameEmail = email && others.find((t) => (t.email || '').toLowerCase() === email);

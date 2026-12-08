@@ -42,6 +42,9 @@ export default async function unitDetailPage(ctx) {
   const p = u.property;
   const propertyHref = `#/properties/${p.id}`;
   const editable = !u.archived && !p.archived;
+  // What the member's role lets them change here.
+  const editUnit = editable && repo.can('properties', 'manage');
+  const fin = repo.can('finance');
   const let_ = u.status === 'occupied' || Boolean(u.leaseId);
   let photo = 0;
 
@@ -113,7 +116,7 @@ export default async function unitDetailPage(ctx) {
     </section>
 
     <div class="grid grid--2" style="align-items:start;margin-top:var(--space-5)">
-      ${issue ? issueCard(issue, { editable }) : ''}
+      ${issue ? issueCard(issue, { editable: editable && repo.can('maintenance', 'manage') }) : ''}
       <article class="card">
         ${cardHead('Tenancy', editable && u.status !== 'maintenance' ? html`<button class="btn btn--${u.lease ? 'ghost' : 'primary'} btn--sm" type="button" data-action="lease">${icon('plus', 14)} ${u.lease || u.upcomingLease ? 'Next lease' : 'New lease'}</button>` : '')}
         ${u.lease && u.tenant ? html`
@@ -121,7 +124,7 @@ export default async function unitDetailPage(ctx) {
             ${avatar(u.tenant.name, { size: 'lg', square: u.tenant.type === 'company' })}
             <div style="min-width:0">
               <div class="h3">${u.tenant.name}</div>
-              <div class="meta">${u.tenant.type === 'company' ? `Contact: ${u.tenant.contactName}` : u.tenant.phone}${u.balance ? html` · <span class="text-danger">${money(u.balance)} due</span>` : ' · paid up'}</div>
+              <div class="meta">${u.tenant.type === 'company' ? `Contact: ${u.tenant.contactName}` : u.tenant.phone}${!fin ? '' : u.balance ? html` · <span class="text-danger">${money(u.balance)} due</span>` : ' · paid up'}</div>
             </div>
           </a>
           ${tenancyCard(u.lease, { editable })}` : emptyState({
@@ -140,13 +143,13 @@ export default async function unitDetailPage(ctx) {
       </article>
 
       <article class="card">
-        ${cardHead('Amenities & description', editable ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="edit">${icon('edit', 14)} Edit</button>` : '')}
+        ${cardHead('Amenities & description', editUnit ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="edit">${icon('edit', 14)} Edit</button>` : '')}
         ${u.amenities.length ? html`<div class="row gap-2" style="flex-wrap:wrap;margin-bottom:16px">${u.amenities.map((a) => badge(a, 'accent'))}</div>` : html`<p class="subtle" style="margin-bottom:16px">No amenities recorded.</p>`}
         ${u.description ? html`<p class="muted">${u.description}</p>` : html`<p class="subtle">No description yet.</p>`}
       </article>
 
-      <article class="card card--flush">
-        ${cardHead('Recent rent', u.openChargeId && editable ? html`<button class="btn btn--accent btn--sm" type="button" data-action="payment">${icon('wallet', 14)} Record payment</button>` : '')}
+      ${fin ? html`<article class="card card--flush">
+        ${cardHead('Recent rent', u.openChargeId && editable && repo.can('finance', 'manage') ? html`<button class="btn btn--accent btn--sm" type="button" data-action="payment">${icon('wallet', 14)} Record payment</button>` : '')}
         ${u.charges.length ? html`
           <div class="table-wrap" style="margin:0">
             <table class="table">
@@ -157,10 +160,10 @@ export default async function unitDetailPage(ctx) {
               </tbody>
             </table>
           </div>` : html`<div style="padding:0 var(--space-5) var(--space-5)">${emptyState({ iconName: 'receipt', title: 'No rent charged yet', text: 'Rent charges start when a lease is signed.' })}</div>`}
-      </article>
+      </article>` : ''}
 
       <article class="card">
-        ${cardHead('Maintenance', editable ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="issue">${icon('plus', 14)} Log issue</button>` : '')}
+        ${cardHead('Maintenance', editable && repo.can('maintenance', 'manage') ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="issue">${icon('plus', 14)} Log issue</button>` : '')}
         ${u.maintenance.length ? html`
           <div class="list">
             ${u.maintenance.slice(0, 5).map((m) => html`

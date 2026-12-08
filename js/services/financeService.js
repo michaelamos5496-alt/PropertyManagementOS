@@ -33,7 +33,8 @@
 
 import { db, byId, latency, clone, newId, commit, logActivity, touch } from './demoDatabase.js';
 import { ValidationError } from './errors.js';
-import { enrich, ofOrg } from './relations.js';
+import { enrich, ofOrg, ofOrgAll } from './relations.js';
+import { actorName, visible } from './access.js';
 import {
   ledgerIndex, chargeState, chargeView, paymentState, paymentView, allocationLines, chargeAllocationLines,
   depositState, depositView, expenseView, balancesOf, nextReference, methodLabel,
@@ -49,7 +50,7 @@ import {
 
 const fail = (message, field) => { throw new ValidationError(message, field); };
 const text = (v, max = 200) => (v == null ? '' : String(v).trim()).slice(0, max);
-const actor = () => db.user.name;
+const actor = () => actorName();
 const nowIso = () => new Date().toISOString();
 const PHONE = /^(\+233|0)\d{9}$/;
 /** Methods that always leave a reference (MoMo ID, bank or cheque number…). */
@@ -175,7 +176,7 @@ export async function generateChargesForPeriod(orgId, { from, to, propertyId = '
   let created = 0;
   let skipped = 0;
   let leases = 0;
-  for (const lease of ofOrg(db.leases, orgId)) {
+  for (const lease of ofOrgAll(db.leases, orgId)) {
     if (propertyId && lease.propertyId !== propertyId) continue;
     const r = ensureLeaseSchedule(lease, { from: start, to: end });
     created += r.created.length;
@@ -489,7 +490,7 @@ export async function listPayableTenants(orgId) {
     const s = chargeState(c, now);
     if (s.outstandingMinor && s.isDue) open.set(c.tenantId, (open.get(c.tenantId) || 0) + s.outstandingMinor);
   }
-  const withLease = new Set(db.leases.filter((l) => l.organisationId === orgId && leaseStatus(l, now) !== 'cancelled').map((l) => l.tenantId));
+  const withLease = new Set(visible(db.leases).filter((l) => l.organisationId === orgId && leaseStatus(l, now) !== 'cancelled').map((l) => l.tenantId));
   return clone(ofOrg(db.tenants, orgId)
     .filter((t) => withLease.has(t.id))
     .map((t) => ({ id: t.id, name: t.name, phone: t.phone, archived: Boolean(t.archivedAt), outstandingMinor: open.get(t.id) || 0, outstanding: fromMinor(open.get(t.id) || 0, currencyOf(orgId)) }))
@@ -1247,7 +1248,7 @@ export async function getFinanceOverview(orgId, period) {
   });
 
   // Property performance.
-  const properties = db.properties.filter((p) => p.organisationId === orgId && !p.archivedAt);
+  const properties = visible(db.properties).filter((p) => p.organisationId === orgId && !p.archivedAt);
   const perf = properties.map((p) => {
     const charged = sumMinor(dueInPeriod.filter((x) => x.c.propertyId === p.id), (x) => x.s.effectiveMinor);
     const collected = sumMinor(received.filter((x) => x.propertyId === p.id), (x) => x.amountMinor);
@@ -1503,7 +1504,7 @@ export async function listAuditLog(orgId, { entityId = '', limit = 100 } = {}) {
 /** Small lists for filters (properties with their buildings and units). */
 export async function listFinanceFilters(orgId) {
   await latency(20);
-  const properties = db.properties.filter((p) => p.organisationId === orgId).sort((a, b) => a.name.localeCompare(b.name));
+  const properties = visible(db.properties).filter((p) => p.organisationId === orgId).sort((a, b) => a.name.localeCompare(b.name));
   return clone({
     currency: currencyOf(orgId),
     properties: properties.map((p) => ({

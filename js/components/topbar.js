@@ -66,10 +66,10 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
         <span class="topbar__divider" aria-hidden="true"></span>
 
         <button class="profile-pill" type="button" data-action="profile" aria-haspopup="dialog" aria-expanded="false" aria-label="Account and organisation">
-          ${avatar(session?.user.name || '', { size: 'sm' })}
+          ${avatar(session?.user.name || '', { size: 'sm', photo: session?.user.photo })}
           <span class="profile-pill__text">
             <span class="profile-pill__name">${session?.user.name}</span>
-            <span class="profile-pill__org">${org?.shortName || ''}</span>
+            <span class="profile-pill__org">${session?.user.roleLabel || org?.shortName || ''}</span>
           </span>
           ${icon('chevronDown', 15)}
         </button>
@@ -133,10 +133,11 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
     const currentOrg = store.get().organisationId;
     return html`
       <div class="popover__head" style="justify-content:flex-start">
-        ${avatar(session.user.name, { size: 'lg' })}
+        ${avatar(session.user.name, { size: 'lg', photo: session.user.photo })}
         <div style="min-width:0">
           <div class="popover__title">${session.user.name}</div>
           <div class="meta truncate">${session.user.email}</div>
+          ${session.user.roleLabel ? html`<div class="meta truncate">${session.user.roleLabel}${session.user.scope === 'assigned' ? ` · ${session.user.propertyIds.length} ${session.user.propertyIds.length === 1 ? 'property' : 'properties'}` : ' · All properties'}</div>` : ''}
         </div>
       </div>
       <div class="popover__section">
@@ -154,9 +155,10 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
           </button>`)}
       </div>
       <div class="popover__section">
+        ${session.user.id ? html`<a class="menu-item" href="#/team/${session.user.id}">${icon('shield', 17)} My role &amp; access</a>` : ''}
         <a class="menu-item" href="#/settings">${icon('settings', 17)} Settings</a>
         <button class="menu-item" type="button" data-profile-action="shortcuts">${icon('help', 17)} Keyboard shortcuts</button>
-        <button class="menu-item" type="button" data-profile-action="signout">${icon('logout', 17)} Sign out</button>
+        <button class="menu-item" type="button" data-profile-action="signout">${icon('logout', 17)} Sign out or switch account</button>
       </div>`;
   }
 

@@ -25,7 +25,12 @@ export default async function tenantsPage(ctx) {
   let view = VIEWS.some((v) => v.id === query.view) ? query.view : 'current';
   let q = query.q || '';
   let type = ['individual', 'company'].includes(query.type) ? query.type : 'all';
-  const SORTS = { name: 'Name A–Z', balance: 'Largest balance first', ending: 'Lease ending soonest' };
+  // Balances are money: only roles with access to rent and payments see them.
+  const fin = repo.can('finance');
+  const canAdd = repo.can('tenants', 'manage');
+  // A tenant's rent is lease information: hidden from roles with neither leases nor money.
+  const showRent = fin || repo.can('leases');
+  const SORTS = fin ? { name: 'Name A–Z', balance: 'Largest balance first', ending: 'Lease ending soonest' } : { name: 'Name A–Z', ending: 'Lease ending soonest' };
   let sort = Object.hasOwn(SORTS, query.sort) ? query.sort : 'name';
   // Phones show the card list a page at a time; changing a filter starts again.
   const PAGE = 20;
@@ -65,7 +70,7 @@ export default async function tenantsPage(ctx) {
         iconName: 'users',
         title: q || type !== 'all' ? 'No tenants match' : view === 'applicant' ? 'No applicants' : 'No tenants here yet',
         text: q || type !== 'all' ? 'Try a name, unit, phone number or property.' : 'Add a tenant, then sign a lease for them.',
-        action: html`<button class="btn btn--primary btn--sm" type="button" data-action="add-tenant">${icon('plus', 14)} Add tenant</button>`,
+        action: canAdd ? html`<button class="btn btn--primary btn--sm" type="button" data-action="add-tenant">${icon('plus', 14)} Add tenant</button>` : '',
       })}</div>`;
     }
     return html`
@@ -73,7 +78,7 @@ export default async function tenantsPage(ctx) {
         <div class="card__head"><h3 class="card__title">${pluralize(rows.length, 'tenant')}</h3></div>
         <div class="table-wrap" style="margin:0">
           <table class="table">
-            <thead><tr><th scope="col">Tenant</th>${showStatus ? html`<th scope="col">Status</th>` : ''}<th scope="col">Property · unit</th><th scope="col">Phone</th><th scope="col">Lease</th><th scope="col" class="is-num">Monthly rent</th><th scope="col" class="is-num">Balance</th></tr></thead>
+            <thead><tr><th scope="col">Tenant</th>${showStatus ? html`<th scope="col">Status</th>` : ''}<th scope="col">Property · unit</th><th scope="col">Phone</th><th scope="col">Lease</th>${showRent ? html`<th scope="col" class="is-num">Monthly rent</th>` : ''}${fin ? html`<th scope="col" class="is-num">Balance</th>` : ''}</tr></thead>
             <tbody>
               ${rows.map((t) => html`
                 <tr data-href="#/tenants/${t.id}" tabindex="0">
@@ -82,8 +87,8 @@ export default async function tenantsPage(ctx) {
                   <td>${where(t)}</td>
                   <td class="num" style="white-space:nowrap">${t.phone}</td>
                   <td>${leaseCell(t)}</td>
-                  <td class="is-num">${t.rent ? money(t.rent, { whole: true }) : html`<span class="subtle">—</span>`}</td>
-                  <td class="is-num ${t.balance ? 'text-danger' : ''}">${money(t.balance)}</td>
+                  ${showRent ? html`<td class="is-num">${t.rent ? money(t.rent, { whole: true }) : html`<span class="subtle">—</span>`}</td>` : ''}
+                  ${fin ? html`<td class="is-num ${t.balance ? 'text-danger' : ''}">${money(t.balance)}</td>` : ''}
                 </tr>`)}
             </tbody>
           </table>
@@ -96,14 +101,14 @@ export default async function tenantsPage(ctx) {
                 <span class="tenant-card__body">
                   <span class="tenant-card__top">
                     <span class="tenant-card__name">${t.name}</span>
-                    ${t.balance ? html`<span class="tenant-card__balance text-danger num">${money(t.balance)}</span>` : t.leaseId && t.status !== 'past' ? html`<span class="tenant-card__balance text-success">Paid up</span>` : ''}
+                    ${!fin ? '' : t.balance ? html`<span class="tenant-card__balance text-danger num">${money(t.balance)}</span>` : t.leaseId && t.status !== 'past' ? html`<span class="tenant-card__balance text-success">Paid up</span>` : ''}
                   </span>
                   <span class="tenant-card__sub">${t.type === 'company' ? `Company · ${t.contactName}` : t.occupation || 'Individual'}${showStatus ? html` · ${TENANT_STATUS[t.status]?.label || t.status}` : ''}</span>
                   <span class="tenant-card__where">${t.unitLabel ? `${t.propertyName} · Unit ${t.unitLabel}` : 'No lease yet'}</span>
                   <span class="tenant-card__meta">
                     ${t.leaseId ? html`<span>${t.status === 'upcoming' ? `Starts ${date(t.leaseStart)}` : `${t.status === 'past' ? 'Ended' : 'Ends'} ${date(t.leaseEnd)}`}</span>` : ''}
                     ${['expiring', 'notice', 'expired'].includes(t.leaseStatus) && t.status !== 'past' ? statusBadge(LEASE_STATUS, t.leaseStatus) : ''}
-                    ${t.rent ? html`<span class="num">${money(t.rent, { whole: true })}/mo</span>` : ''}
+                    ${t.rent && showRent ? html`<span class="num">${money(t.rent, { whole: true })}/mo</span>` : ''}
                   </span>
                 </span>
               </a>
@@ -133,7 +138,7 @@ export default async function tenantsPage(ctx) {
         <div class="card stat-tile"><div class="stat-tile__label">Current tenants</div><div class="stat-tile__value figure num">${number(count('current'))}</div><div class="stat-tile__note">${number(everyone.filter((t) => t.status === 'current' && t.type === 'company').length)} companies</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">Moving in</div><div class="stat-tile__value figure num">${number(count('upcoming'))}</div><div class="stat-tile__note">signed, not started</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">Applicants</div><div class="stat-tile__value figure num">${number(count('applicant'))}</div><div class="stat-tile__note">no lease yet</div></div>
-        <div class="card stat-tile"><div class="stat-tile__label">With a balance due</div><div class="stat-tile__value figure num">${number(inArrears.length)}</div><div class="stat-tile__note">${money(arrears, { whole: true })} outstanding</div></div>
+        ${fin ? html`<div class="card stat-tile"><div class="stat-tile__label">With a balance due</div><div class="stat-tile__value figure num">${number(inArrears.length)}</div><div class="stat-tile__note">${money(arrears, { whole: true })} outstanding</div></div>` : ''}
       </div>
       <div class="toolbar">
         <div class="segmented" role="group" aria-label="Tenant status">

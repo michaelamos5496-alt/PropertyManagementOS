@@ -12,6 +12,7 @@
  */
 
 import { generateDemoDatabase } from '../data/generate.js';
+import { seedTeam } from '../data/team.js';
 
 // Kept as 'estateos.*' through the rename to FIE so saved demo data is not orphaned.
 const STORAGE_KEY = 'estateos.demo-db';
@@ -46,6 +47,13 @@ export const db = restored?.db || generateDemoDatabase(new Date());
 db.variants ||= [];
 for (const key of ['charges', 'adjustments', 'payments', 'allocations', 'deposits', 'depositTransactions', 'expenses', 'followUps', 'auditLog']) db[key] ||= [];
 db.sequences ||= {};
+// Team members (mini accounts). Added to saved data too, so nothing is reset.
+const addedTeam = !Array.isArray(db.team);
+if (addedTeam) db.team = seedTeam(db.organisations[0]?.id || 'org-g29');
+
+/* Who is acting, for activity entries. Set by access.js (the signed-in member). */
+let actorNameOf = () => db.user.name;
+export const setActorResolver = (fn) => { actorNameOf = fn; };
 
 /* ---- Revision: bumped by every write, so derived figures can be cached ---- */
 let rev = 0;
@@ -78,6 +86,9 @@ function save() {
     return false;
   }
 }
+
+/** Save without notifying listeners (bookkeeping such as a sign-in time). */
+export const saveQuietly = () => save();
 
 /** Forget the saved snapshot. The caller reloads the page afterwards. */
 export function clearSavedData() {
@@ -151,10 +162,10 @@ export function logActivity({ organisationId, propertyId, type, title, detail = 
     at: new Date().toISOString(),
     title,
     detail,
-    actor: db.user.name,
+    actor: actorNameOf(),
     ...(amount ? { amount } : {}),
   });
 }
 
 // Save the first time, so a refresh shows the same generated portfolio.
-if (!restored) save();
+if (!restored || addedTeam) save();

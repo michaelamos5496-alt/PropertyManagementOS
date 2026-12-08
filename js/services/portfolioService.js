@@ -19,6 +19,7 @@
 
 import { db, byId, isLive, latency, clone, newId, commit, logActivity } from './demoDatabase.js';
 import { ValidationError } from './errors.js';
+import { actorName, visible } from './access.js';
 import {
   PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, FURNISHING, OWNERSHIP_TYPES, REGIONS,
   SETTABLE_UNIT_STATUSES, DEFAULT_PROPERTY_PHOTO, DOCUMENT_CATEGORIES,
@@ -101,7 +102,7 @@ export const PROPERTY_SORTS = {
 export async function listProperties(orgId, { status = 'active', category = 'all', type = 'all', region = 'all', query = '', sort = 'name' } = {}) {
   await latency();
   const q = text(query).toLowerCase();
-  const list = db.properties
+  const list = visible(db.properties)
     .filter((p) => p.organisationId === orgId)
     .filter((p) => status === 'all' || (status === 'archived' ? p.archivedAt : !p.archivedAt))
     .map(describeProperty)
@@ -331,7 +332,7 @@ function documentRecord(propertyId, orgId, doc) {
     fileType: text(doc.fileType).toUpperCase().slice(0, 6) || 'FILE',
     sizeKb: Math.max(1, Math.round(Number(doc.sizeKb) || 1)),
     uploadedAt: new Date().toISOString(),
-    uploadedBy: db.user.name,
+    uploadedBy: actorName(),
     recordOnly: true, // the file itself is not stored in Phase 2
   };
 }

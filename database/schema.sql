@@ -41,14 +41,40 @@ create table organisations (
   created_at    timestamptz not null default now()
 );
 
-create type member_role as enum ('owner', 'manager', 'accountant', 'viewer');
+-- Team roles (js/data/team.js ROLES mirrors this). 'accountant' and 'viewer'
+-- are kept for older rows; new accounts use the others.
+create type member_role as enum (
+  'owner', 'manager', 'accountant', 'viewer',
+  'accounts', 'administration', 'facilities_lead', 'facility_officer'
+);
+-- Property clearance: every property, or only those in member_properties.
+create type member_scope as enum ('all', 'assigned');
+create type member_status as enum ('active', 'suspended');
 
 create table organisation_members (
   organisation_id uuid not null references organisations(id) on delete cascade,
   user_id         uuid not null references auth.users(id) on delete cascade,
   role            member_role not null default 'viewer',
+  scope           member_scope not null default 'all',
+  status          member_status not null default 'active',
+  job_title       text,
+  team_group      text,                       -- leadership | administration | facilities | other
   created_at      timestamptz not null default now(),
-  primary key (organisation_id, user_id)
+  created_by      uuid references auth.users(id),
+  primary key (organisation_id, user_id),
+  -- Owners and portfolio managers always see every property.
+  check (scope = 'all' or role not in ('owner', 'manager'))
+);
+
+-- The properties a member with scope 'assigned' is in charge of.
+create table member_properties (
+  organisation_id uuid not null,
+  user_id         uuid not null,
+  property_id     uuid not null,              -- FK added after properties exists (below)
+  assigned_at     timestamptz not null default now(),
+  assigned_by     uuid references auth.users(id),
+  primary key (organisation_id, user_id, property_id),
+  foreign key (organisation_id, user_id) references organisation_members(organisation_id, user_id) on delete cascade
 );
 
 -- Helper used by every RLS policy.
@@ -65,6 +91,46 @@ returns boolean language sql stable security definer set search_path = public as
   select exists (
     select 1 from organisation_members m
     where m.organisation_id = org and m.user_id = auth.uid() and m.role = any(roles)
+      and m.status = 'active'
+  );
+$$;
+
+-- Clearance: may the signed-in member see this property? (scope 'all', or
+-- the property is in member_properties). Used by the property-scoped
+-- policies below, so a facility officer reads only their properties' rows.
+create or replace function can_access_property(org uuid, property uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from organisation_members m
+    where m.organisation_id = org and m.user_id = auth.uid() and m.status = 'active'
+      and (m.scope = 'all' or exists (
+        select 1 from member_properties mp
+        where mp.organisation_id = org and mp.user_id = m.user_id and mp.property_id = property
+      ))
+  );
+$$;
+
+-- Module access per role ('none' | 'view' | 'manage'), the same table as
+-- js/data/team.js. member_can(org, 'finance', 'manage') guards money RPCs,
+-- member_can(org, 'maintenance', 'manage') maintenance writes, and so on.
+create or replace function member_can(org uuid, module text, level text default 'view')
+returns boolean language sql stable security definer set search_path = public as $$
+  with r as (
+    select m.role from organisation_members m
+    where m.organisation_id = org and m.user_id = auth.uid() and m.status = 'active'
+  ), access(role, module, lvl) as (values
+    ('owner','*',2), ('manager','*',2),
+    ('accounts','overview',1), ('accounts','properties',1), ('accounts','tenants',1), ('accounts','leases',1),
+    ('accounts','maintenance',1), ('accounts','finance',2), ('accounts','reports',1),
+    ('administration','overview',1), ('administration','properties',1), ('administration','tenants',2),
+    ('administration','leases',2), ('administration','maintenance',2), ('administration','finance',1),
+    ('facilities_lead','overview',1), ('facilities_lead','properties',1), ('facilities_lead','tenants',1), ('facilities_lead','maintenance',2),
+    ('facility_officer','overview',1), ('facility_officer','properties',1), ('facility_officer','tenants',1), ('facility_officer','maintenance',2),
+    ('accountant','finance',2), ('viewer','overview',1)
+  )
+  select exists (
+    select 1 from r join access a on a.role = r.role::text and (a.module = module or a.module = '*')
+    where a.lvl >= case level when 'manage' then 2 else 1 end
   );
 $$;
 
@@ -607,14 +673,42 @@ begin
   end loop;
 end $$;
 
+-- Property clearance: tables with a property_id are also limited to the
+-- member's properties. (Tenants are visible through their leases.)
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'buildings', 'unit_variants', 'units', 'leases', 'maintenance_requests', 'documents', 'activity_log',
+    'rent_charges', 'payments', 'security_deposits', 'expenses'
+  ] loop
+    execute format('create policy "%1$s_clearance" on %1$I as restrictive for select using (property_id is null or can_access_property(organisation_id, property_id))', t);
+  end loop;
+end $$;
+create policy "properties_clearance" on properties as restrictive for select using (can_access_property(organisation_id, id));
+create policy "tenants_clearance" on tenants as restrictive for select using (exists (
+  select 1 from organisation_members m where m.organisation_id = tenants.organisation_id and m.user_id = auth.uid() and m.scope = 'all'
+) or exists (
+  select 1 from leases l where l.tenant_id = tenants.id and can_access_property(l.organisation_id, l.property_id)
+));
+
+alter table member_properties add foreign key (property_id) references properties(id) on delete cascade;
+alter table member_properties enable row level security;
+create policy "member_properties_select" on member_properties for select using (is_org_member(organisation_id));
+create policy "member_properties_manage" on member_properties for all
+  using (member_can(organisation_id, 'team', 'manage'))
+  with check (member_can(organisation_id, 'team', 'manage'));
+
 alter table organisations enable row level security;
 create policy "organisations_select" on organisations for select using (is_org_member(id));
 
 alter table organisation_members enable row level security;
 create policy "members_select" on organisation_members for select using (is_org_member(organisation_id));
 create policy "members_manage" on organisation_members for all
-  using (has_org_role(organisation_id, array['owner']::member_role[]))
-  with check (has_org_role(organisation_id, array['owner']::member_role[]));
+  using (has_org_role(organisation_id, array['owner', 'manager']::member_role[]))
+  with check (has_org_role(organisation_id, array['owner', 'manager']::member_role[]));
+-- New members are invited with Supabase Auth (inviteUserByEmail) from a
+-- server-side function that holds the service-role key, never the browser.
 
 -- Financial ledger: members (incl. accountants and viewers) may READ; nobody
 -- writes directly. All writes go through the RPC functions above, which check
@@ -630,3 +724,8 @@ begin
     execute format('create policy "%1$s_select" on %1$I for select using (is_org_member(organisation_id))', t);
   end loop;
 end $$;
+
+-- Floors carry no property_id: they follow their building's clearance.
+create policy "floors_clearance" on floors as restrictive for select using (exists (
+  select 1 from buildings b where b.id = floors.building_id and can_access_property(b.organisation_id, b.property_id)
+));

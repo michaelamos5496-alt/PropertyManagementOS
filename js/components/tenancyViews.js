@@ -9,15 +9,19 @@ import { money, date, pluralize } from '../utils/format.js';
 import { icon } from './icons.js';
 import { meter, statusBadge, LEASE_STATUS } from './ui.js';
 import { openRenewLeaseForm, openTerminateLeaseForm, openLeaseStatusDialog } from './tenancyForms.js';
+import { can } from '../services/repository.js';
 
 /** The tenancy card for one current or upcoming lease. */
+/** Lease link, or the unit's page for roles that can't open leases. */
+const leaseHref = (l) => (can('leases') ? `#/leases/${l.id}` : `#/properties/${l.propertyId}/units/${l.unitId}`);
+
 export function tenancyCard(l, { showTenant = false, editable = true } = {}) {
   const upcoming = l.status === 'upcoming';
   return html`
     <div class="tenancy">
       <div class="tenancy__head">
         <div>
-          <a class="h3" href="#/leases/${l.id}">${showTenant ? l.tenantName : `Unit ${l.unitLabel}`}</a>
+          <a class="h3" href="${leaseHref(l)}">${showTenant ? l.tenantName : `Unit ${l.unitLabel}`}</a>
           <div class="meta"><a href="#/properties/${l.propertyId}">${l.propertyName}</a>${showTenant ? ` · Unit ${l.unitLabel}` : ` · ${l.placement}`}</div>
         </div>
         ${statusBadge(LEASE_STATUS, l.status)}
@@ -29,15 +33,15 @@ export function tenancyCard(l, { showTenant = false, editable = true } = {}) {
       </div>
       <p class="meta">${upcoming ? `Starts in ${pluralize(l.daysToStart, 'day')}` : l.status === 'notice' ? `Ending early: last day in ${pluralize(l.daysLeft, 'day')}` : `${pluralize(l.daysLeft, 'day')} left`} · ${l.termMonths}-month term${l.renewedToId ? ' · renewal signed' : ''}</p>
       <dl class="kv" style="margin-top:12px">
-        <dt>Rent</dt><dd class="num">${money(l.rent)} <span class="subtle">${l.frequencyLabel.toLowerCase()}</span></dd>
-        <dt>Deposit held</dt><dd class="num">${money(l.deposit)}</dd>
+        ${can('finance') || can('leases') ? html`<dt>Rent</dt><dd class="num">${money(l.rent)} <span class="subtle">${l.frequencyLabel.toLowerCase()}</span></dd>` : ''}
+        ${can('finance') ? html`<dt>Deposit held</dt><dd class="num">${money(l.deposit)}</dd>` : ''}
         <dt>Rent due on</dt><dd>Day ${l.paymentDay || 1}</dd>
       </dl>
-      ${editable ? html`
+      ${editable && can('leases') ? html`
         <div class="row gap-2" style="margin-top:16px;flex-wrap:wrap">
           <a class="btn btn--secondary btn--sm" href="#/leases/${l.id}">${icon('lease', 14)} Open lease</a>
-          ${l.canRenew ? html`<button class="btn btn--secondary btn--sm" type="button" data-renew="${l.id}">${icon('refresh', 14)} Renew</button>` : ''}
-          <button class="btn btn--ghost btn--sm" type="button" data-lease-status="${l.id}">${icon('sliders', 14)} Change status</button>
+          ${l.canRenew && can('leases', 'manage') ? html`<button class="btn btn--secondary btn--sm" type="button" data-renew="${l.id}">${icon('refresh', 14)} Renew</button>` : ''}
+          ${can('leases', 'manage') ? html`<button class="btn btn--ghost btn--sm" type="button" data-lease-status="${l.id}">${icon('sliders', 14)} Change status</button>` : ''}
         </div>` : ''}
     </div>`;
 }
@@ -54,9 +58,9 @@ export function leaseHistoryTable(leases, { showTenant = false, showUnit = true 
         </tr></thead>
         <tbody>
           ${leases.map((l) => html`
-            <tr data-href="#/leases/${l.id}" tabindex="0">
-              ${showTenant ? html`<td><a class="table__primary" href="#/leases/${l.id}">${l.tenantName}</a></td>` : ''}
-              ${showUnit ? html`<td><a class="table__primary" href="#/leases/${l.id}">${l.propertyName}</a><span class="table__sub">Unit ${l.unitLabel}</span></td>` : ''}
+            <tr data-href="${leaseHref(l)}" tabindex="0">
+              ${showTenant ? html`<td><a class="table__primary" href="${leaseHref(l)}">${l.tenantName}</a></td>` : ''}
+              ${showUnit ? html`<td><a class="table__primary" href="${leaseHref(l)}">${l.propertyName}</a><span class="table__sub">Unit ${l.unitLabel}</span></td>` : ''}
               <td>${date(l.startDate)}</td>
               <td>${l.status === 'cancelled' ? html`${date(l.endDate)}<span class="table__sub">never started</span>` : html`${date(l.lastDay)}${l.terminatedOn ? html`<span class="table__sub">agreed ${date(l.endDate)}</span>` : ''}`}</td>
               <td class="is-num">${l.termMonths} mo</td>

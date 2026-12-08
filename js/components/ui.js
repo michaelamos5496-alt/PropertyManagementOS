@@ -103,11 +103,12 @@ const AVATAR_TONES = [
   'linear-gradient(145deg, #C9A29A, #8E5F55)',
 ];
 
-export function avatar(name, { size = '', square = false } = {}) {
+export function avatar(name, { size = '', square = false, photo = null } = {}) {
   let h = 0;
   for (const ch of name || '') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const bg = AVATAR_TONES[h % AVATAR_TONES.length];
-  return html`<span class="avatar ${size ? `avatar--${size}` : ''} ${square ? 'avatar--square' : ''}" style="--avatar-bg:${bg}" aria-hidden="true">${initials(name)}</span>`;
+  const face = photo ? html`<img class="avatar__photo" src="${photo}" alt="" loading="lazy" decoding="async">` : initials(name);
+  return html`<span class="avatar ${size ? `avatar--${size}` : ''} ${square ? 'avatar--square' : ''} ${photo ? 'avatar--photo' : ''}" style="--avatar-bg:${bg}" aria-hidden="true">${face}</span>`;
 }
 
 export function meter(rate, { label } = {}) {

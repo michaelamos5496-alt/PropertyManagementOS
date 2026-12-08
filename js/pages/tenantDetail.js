@@ -36,11 +36,14 @@ export default async function tenantDetailPage(ctx) {
   const { params, orgId } = ctx;
   const t = await repo.getTenant(params.id);
   if (!t || t.organisationId !== orgId) return notFound();
-  const tab = ctx.query.tab === 'financial' ? 'financial' : 'profile';
+  const fin_ok = repo.can('finance');
+  const tab = ctx.query.tab === 'financial' && fin_ok ? 'financial' : 'profile';
   const fin = tab === 'financial' ? await repo.getTenantFinance(t.id) : null;
 
   const active = t.leases.filter((l) => l.current || l.status === 'upcoming');
-  const editable = !t.archived;
+  // Edit buttons follow the member's role: tenant profile, and leases separately.
+  const editable = !t.archived && repo.can('tenants', 'manage');
+  const leaseEditable = !t.archived && repo.can('leases', 'manage');
   const company = t.type === 'company';
 
   const newLease = () => openLeaseForm({ orgId, preset: { tenantId: t.id } });
@@ -66,7 +69,7 @@ export default async function tenantDetailPage(ctx) {
             <span class="glass-tag">${TENANT_STATUS[t.status].label}</span>
             ${t.unitLabel && t.status !== 'past' ? html`<a class="glass-tag" href="#/properties/${t.propertyId}/units/${t.unitId}">${t.propertyName} · ${t.unitLabel}</a>` : ''}
             ${t.moveInDate ? html`<span class="glass-tag">Tenant since ${monthYear(t.moveInDate)}</span>` : ''}
-            ${t.balance > 0 ? html`<span class="glass-tag">${money(t.balance)} due</span>` : ''}
+            ${t.balance > 0 && fin_ok ? html`<span class="glass-tag">${money(t.balance)} due</span>` : ''}
           </div>
         </div>
       </div>
@@ -80,19 +83,19 @@ export default async function tenantDetailPage(ctx) {
 
     <div class="workspace-tabs">
       <div class="tabs" role="tablist" aria-label="Tenant sections">
-        ${[['profile', 'Profile & tenancy'], ['financial', 'Financial']].map(([id, label]) => html`<button class="tab" type="button" role="tab" data-tab="${id}" aria-selected="${id === tab}">${label}${id === 'financial' && t.balance > 0 ? html` <span class="tab__count">${money(t.balance, { whole: true })}</span>` : ''}</button>`)}
+        ${[['profile', 'Profile & tenancy'], ...(fin_ok ? [['financial', 'Financial']] : [])].map(([id, label]) => html`<button class="tab" type="button" role="tab" data-tab="${id}" aria-selected="${id === tab}">${label}${id === 'financial' && t.balance > 0 ? html` <span class="tab__count">${money(t.balance, { whole: true })}</span>` : ''}</button>`)}
       </div>
     </div>
 
-    ${tab === 'financial' ? financialTab(t, fin, editable) : html`
+    ${tab === 'financial' ? financialTab(t, fin, !t.archived && repo.can('finance', 'manage')) : html`
     <div class="grid grid--2" style="align-items:start">
       <article class="card">
-        ${cardHead(active.length > 1 ? `Tenancies (${active.length})` : 'Tenancy', editable ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="new-lease">${icon('plus', 14)} New lease</button>` : '')}
-        ${active.length ? html`<div class="stack-list">${active.map((l) => tenancyCard(l, { editable }))}</div>` : emptyState({
+        ${cardHead(active.length > 1 ? `Tenancies (${active.length})` : 'Tenancy', leaseEditable ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="new-lease">${icon('plus', 14)} New lease</button>` : '')}
+        ${active.length ? html`<div class="stack-list">${active.map((l) => tenancyCard(l, { editable: !t.archived }))}</div>` : emptyState({
           iconName: 'lease',
           title: t.status === 'applicant' ? 'No lease yet' : 'No current tenancy',
           text: t.status === 'applicant' ? 'Sign a lease to connect them to a room or unit.' : 'Their earlier leases are listed under Lease history.',
-          action: editable ? html`<button class="btn btn--primary btn--sm" type="button" data-action="new-lease">${icon('plus', 14)} New lease</button>` : '',
+          action: leaseEditable ? html`<button class="btn btn--primary btn--sm" type="button" data-action="new-lease">${icon('plus', 14)} New lease</button>` : '',
         })}
       </article>
 

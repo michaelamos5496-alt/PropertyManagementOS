@@ -55,7 +55,7 @@ function collectionCard(series, periodId) {
     </div>`;
 }
 
-function expiryList(month) {
+function expiryList(month, linkLeases = true) {
   if (!month) return '';
   const label = monthYear(month.month);
   return html`
@@ -66,7 +66,7 @@ function expiryList(month) {
     ${month.items.length ? html`
       <div class="list">
         ${month.items.slice(0, 3).map((l) => html`
-          <a class="list-row" href="#/leases/${l.id}">
+          <a class="list-row" href="${linkLeases ? `#/leases/${l.id}` : `#/tenants/${l.tenantId}`}">
             ${avatar(l.tenantName, { size: 'sm' })}
             <span class="list-row__body">
               <span class="list-row__title" style="display:block">${l.tenantName}</span>
@@ -77,7 +77,7 @@ function expiryList(month) {
               <span class="meta ${l.daysLeft <= 30 ? 'text-danger' : ''}">${l.daysLeft} days</span>
             </span>
           </a>`)}
-        ${month.items.length > 3 ? html`<a class="card-link" style="padding-top:8px" href="#/leases?filter=expiring">+ ${month.items.length - 3} more ${icon('arrowRight', 14)}</a>` : ''}
+        ${month.items.length > 3 ? (linkLeases ? html`<a class="card-link" style="padding-top:8px" href="#/leases?filter=expiring">+ ${month.items.length - 3} more ${icon('arrowRight', 14)}</a>` : html`<p class="meta" style="padding-top:8px">+ ${month.items.length - 3} more</p>`) : ''}
       </div>`
     : html`<p class="meta" style="padding:24px 0;text-align:center">No leases end in ${label}.</p>`}`;
 }
@@ -92,7 +92,7 @@ function activityRow(a) {
         <span class="list-row__sub" style="display:block">${[a.propertyName, a.detail].filter(Boolean).join(' · ')}</span>
       </span>
       <span class="list-row__end">
-        ${a.amount ? html`<span class="text-success" style="display:block">+${money(a.amount)}</span>` : ''}
+        ${a.amount && repo.can('finance') ? html`<span class="text-success" style="display:block">+${money(a.amount)}</span>` : ''}
         <span class="meta">${timeAgo(a.at)}</span>
       </span>
     </a>`;
@@ -106,11 +106,15 @@ export default async function overviewPage(ctx) {
   const { orgId, query, actions } = ctx;
   const periodId = PERIODS.some((p) => p.id === query.period) ? query.period : 'month';
 
+  // What the signed-in member may see: money, leases, and which properties.
+  const fin = repo.can('finance');
+  const seesLeases = repo.can('leases');
+  const scoped = ctx.session.user.scope === 'assigned';
   const [summary, series, calendar, payments, maintenance, activity, properties] = await Promise.all([
     repo.getPortfolioSummary(orgId),
-    repo.getCollectionSeries(orgId, periodId),
+    fin ? repo.getCollectionSeries(orgId, periodId) : null,
     repo.getExpiryCalendar(orgId, 6),
-    repo.listPayments(orgId, { limit: 6 }),
+    fin ? repo.listPayments(orgId, { limit: 6 }) : [],
     repo.listMaintenance(orgId, { status: 'active' }),
     repo.listActivities(orgId, { limit: 8 }),
     repo.listProperties(orgId),
@@ -127,13 +131,13 @@ export default async function overviewPage(ctx) {
     <section class="page-head">
       <div>
         <p class="page-head__meta">${org?.name} · Updated ${date(now)} at ${time(now)} · Demonstration data</p>
-        <h1 class="display page-head__title">Portfolio overview</h1>
+        <h1 class="display page-head__title">${scoped ? 'Your properties' : 'Portfolio overview'}</h1>
       </div>
     </section>
 
     <section class="overview-hero" aria-label="Portfolio summary">
       <div class="overview-hero__income hero-tray">
-        <div class="hero-card">
+        ${fin ? html`<div class="hero-card">
           <div class="income-card__top">
             <span>Monthly rental income</span>
             <span class="meta">${pluralize(summary.activeLeases, 'active lease')}</span>
@@ -143,11 +147,22 @@ export default async function overviewPage(ctx) {
             ${icon('checkCircle', 16)}
             <span><span class="num">${money(summary.collectedThisMonth, { whole: true })}</span> collected in ${monthShort(now)} · ${percent(collectedRate, 0)}</span>
           </div>
-        </div>
+        </div>` : html`<div class="hero-card">
+          <div class="income-card__top">
+            <span>Open maintenance</span>
+            <span class="meta">${scoped ? `across your ${pluralize(summary.properties, 'property', 'properties')}` : `across ${pluralize(summary.units, 'unit')}`}</span>
+          </div>
+          <div class="income-card__figure figure num">${number(maintenance.length)}</div>
+          <div class="income-card__status">
+            ${icon(maintenance.some((m) => m.priority === 'urgent') ? 'alert' : 'checkCircle', 16)}
+            <span>${maintenance.length ? `${maintenance.length === 1 ? 'request' : 'requests'} to deal with · ${number(maintenance.filter((m) => m.priority === 'urgent' || m.priority === 'high').length)} high or urgent` : 'Nothing open right now'}</span>
+          </div>
+        </div>`}
         <div class="hero-tray__actions">
-          <button class="hero-action" type="button" data-action="record-payment"><span class="hero-action__icon">${icon('wallet', 18)}</span>Record payment</button>
-          <button class="hero-action" type="button" data-action="add-property"><span class="hero-action__icon">${icon('plus', 18)}</span>Add property</button>
-          <button class="hero-action" type="button" data-action="log-maintenance"><span class="hero-action__icon">${icon('wrench', 17)}</span>Log issue</button>
+          ${repo.can('finance', 'manage') ? html`<button class="hero-action" type="button" data-action="record-payment"><span class="hero-action__icon">${icon('wallet', 18)}</span>Record payment</button>` : ''}
+          ${repo.can('properties', 'manage') ? html`<button class="hero-action" type="button" data-action="add-property"><span class="hero-action__icon">${icon('plus', 18)}</span>Add property</button>` : ''}
+          ${repo.can('maintenance', 'manage') ? html`<button class="hero-action" type="button" data-action="log-maintenance"><span class="hero-action__icon">${icon('wrench', 17)}</span>Log issue</button>` : ''}
+          ${!fin ? html`<a class="hero-action" href="#/maintenance?status=active"><span class="hero-action__icon">${icon('list', 17)}</span>All requests</a>` : ''}
         </div>
       </div>
 
@@ -162,7 +177,7 @@ export default async function overviewPage(ctx) {
       <aside class="overview-hero__expiries expiries" aria-label="Upcoming lease expirations">
         <div class="expiries__head">
           <span class="expiries__title">Upcoming lease expirations</span>
-          <a class="icon-btn icon-btn--sm" href="#/leases?filter=expiring" aria-label="Open leases expiring soon">${icon('arrowUpRight', 15)}</a>
+          ${seesLeases ? html`<a class="icon-btn icon-btn--sm" href="#/leases?filter=expiring" aria-label="Open leases expiring soon">${icon('arrowUpRight', 15)}</a>` : ''}
         </div>
         <div class="month-strip" role="group" aria-label="Choose month">
           ${calendar.map((m, i) => html`
@@ -171,12 +186,12 @@ export default async function overviewPage(ctx) {
               <span class="month-strip__count">${m.items.length}</span>
             </button>`)}
         </div>
-        <div class="expiries__list" data-expiry-list>${expiryList(calendar[monthIndex])}</div>
+        <div class="expiries__list" data-expiry-list>${expiryList(calendar[monthIndex], seesLeases)}</div>
       </aside>
     </section>
 
     <section class="overview-grid" aria-label="Operations" data-swipe data-swipe-fit data-swipe-label="Operations">
-      <article class="card card--cool" data-collection-card>${collectionCard(series, periodId)}</article>
+      ${fin ? html`<article class="card card--cool" data-collection-card>${collectionCard(series, periodId)}</article>` : ''}
 
       <article class="card">
         ${cardHead('Occupancy', expandLink('#/properties', 'Open properties'))}
@@ -207,7 +222,7 @@ export default async function overviewPage(ctx) {
         </div>
       </article>
 
-      <article class="card row-2 outstanding-card">
+      ${fin ? html`<article class="card row-2 outstanding-card">
         ${cardHead('Outstanding rent', expandLink('#/payments?status=overdue', 'Open overdue rent'))}
         <div class="card__figure-row" style="flex-direction:column;align-items:flex-start;gap:2px">
           <span class="card__figure figure num">${money(summary.outstanding)}</span>
@@ -237,9 +252,9 @@ export default async function overviewPage(ctx) {
           <a class="card-link" href="#/payments?status=overdue">Arrears ${icon('arrowRight', 14)}</a>
           <button class="btn btn--secondary btn--sm" type="button" data-action="record-payment">${icon('plus', 14)} Record payment</button>
         </div>
-      </article>
+      </article>` : ''}
 
-      <article class="card span-2">
+      ${fin ? html`<article class="card span-2">
         ${cardHead('Recent payment activity', expandLink('#/payments', 'Open all payments'))}
         ${payments.length ? html`
           <div class="list">
@@ -256,7 +271,7 @@ export default async function overviewPage(ctx) {
                 </span>
               </a>`)}
           </div>` : emptyState({ iconName: 'wallet', title: 'No payments yet' })}
-      </article>
+      </article>` : ''}
 
       <article class="card">
         ${cardHead('Maintenance alerts', expandLink('#/maintenance?status=active', 'Open maintenance'))}
@@ -298,7 +313,7 @@ export default async function overviewPage(ctx) {
       </div>
       <div class="property-grid" data-portfolio data-swipe data-swipe-label="Properties">
         ${properties.map((p) => html`<div data-property-category="${p.category}" style="display:contents">${propertyCard(p)}</div>`)}
-        ${addPropertyCard()}
+        ${repo.can('properties', 'manage') ? addPropertyCard() : ''}
       </div>
     </section>`;
 
@@ -331,7 +346,7 @@ export default async function overviewPage(ctx) {
       cleanup.add(delegate(root, 'click', '[data-month]', (_e, el) => {
         monthIndex = Number(el.dataset.month);
         $$('[data-month]', root).forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
-        mount($('[data-expiry-list]', root), expiryList(calendar[monthIndex]));
+        mount($('[data-expiry-list]', root), expiryList(calendar[monthIndex], seesLeases));
       }));
 
       // Portfolio category filter.

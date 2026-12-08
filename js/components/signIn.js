@@ -5,15 +5,18 @@
  * opens; hideSplash() fades it out once the app (or the sign-in screen) is
  * ready.
  *
- * Sign-in is a DEMONSTRATION only: there is no authentication. The demo
- * account's email is accepted with any password of 4+ characters, and the
- * "signed in" flag lives in this browser's localStorage. Real accounts
+ * Sign-in is a DEMONSTRATION only: there is no authentication. Any active
+ * team member's email (Settings → Team & access) is accepted with any
+ * password of 4+ characters, and the "signed in" flag lives in this
+ * browser's localStorage. Each member then sees only what their role and
+ * property clearance allow. Real accounts
  * arrive with Supabase Auth (email + password / magic link, server-issued
  * sessions); nothing here should be mistaken for security.
  */
 
 import { html, mount } from '../utils/dom.js';
 import { icon } from './icons.js';
+import { avatar } from './ui.js';
 
 const AUTH_KEY = 'fie.demo-auth';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -50,11 +53,21 @@ export function hideSplash({ min = 700 } = {}) {
   });
 }
 
+/** Switch to another team member's account (demo): sign out and in as them. */
+export function signInAs(email) {
+  try { localStorage.removeItem(AUTH_KEY); sessionStorage.removeItem(AUTH_KEY); } catch { /* ignore */ }
+  remember(email.toLowerCase(), true);
+  location.hash = '#/';
+  location.reload();
+}
+
 /**
- * Show the sign-in screen. Resolves when the demo user signs in.
- * user: { name, email }
+ * Show the sign-in screen. Resolves with the email once someone signs in.
+ * user: the default account { name, email }
+ * check(email): the team member with that email, or null
+ * accounts: active members [{ name, email, roleLabel, photo }] for the demo picker
  */
-export function showSignIn(user) {
+export function showSignIn(user, { check = () => user, accounts = [] } = {}) {
   const root = document.createElement('div');
   root.className = 'signin';
   root.setAttribute('role', 'main');
@@ -93,9 +106,21 @@ export function showSignIn(user) {
         <p class="signin__error" role="alert" hidden></p>
         <button class="btn btn--primary signin__submit" type="submit">Sign in</button>
 
+        ${accounts.length > 1 ? html`
+          <details class="signin__accounts">
+            <summary>${icon('users', 16)} Sign in as another team member <span class="meta">${accounts.length}</span></summary>
+            <ul>
+              ${accounts.map((a) => html`
+                <li><button type="button" data-account="${a.email}">
+                  ${avatar(a.name, { size: 'sm', photo: a.photo })}
+                  <span><strong>${a.name}</strong><span class="meta">${a.roleLabel}</span></span>
+                </button></li>`)}
+            </ul>
+          </details>` : ''}
+
         <div class="signin__demo">
           ${icon('info', 16)}
-          <span><strong>Demonstration sign-in.</strong> There is no real authentication yet: the demo account (${user.name}, ${user.email}) signs in with any password, and nothing leaves this browser. Secure accounts arrive with Supabase Auth.</span>
+          <span><strong>Demonstration sign-in.</strong> There is no real authentication yet: any team member’s email signs in with any password, and nothing leaves this browser. Each person sees only what their role allows. Secure accounts arrive with Supabase Auth.</span>
         </div>
       </form>
       <p class="signin__foot">© ${new Date().getFullYear()} FIE · Demonstration build</p>
@@ -117,6 +142,11 @@ export function showSignIn(user) {
     btn.setAttribute('aria-pressed', String(show));
     btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
   });
+  root.querySelectorAll('[data-account]').forEach((btn) => btn.addEventListener('click', () => {
+    form.elements.email.value = btn.dataset.account;
+    showError('');
+    form.elements.password.focus();
+  }));
   root.querySelector('[data-forgot]').addEventListener('click', () => showError('Password reset arrives with Supabase Auth. In this demo, any password of 4 or more characters works.'));
 
   return new Promise((resolve) => {
@@ -125,7 +155,9 @@ export function showSignIn(user) {
       const email = form.elements.email.value.trim().toLowerCase();
       const password = form.elements.password.value;
       if (!EMAIL.test(email)) return showError('Enter a valid email address.', 'email');
-      if (email !== user.email.toLowerCase()) return showError(`There is no demo account for that email. Use ${user.email}.`, 'email');
+      const member = check(email);
+      if (!member) return showError(`There is no account for that email. Try ${user.email}, or pick a team member below.`, 'email');
+      if (member.status === 'suspended') return showError('This account is suspended. Ask an owner or portfolio manager to reactivate it.', 'email');
       if (password.length < 4) return showError('Enter your password (at least 4 characters).', 'password');
       showError('');
       const submit = form.querySelector('.signin__submit');
@@ -137,7 +169,7 @@ export function showSignIn(user) {
       document.documentElement.removeAttribute('data-signed-out');
       const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       setTimeout(() => root.remove(), reduce ? 0 : 380);
-      resolve();
+      resolve(email);
     });
     requestAnimationFrame(() => form.elements.password.focus());
   });
