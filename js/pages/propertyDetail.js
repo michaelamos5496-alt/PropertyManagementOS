@@ -23,6 +23,8 @@ import {
   openBuildingForm, openFloorForm, openUnitForm, openDocumentForm, archiveWithConfirm, restoreArchived,
   openVariantForm, openVariantUnitsForm, variantPrice,
 } from '../components/structureForms.js';
+import { deleteWithConfirm } from '../components/deleteDialog.js';
+import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -81,15 +83,57 @@ function activityItem(a) {
     </div>`;
 }
 
+/** Description paragraphs (blank lines separate paragraphs). */
+const paragraphs = (text, cls = 'muted') => String(text || '').split(/\n\s*\n/).filter((t) => t.trim()).map((t) => html`<p class="${cls}">${t.trim()}</p>`);
+
+/** The property's public listing on the client's website, as imported. */
+function listingCard(p) {
+  const l = p.listing;
+  if (!l) return '';
+  const forSale = l.purpose.includes('Buy') && !l.purpose.includes('Rent');
+  const available = /available now/i.test(l.availability);
+  const facts = [
+    ['Price', l.priceLabel],
+    ['Bedrooms', l.bedsLabel],
+    ['Bathrooms', l.bathsLabel],
+    ['Floor area', l.floorArea],
+    ...l.details.map((d) => { const i = d.indexOf(':'); return i > 0 ? [d.slice(0, i).trim(), d.slice(i + 1).trim()] : ['', d]; }),
+  ].filter(([, v]) => v);
+  const host = (() => { try { return new URL(l.url).host; } catch { return 'website'; } })();
+  return html`
+    <article class="card listing-card">
+      ${cardHead('Website listing', html`<a class="btn btn--ghost btn--sm" href="${l.url}" target="_blank" rel="noopener noreferrer">View on ${host} ${icon('arrowUpRight', 14)}</a>`)}
+      <div class="chip-row" style="margin-bottom:16px">
+        ${badge(l.status || (forSale ? 'For Sale' : 'For Rent'), forSale ? 'info' : 'accent')}
+        ${l.availability ? badge(l.availability, available ? 'success' : 'warning') : ''}
+        ${l.category ? badge(l.category) : ''}
+        ${l.featured ? badge('Featured', 'plain') : ''}
+      </div>
+      ${p.gallery?.length ? html`
+        <div class="listing-gallery" tabindex="0" aria-label="${p.name} listing photos (${p.gallery.length})">
+          ${p.gallery.map((src, i) => html`<img src="${src}" alt="${p.name}, photo ${i + 1} of ${p.gallery.length}" loading="lazy" decoding="async">`)}
+        </div>` : l.galleryIsStock ? html`<p class="meta" style="margin-bottom:16px">The website shows stock images for this listing; no photos of the property have been supplied yet.</p>` : ''}
+      <dl class="kv listing-card__facts">
+        ${facts.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}
+      </dl>
+      ${l.amenities.length ? html`
+        <h3 class="listing-card__sub">Amenities on the listing <span class="subtle num">${l.amenities.length}</span></h3>
+        <div class="chip-row">${l.amenities.map((a) => badge(a, 'plain'))}</div>` : ''}
+      <p class="meta" style="margin-top:16px">Imported from the client's website listing. Change it there and re-run the import to update it here.</p>
+    </article>`;
+}
+
 function overviewTab(p) {
   const open = p.maintenance.filter((m) => m.status !== 'resolved');
   return html`
+    ${p.listing ? html`<div style="margin-bottom:var(--space-5, 20px)">${listingCard(p)}</div>` : ''}
     <div class="grid grid--2">
       <article class="card">
         ${cardHead('At a glance', html`<button class="btn btn--ghost btn--sm" type="button" data-tab-link="details">All details ${icon('arrowRight', 14)}</button>`)}
-        ${p.description ? html`<p class="muted" style="margin-bottom:16px">${p.description}</p>` : ''}
+        ${p.description ? html`<div class="prose-stack" style="margin-bottom:16px">${paragraphs(p.description)}</div>` : ''}
         <dl class="kv">
           <dt>Address</dt><dd>${[p.address, p.area].filter(Boolean).join(', ')}</dd>
+          ${!p.stats.priceRange && p.listing?.priceLabel ? html`<dt>${p.listing.purpose.includes('Rent') ? 'Price' : 'Sale price'}</dt><dd>${p.listing.priceLabel}</dd>` : ''}
           ${p.stats.priceRange ? html`<dt>Rent</dt><dd>${priceRangeText(p.stats.priceRange)} · <button class="link-btn" type="button" data-tab-link="variants">${pluralize(p.stats.variants, 'variant')}</button></dd>` : ''}
           <dt>City &amp; region</dt><dd>${p.city}, ${p.region} Region</dd>
           ${p.gps ? html`<dt>Digital address</dt><dd class="num">${p.gps}</dd>` : ''}
@@ -148,7 +192,7 @@ function detailsTab(p) {
           ['Name', p.name],
           ['Code', html`<span class="num">${p.code}</span>`],
           ['Type', `${p.typeLabel} · ${p.category}`],
-          ['Description', p.description],
+          ['Description', p.description ? html`<div class="prose-stack">${paragraphs(p.description, '')}</div>` : ''],
           ['Added', date(p.createdAt)],
           p.updatedAt && p.updatedAt !== p.createdAt ? ['Last updated', date(p.updatedAt)] : null,
         ])}
@@ -188,10 +232,13 @@ function detailsTab(p) {
         ${cardHead(p.archived ? 'Archived' : 'Archive')}
         <p class="muted" style="margin-bottom:16px">${p.archived
           ? `Archived on ${date(p.archivedAt)}. It is hidden from the portfolio, dashboards and search. Restore it to manage it again.`
-          : 'Archiving hides the property from the portfolio, dashboards and search. Nothing is deleted and you can restore it later. Properties with let units cannot be archived.'}</p>
-        ${p.archived
-          ? html`<button class="btn btn--primary btn--sm" type="button" data-action="restore-property">${icon('restore', 15)} Restore property</button>`
-          : html`<button class="btn btn--danger btn--sm" type="button" data-action="archive-property">${icon('archive', 15)} Archive property</button>`}
+          : 'Archiving hides the property from the portfolio, dashboards and search. Nothing is deleted and you can restore it later. Properties with let units cannot be archived.'} Deleting removes it and everything in it for good.</p>
+        <div class="row gap-2" style="flex-wrap:wrap">
+          ${p.archived
+            ? html`<button class="btn btn--primary btn--sm" type="button" data-action="restore-property">${icon('restore', 15)} Restore property</button>`
+            : html`<button class="btn btn--danger btn--sm" type="button" data-action="archive-property">${icon('archive', 15)} Archive property</button>`}
+          <button class="btn btn--ghost btn--sm text-danger" type="button" data-action="delete-property">${icon('trash', 15)} Delete permanently</button>
+        </div>
       </article>
     </div>`;
 }
@@ -227,18 +274,21 @@ function archivedSection(p) {
               <span class="list-row__icon">${icon('building', 16)}</span>
               <span class="list-row__body"><span class="list-row__title" style="display:block">${b.name}</span><span class="list-row__sub" style="display:block">Building · archived ${timeAgo(b.archivedAt)}${b.contents ? ` · with ${pluralize(b.contents, 'floor')}` : ''}</span></span>
               <button class="btn btn--secondary btn--sm" type="button" data-restore="building" data-id="${b.id}" data-name="${b.name}">${icon('restore', 14)} Restore</button>
+              <button class="icon-btn icon-btn--sm" type="button" data-delete-kind="building" data-id="${b.id}" data-name="${b.name}" aria-label="Delete ${b.name} permanently">${icon('trash', 15)}</button>
             </div>`)}
           ${floors.map((f) => html`
             <div class="list-row">
               <span class="list-row__icon">${icon('stairs', 16)}</span>
               <span class="list-row__body"><span class="list-row__title" style="display:block">${f.name}</span><span class="list-row__sub" style="display:block">Floor of ${f.buildingName} · archived ${timeAgo(f.archivedAt)}</span></span>
               <button class="btn btn--secondary btn--sm" type="button" data-restore="floor" data-id="${f.id}" data-name="${f.name}">${icon('restore', 14)} Restore</button>
+              <button class="icon-btn icon-btn--sm" type="button" data-delete-kind="floor" data-id="${f.id}" data-name="${f.name}" aria-label="Delete ${f.name} permanently">${icon('trash', 15)}</button>
             </div>`)}
           ${units.map((u) => html`
             <div class="list-row">
               <span class="list-row__icon">${icon('door', 16)}</span>
               <span class="list-row__body"><a class="list-row__title" style="display:block" href="${unitHref(p, u)}">Unit ${u.label}</a><span class="list-row__sub" style="display:block">${u.typeLabel} · ${u.placement} · archived ${timeAgo(u.archivedAt)}</span></span>
               <button class="btn btn--secondary btn--sm" type="button" data-restore="unit" data-id="${u.id}" data-name="Unit ${u.label}">${icon('restore', 14)} Restore</button>
+              <button class="icon-btn icon-btn--sm" type="button" data-delete-kind="unit" data-id="${u.id}" data-name="Unit ${u.label}" aria-label="Delete Unit ${u.label} permanently">${icon('trash', 15)}</button>
             </div>`)}
         </div>` : emptyState({ iconName: 'archive', title: 'Nothing archived', text: 'Archived buildings, floors and units appear here.' })}
     </article>`;
@@ -463,7 +513,7 @@ function documentsTab(p) {
   return html`
     <article class="card">
       ${cardHead('Documents', p.archived ? '' : html`<button class="btn btn--secondary btn--sm" type="button" data-action="add-document">${icon('plus', 14)} Record document</button>`)}
-      <div class="notice" style="margin-bottom:16px">${icon('info', 16)}<span>File storage arrives with Supabase Storage in a later phase. For now EstateOS records each document’s details; sample documents have no file behind them.</span></div>
+      <div class="notice" style="margin-bottom:16px">${icon('info', 16)}<span>File storage arrives with Supabase Storage in a later phase. For now FIE records each document’s details; sample documents have no file behind them.</span></div>
       ${p.documents.length ? html`
         <div class="list">
           ${p.documents.map((d) => html`
@@ -498,26 +548,38 @@ function activityTab(p, filter) {
     </article>`;
 }
 
-/* ---- Unchanged Phase 1 tabs ---- */
+/* ---- Tenants & leases (Phase 3) ---- */
+
+const RELATION_LABEL = { current: 'Current', upcoming: 'Moving in', past: 'Former' };
+const RELATION_TONE = { current: 'success', upcoming: 'info', past: 'plain' };
 
 function tenantsTab(p) {
-  if (!p.tenants.length) return html`<div class="card">${emptyState({ iconName: 'users', title: 'No tenants yet', text: 'Tenants appear here once units are let.' })}</div>`;
+  const editable = !p.archived;
+  const newLeaseBtn = editable ? html`<button class="btn btn--primary btn--sm" type="button" data-new-lease>${icon('plus', 14)} New lease</button>` : '';
+  if (!p.tenants.length) return html`<div class="card">${emptyState({ iconName: 'users', title: 'No tenants yet', text: 'Sign a lease for a vacant unit and the tenant appears here.', action: newLeaseBtn })}</div>`;
   const balanceOf = (tenantId) => p.charges.filter((c) => c.tenantId === tenantId && c.status !== 'paid').reduce((s, c) => s + c.balance, 0);
+  const order = { current: 0, upcoming: 1, past: 2 };
+  const rows = p.tenants.slice().sort((a, b) => order[a.relation] - order[b.relation] || String(a.unitLabel).localeCompare(String(b.unitLabel), undefined, { numeric: true }));
+  const current = rows.filter((t) => t.relation === 'current').length;
   return html`
     <div class="card card--flush">
+      <div class="card__head">
+        <h3 class="card__title">${pluralize(current, 'current tenant')}<span class="subtle"> · ${rows.length - current} moving in or former</span></h3>
+        ${newLeaseBtn}
+      </div>
       <div class="table-wrap" style="margin:0">
         <table class="table">
-          <thead><tr><th scope="col">Tenant</th><th scope="col">Unit</th><th scope="col">Phone</th><th scope="col">Email</th><th scope="col">Moved in</th><th scope="col" class="is-num">Balance</th></tr></thead>
+          <thead><tr><th scope="col">Tenant</th><th scope="col">Unit</th><th scope="col">Tenancy</th><th scope="col">Phone</th><th scope="col">Dates</th><th scope="col" class="is-num">Balance</th></tr></thead>
           <tbody>
-            ${p.tenants.slice().sort((a, b) => a.unitLabel.localeCompare(b.unitLabel)).map((t) => {
+            ${rows.map((t) => {
               const bal = balanceOf(t.id);
               return html`
-                <tr data-unit="${t.unitId}" tabindex="0">
-                  <td><div class="row gap-3">${avatar(t.name, { size: 'sm', square: t.type === 'company' })}<div><span class="table__primary">${t.name}</span>${t.type === 'company' ? html`<span class="table__sub">Contact: ${t.contactName}</span>` : ''}</div></div></td>
-                  <td>${t.unitLabel}</td>
+                <tr data-href="#/tenants/${t.id}" tabindex="0">
+                  <td><div class="row gap-3">${avatar(t.name, { size: 'sm', square: t.type === 'company' })}<div><a class="table__primary" href="#/tenants/${t.id}">${t.name}</a>${t.type === 'company' ? html`<span class="table__sub">Contact: ${t.contactName}</span>` : ''}</div></div></td>
+                  <td><a href="#/properties/${p.id}/units/${t.unitId}">${t.unitLabel}</a></td>
+                  <td>${badge(RELATION_LABEL[t.relation] || t.relation, RELATION_TONE[t.relation])}</td>
                   <td class="num">${t.phone}</td>
-                  <td>${t.email}</td>
-                  <td>${date(t.moveInDate)}</td>
+                  <td>${date(t.leaseStart)} – ${date(t.leaseEnd)}</td>
                   <td class="is-num ${bal ? 'text-danger' : ''}">${money(bal)}</td>
                 </tr>`;
             })}
@@ -528,28 +590,46 @@ function tenantsTab(p) {
 }
 
 function leasesTab(p) {
-  if (!p.leases.length) return html`<div class="card">${emptyState({ iconName: 'lease', title: 'No leases yet' })}</div>`;
+  const editable = !p.archived;
+  const newLeaseBtn = editable ? html`<button class="btn btn--primary btn--sm" type="button" data-new-lease>${icon('plus', 14)} New lease</button>` : '';
+  if (!p.leases.length) return html`<div class="card">${emptyState({ iconName: 'lease', title: 'No leases yet', text: 'Leases signed for this property’s units appear here, and stay as history once they end.', action: newLeaseBtn })}</div>`;
+  const live = p.leases.filter((l) => l.current || l.status === 'upcoming').sort((a, b) => (a.status === 'upcoming') - (b.status === 'upcoming') || a.daysLeft - b.daysLeft);
+  const ended = p.leases.filter((l) => !(l.current || l.status === 'upcoming')).sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)));
   return html`
     <div class="card card--flush">
+      <div class="card__head">
+        <h3 class="card__title">${pluralize(live.length, 'current or upcoming lease')}</h3>
+        ${newLeaseBtn}
+      </div>
+      ${live.length ? html`
       <div class="table-wrap" style="margin:0">
         <table class="table">
-          <thead><tr><th scope="col">Tenant</th><th scope="col">Unit</th><th scope="col">Start</th><th scope="col">End</th><th scope="col" class="is-num">Term</th><th scope="col" class="is-num">Monthly rent</th><th scope="col" class="is-num">Deposit held</th><th scope="col">Status</th></tr></thead>
+          <thead><tr><th scope="col">Tenant</th><th scope="col">Unit</th><th scope="col">Start</th><th scope="col">End</th><th scope="col" class="is-num">Term</th><th scope="col" class="is-num">Rent / month</th><th scope="col" class="is-num">Deposit held</th><th scope="col">Status</th><th scope="col" class="is-actions"><span class="sr-only">Actions</span></th></tr></thead>
           <tbody>
-            ${p.leases.slice().sort((a, b) => a.daysLeft - b.daysLeft).map((l) => html`
-              <tr data-unit="${l.unitId}" tabindex="0">
-                <td class="table__primary">${l.tenantName}</td>
+            ${live.map((l) => html`
+              <tr data-href="#/leases/${l.id}" tabindex="0">
+                <td><a class="table__primary" href="#/leases/${l.id}">${l.tenantName}</a>${l.renewedFromId ? html`<span class="table__sub">Renewal</span>` : ''}</td>
                 <td>${l.unitLabel}</td>
                 <td>${date(l.startDate)}</td>
-                <td>${date(l.endDate)}<span class="table__sub">${l.daysLeft >= 0 ? `${l.daysLeft} days left` : 'Ended'}</span></td>
+                <td>${date(l.lastDay)}<span class="table__sub">${l.status === 'upcoming' ? `starts in ${pluralize(l.daysToStart, 'day')}` : `${pluralize(l.daysLeft, 'day')} left`}</span></td>
                 <td class="is-num">${l.termMonths} mo</td>
-                <td class="is-num">${money(l.rent, { whole: true })}</td>
+                <td class="is-num">${money(l.monthlyRent, { whole: true })}</td>
                 <td class="is-num">${money(l.deposit, { whole: true })}</td>
                 <td>${statusBadge(LEASE_STATUS, l.status)}</td>
+                <td class="is-actions">${editable ? html`<div class="row gap-1" style="justify-content:flex-end">
+                  ${l.canRenew ? html`<button class="btn btn--ghost btn--sm" type="button" data-renew="${l.id}">Renew</button>` : ''}
+                  ${l.canTerminate ? html`<button class="btn btn--ghost btn--sm" type="button" data-terminate="${l.id}">${l.status === 'upcoming' ? 'Cancel' : 'End'}</button>` : ''}
+                </div>` : ''}</td>
               </tr>`)}
           </tbody>
         </table>
-      </div>
-    </div>`;
+      </div>` : html`<div class="card__body">${emptyState({ iconName: 'lease', title: 'No current leases', text: 'Every lease here has ended — see the history below.' })}</div>`}
+    </div>
+    ${ended.length ? html`
+    <div class="card card--flush" style="margin-top:var(--space-5)">
+      <div class="card__head"><h3 class="card__title">Lease history</h3><span class="meta">${pluralize(ended.length, 'ended lease')}, kept for the record</span></div>
+      ${leaseHistoryTable(ended, { showTenant: true, showUnit: false })}
+    </div>` : ''}`;
 }
 
 function paymentsTab(p) {
@@ -686,7 +766,7 @@ export default async function propertyDetailPage(ctx) {
       <div>
         <p class="page-head__meta">${p.code} · ${p.typeLabel} · ${p.source ? 'From the client’s listings · units and tenants are demonstration data' : 'Demonstration data'}</p>
         <h1 class="display page-head__title" style="max-width:none">${p.name}</h1>
-        <p class="page-head__lede row gap-2">${icon('pin', 16)} ${[p.address, p.area, p.city].filter(Boolean).join(', ')} · ${p.region}</p>
+        <p class="page-head__lede row gap-2">${icon('pin', 16)} ${[...new Set([p.address, p.area, p.city].filter(Boolean))].join(", ")} · ${p.region}</p>
       </div>
     </section>
 
@@ -700,7 +780,7 @@ export default async function propertyDetailPage(ctx) {
       <div class="property-summary__media"><img src="${p.image}" alt="Photo of ${p.name}" width="840" height="525"></div>
       <div class="stat-tiles" data-swipe="tiles" data-swipe-label="Statistics">
         <div class="card stat-tile"><div class="stat-tile__label">${icon('layers', 14)} Buildings · units</div><div class="stat-tile__value figure num">${s.buildings} · ${s.units}</div><div class="stat-tile__note">${pluralize(s.floors, 'floor')}${s.directUnits ? ` · ${s.directUnits} direct` : ''}</div></div>
-        <div class="card stat-tile"><div class="stat-tile__label">${icon('key', 14)} Occupied</div><div class="stat-tile__value figure num">${s.occupied}</div><div class="stat-tile__note">${pluralize(p.tenants.length, 'tenant')}</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">${icon('key', 14)} Occupied</div><div class="stat-tile__value figure num">${s.occupied}</div><div class="stat-tile__note">${pluralize(s.tenants, 'current tenant')}</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">${icon('door', 14)} Vacant</div><div class="stat-tile__value figure num ${s.vacant ? 'text-danger' : ''}">${s.vacant}</div><div class="stat-tile__note">${[s.reserved ? `${s.reserved} reserved` : '', s.maintenance ? `${s.maintenance} under maintenance` : ''].filter(Boolean).join(' · ') || 'Available to let'}</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">${icon('chart', 14)} Occupancy</div><div class="stat-tile__value figure num">${percent(s.occupancyRate)}</div><div style="margin-top:10px">${meter(s.occupancyRate)}</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">${icon('wallet', 14)} Rent roll / month</div><div class="stat-tile__value figure num">${money(s.rentRoll, { whole: true })}</div><div class="stat-tile__note">of ${money(s.potentialRent, { whole: true })} if fully let</div></div>
@@ -731,9 +811,11 @@ export default async function propertyDetailPage(ctx) {
     'add-variant': () => openVariantForm({ property: p }),
     'add-document': () => openDocumentForm({ property: p }),
     'log-maintenance': () => actions.logMaintenance({ propertyId: p.id }),
+    'new-lease': () => actions.newLease({ propertyId: p.id }),
     'record-payment': () => actions.recordPayment(p.charges.find((c) => c.balance > 0)?.id),
     'archive-property': () => archiveWithConfirm('property', p.id, p.name),
     'restore-property': () => restoreArchived('property', p.id, p.name),
+    'delete-property': () => deleteWithConfirm('property', p.id, p.name, { onDone: () => ctx.navigate('#/properties') }),
   };
 
   function buildingMenu(trigger, id) {
@@ -744,11 +826,13 @@ export default async function propertyDetailPage(ctx) {
       { id: 'edit', label: 'Edit building', icon: 'edit' },
       'divider',
       { id: 'archive', label: 'Archive building', icon: 'archive', danger: true },
+      { id: 'delete', label: 'Delete building', icon: 'trash', danger: true },
     ], (choice) => {
       if (choice === 'floor') openFloorForm({ property: p, buildingId: id });
       if (choice === 'unit') openUnitForm({ property: p, preset: { buildingId: id, floorId: b.floors.at(-1).id } });
       if (choice === 'edit') openBuildingForm({ property: p, building: b });
       if (choice === 'archive') archiveWithConfirm('building', id, b.name);
+      if (choice === 'delete') deleteWithConfirm('building', id, b.name);
     }, { label: `${b.name} actions` });
   }
 
@@ -759,10 +843,12 @@ export default async function propertyDetailPage(ctx) {
       { id: 'edit', label: p.buildings.length > 1 ? 'Edit or move floor' : 'Edit floor', icon: 'edit' },
       'divider',
       { id: 'archive', label: 'Archive floor', icon: 'archive', danger: true },
+      { id: 'delete', label: 'Delete floor', icon: 'trash', danger: true },
     ], (choice) => {
       if (choice === 'unit') openUnitForm({ property: p, preset: { buildingId: f.building.id, floorId: id } });
       if (choice === 'edit') openFloorForm({ property: p, floor: { ...f, buildingId: f.building.id } });
       if (choice === 'archive') archiveWithConfirm('floor', id, `${f.building.name} · ${f.name}`);
+      if (choice === 'delete') deleteWithConfirm('floor', id, `${f.building.name} · ${f.name}`, { confirmText: f.name });
     }, { label: `${f.name} actions` });
   }
 
@@ -774,11 +860,13 @@ export default async function propertyDetailPage(ctx) {
       { id: 'edit', label: 'Edit variant', icon: 'edit' },
       'divider',
       { id: 'archive', label: 'Archive variant', icon: 'archive', danger: true },
+      { id: 'delete', label: 'Delete variant', icon: 'trash', danger: true },
     ], (choice) => {
       if (choice === 'units') openVariantUnitsForm({ property: p, variant: v });
       if (choice === 'one') openUnitForm({ property: p, preset: { variantId: id }, onSaved: (u) => ctx.navigate(unitHref(p, u)) });
       if (choice === 'edit') openVariantForm({ property: p, variant: v });
       if (choice === 'archive') archiveWithConfirm('variant', id, v.name);
+      if (choice === 'delete') deleteWithConfirm('variant', id, v.name);
     }, { label: `${v.name} actions` });
   }
 
@@ -787,15 +875,19 @@ export default async function propertyDetailPage(ctx) {
     const let_ = u.status === 'occupied' || u.leaseId;
     openActionMenu(trigger, [
       { id: 'open', label: 'Open unit workspace', icon: 'arrowRight' },
+      { id: 'lease', label: u.leaseId ? 'Sign the next lease' : 'Let this unit', icon: 'lease', disabled: u.status === 'maintenance', hint: u.status === 'maintenance' ? 'Under maintenance' : '' },
       { id: 'edit', label: 'Edit unit', icon: 'edit' },
       { id: 'issue', label: 'Log maintenance issue', icon: 'wrench' },
       'divider',
       { id: 'archive', label: 'Archive unit', icon: 'archive', danger: true, disabled: let_, hint: let_ ? 'Let units can’t be archived' : '' },
+      { id: 'delete', label: 'Delete unit', icon: 'trash', danger: true },
     ], (choice) => {
       if (choice === 'open') ctx.navigate(unitHref(p, u));
+      if (choice === 'lease') actions.newLease({ propertyId: p.id, unitId: id });
       if (choice === 'edit') openUnitForm({ property: p, unit: u });
       if (choice === 'issue') actions.logMaintenance({ propertyId: p.id, unitId: id });
       if (choice === 'archive') archiveWithConfirm('unit', id, `Unit ${u.label}`);
+      if (choice === 'delete') deleteWithConfirm('unit', id, `Unit ${u.label}`);
     }, { label: `Unit ${u.label} actions` });
   }
 
@@ -807,7 +899,10 @@ export default async function propertyDetailPage(ctx) {
       { id: 'more', label: 'More', icon: 'more' },
       { id: 'edit-property', label: 'Edit', icon: 'edit' },
       { id: 'add-unit', label: 'Add room / unit', icon: 'plus', variant: 'primary' },
-    ] : [{ id: 'restore-property', label: 'Restore property', icon: 'restore', variant: 'primary' }],
+    ] : [
+      { id: 'delete-property', label: 'Delete', icon: 'trash' },
+      { id: 'restore-property', label: 'Restore property', icon: 'restore', variant: 'primary' },
+    ],
     html: page,
     onAction(id, trigger) {
       if (id === 'more') {
@@ -817,10 +912,12 @@ export default async function propertyDetailPage(ctx) {
           { id: 'add-floor', label: 'Add a floor', icon: 'stairs' },
           { id: 'add-document', label: 'Record a document', icon: 'file' },
           'divider',
+          { id: 'new-lease', label: 'Sign a new lease', icon: 'lease' },
           { id: 'log-maintenance', label: 'Log a maintenance issue', icon: 'wrench' },
           { id: 'record-payment', label: 'Record a payment', icon: 'wallet' },
           'divider',
           { id: 'archive-property', label: 'Archive property', icon: 'archive', danger: true },
+          { id: 'delete-property', label: 'Delete property', icon: 'trash', danger: true },
         ], (choice) => run[choice]?.(), { label: `${p.name} actions` });
         return;
       }
@@ -894,11 +991,14 @@ export default async function propertyDetailPage(ctx) {
         selectTab('units');
         ctx.setQuery({ uq: state.unitQuery });
       }));
+      cleanup.add(delegate(root, 'click', '[data-new-lease]', () => actions.newLease({ propertyId: p.id })));
+      bindLeaseActions(root, cleanup, (id) => p.leases.find((l) => l.id === id), { rows: false });
       cleanup.add(delegate(root, 'click', '[data-unit-menu]', (event, el) => { event.stopPropagation(); unitMenu(el, el.dataset.unitMenu); }));
       cleanup.add(delegate(root, 'click', '[data-add-unit-floor]', (_e, el) => openUnitForm({ property: p, preset: { buildingId: el.dataset.building, floorId: el.dataset.addUnitFloor } })));
       cleanup.add(delegate(root, 'click', '[data-add-unit-direct]', () => openUnitForm({ property: p })));
       cleanup.add(delegate(root, 'click', '[data-add-floor-building]', (_e, el) => openFloorForm({ property: p, buildingId: el.dataset.addFloorBuilding })));
       cleanup.add(delegate(root, 'click', '[data-restore]', (_e, el) => restoreArchived(el.dataset.restore, el.dataset.id, el.dataset.name)));
+      cleanup.add(delegate(root, 'click', '[data-delete-kind]', (_e, el) => deleteWithConfirm(el.dataset.deleteKind, el.dataset.id, el.dataset.name)));
       cleanup.add(delegate(root, 'click', 'tr[data-href]', (event, row) => {
         if (!event.target.closest('a, button')) ctx.navigate(row.dataset.href);
       }));

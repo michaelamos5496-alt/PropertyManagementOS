@@ -1,0 +1,38 @@
+/* ==========================================================================
+   Tenancy — tenant profiles, lease cards, availability notices (Phase 3)
+   ========================================================================== */
+
+.avatar--xl { --avatar-size: 64px; font-size: var(--text-lg); }
+
+.notice--success { background: var(--color-success-soft); border-color: transparent; color: #24502F; }
+.notice--success svg { color: var(--color-success); }
+.notice--danger { background: var(--color-danger-soft); border-color: transparent; color: #6E2A1F; }
+.notice--danger svg { color: var(--color-danger); }
+
+/* A vertical list of cards/blocks separated by a hairline. */
+.stack-list { display: grid; gap: var(--space-4); }
+.stack-list > * + * { padding-top: var(--space-4); border-top: 1px solid var(--color-line); }
+
+/* One current or upcoming tenancy. */
+.tenancy { display: grid; gap: var(--space-2); }
+.tenancy__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.tenancy__head .h3 { color: var(--color-ink); text-decoration: none; }
+.tenancy__head .h3:hover { text-decoration: underline; text-underline-offset: 3px; }
+.tenancy__dates {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.tenancy__bar { min-width: 0; }
+.tenancy__bar .meter { margin: 0; }
+
+@media (max-width: 560px) {
+  .tenancy__dates { grid-template-columns: 1fr 1fr; }
+  .tenancy__dates > span:last-child { text-align: right; }
+  .tenancy__bar { grid-column: 1 / -1; grid-row: 2; }
+}

@@ -18,6 +18,7 @@
  */
 
 import { db, byId, isLive, latency, clone, newId, commit, logActivity } from './demoDatabase.js';
+import { ValidationError } from './errors.js';
 import {
   PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, FURNISHING, OWNERSHIP_TYPES, REGIONS,
   SETTABLE_UNIT_STATUSES, DEFAULT_PROPERTY_PHOTO, DOCUMENT_CATEGORIES,
@@ -25,20 +26,16 @@ import {
 import {
   activePropertiesOf, liveBuildingsOf, liveFloorsOf, liveUnitsOf, liveVariantsOf, describeUnit, describeProperty, describeVariant, enrich, placementOf,
 } from './relations.js';
-import { occupancyOf, outstandingOf, chargeStatus, chargeBalance, leaseStatus, daysUntil } from './metrics.js';
+import { suggestLabels, shiftToLevel, latestFirst } from '../utils/unitLabels.js';
+import { describeLease, describeTenant } from './tenancyService.js';
+import { occupancyOf, leaseStatus, daysUntil } from './metrics.js';
+import { chargeView, paymentView, outstandingOfCharges } from './ledger.js';
 
 /* ---------------------------------------------------------------------- */
 /* Validation                                                              */
 /* ---------------------------------------------------------------------- */
 
-/** Thrown for invalid input; `field` names the form control to highlight. */
-export class ValidationError extends Error {
-  constructor(message, field = null) {
-    super(message);
-    this.name = 'ValidationError';
-    this.field = field;
-  }
-}
+export { ValidationError };
 
 const fail = (message, field) => { throw new ValidationError(message, field); };
 const text = (v) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim());
@@ -151,11 +148,27 @@ export async function getProperty(propertyId) {
 
   const leases = db.leases
     .filter((l) => l.propertyId === propertyId)
-    .map((l) => ({ ...enrich(l), status: leaseStatus(l, now), daysLeft: daysUntil(l.endDate, now) }));
+    .map((l) => describeLease(l, now));
+  // Everyone who has held a lease here, with their relationship to this property.
+  const rank = { current: 0, upcoming: 1, past: 2 };
+  const tenantIds = [...new Set(leases.map((l) => l.tenantId))];
+  const tenants = tenantIds.map((id) => {
+    const t = byId(db.tenants, id);
+    if (!t) return null;
+    const mine = leases.filter((l) => l.tenantId === id && l.status !== 'cancelled');
+    const here = mine.find((l) => l.current) || mine.find((l) => l.status === 'upcoming') || mine.sort((a, b) => (a.lastDay < b.lastDay ? 1 : -1))[0];
+    if (!here) return null;
+    return {
+      ...describeTenant(t, now),
+      relation: here.current ? 'current' : here.status === 'upcoming' ? 'upcoming' : 'past',
+      unitId: here.unitId, unitLabel: here.unitLabel, leaseId: here.id, leaseStart: here.startDate, leaseEnd: here.lastDay, leaseStatus: here.status,
+    };
+  }).filter(Boolean).sort((a, b) => rank[a.relation] - rank[b.relation] || a.unitLabel.localeCompare(b.unitLabel, undefined, { numeric: true }));
   const charges = db.charges
     .filter((c) => c.propertyId === propertyId)
-    .map((c) => ({ ...enrich(c), status: chargeStatus(c, now), balance: chargeBalance(c) }))
-    .sort((a, b) => new Date(b.dueDate) - new Date(a.dueDate));
+    .map((c) => chargeView(c, now))
+    .filter((c) => c.status !== 'upcoming')
+    .sort((a, b) => (a.dueDate < b.dueDate ? 1 : a.dueDate > b.dueDate ? -1 : 0));
 
   return clone({
     ...describeProperty(property),
@@ -163,10 +176,10 @@ export async function getProperty(propertyId) {
     variants: liveVariantsOf(propertyId).map(describeVariant).sort((a, b) => (a.bedrooms ?? 99) - (b.bedrooms ?? 99) || a.name.localeCompare(b.name)),
     archivedVariants: db.variants.filter((v) => v.propertyId === propertyId && v.archivedAt).map(describeVariant),
     units: liveUnitsOf(propertyId).map(describeUnit).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })),
-    tenants: db.tenants.filter((t) => t.propertyId === propertyId).map(enrich),
+    tenants,
     leases,
     charges,
-    payments: db.payments.filter((p) => p.propertyId === propertyId).map(enrich).sort((a, b) => new Date(b.paidAt) - new Date(a.paidAt)),
+    payments: db.payments.filter((p) => p.propertyId === propertyId).map(paymentView).sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1)),
     documents: db.documents.filter((d) => d.propertyId === propertyId).sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt)),
     maintenance: db.maintenance.filter((m) => m.propertyId === propertyId).map(enrich).sort((a, b) => new Date(b.reportedAt) - new Date(a.reportedAt)),
     activity: db.activities.filter((a) => a.propertyId === propertyId),
@@ -182,6 +195,8 @@ export async function getUnit(unitId) {
   const property = byId(db.properties, unit.propertyId);
   const tenant = unit.tenantId ? byId(db.tenants, unit.tenantId) : null;
   const lease = unit.leaseId ? byId(db.leases, unit.leaseId) : null;
+  const history = db.leases.filter((l) => l.unitId === unitId).map((l) => describeLease(l, now))
+    .sort((a, b) => (a.startDate < b.startDate ? 1 : -1));
   const charges = db.charges.filter((c) => c.unitId === unitId);
   const siblings = liveUnitsOf(unit.propertyId)
     .filter((u) => u.buildingId === unit.buildingId && u.floorId === unit.floorId)
@@ -193,17 +208,19 @@ export async function getUnit(unitId) {
     property: describeProperty(property),
     building: unit.buildingId ? byId(db.buildings, unit.buildingId) : null,
     floor: unit.floorId ? byId(db.floors, unit.floorId) : null,
-    tenant,
-    lease: lease ? { ...lease, status: leaseStatus(lease, now), daysLeft: daysUntil(lease.endDate, now) } : null,
-    balance: outstandingOf(charges, now).outstanding,
-    overdue: outstandingOf(charges, now).overdue,
-    openChargeId: charges.find((c) => chargeBalance(c) > 0 && new Date(c.dueDate) <= now)?.id || null,
+    tenant: tenant ? describeTenant(tenant, now) : null,
+    lease: lease ? describeLease(lease, now) : null,
+    upcomingLease: history.find((l) => l.status === 'upcoming') || null,
+    leaseHistory: history,
+    balance: outstandingOfCharges(charges, now).outstanding,
+    overdue: outstandingOfCharges(charges, now).overdue,
+    openChargeId: charges.map((c) => chargeView(c, now)).find((c) => c.outstandingMinor > 0 && c.isDue)?.id || null,
     charges: charges
-      .filter((c) => new Date(c.dueDate) <= now)
-      .map((c) => ({ ...c, status: chargeStatus(c, now), balance: chargeBalance(c) }))
-      .sort((a, b) => new Date(b.dueDate) - new Date(a.dueDate))
+      .map((c) => chargeView(c, now))
+      .filter((c) => c.isDue && c.status !== 'cancelled')
+      .sort((a, b) => (a.dueDate < b.dueDate ? 1 : -1))
       .slice(0, 6),
-    payments: db.payments.filter((p) => p.unitId === unitId).sort((a, b) => new Date(b.paidAt) - new Date(a.paidAt)).slice(0, 6),
+    payments: db.payments.filter((p) => p.unitId === unitId).map(paymentView).sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1)).slice(0, 6),
     maintenance: db.maintenance.filter((m) => m.unitId === unitId).sort((a, b) => new Date(b.reportedAt) - new Date(a.reportedAt)),
     activity: db.activities.filter((a) => a.unitId === unitId || (a.propertyId === unit.propertyId && a.detail?.includes(`Unit ${unit.label}`))).slice(0, 12),
     previousId: index > 0 ? siblings[index - 1].id : null,
@@ -434,9 +451,11 @@ export async function updateProperty(propertyId, input) {
 
 /** Why a set of units cannot be archived, or null if it can. */
 function occupiedBlocker(units, what) {
-  const let_ = units.filter((u) => u.status === 'occupied' || u.leaseId);
+  const now = new Date();
+  const signed = new Set(db.leases.filter((l) => leaseStatus(l, now) === 'upcoming').map((l) => l.unitId));
+  const let_ = units.filter((u) => u.status === 'occupied' || u.leaseId || signed.has(u.id));
   if (!let_.length) return null;
-  return `${what} has ${let_.length} let ${let_.length === 1 ? 'unit' : 'units'} (${let_.slice(0, 3).map((u) => u.label).join(', ')}${let_.length > 3 ? '…' : ''}). Archive becomes available once those tenancies end.`;
+  return `${what} has ${let_.length} let or pre-let ${let_.length === 1 ? 'unit' : 'units'} (${let_.slice(0, 3).map((u) => u.label).join(', ')}${let_.length > 3 ? '…' : ''}). Archive becomes available once those tenancies end.`;
 }
 
 export async function archiveProperty(propertyId) {
@@ -598,14 +617,75 @@ const levelCode = (level) => (level === 0 ? 'G' : level < 0 ? `B${-level}` : Str
 /** spec: { unitType, rent, rentFrequency } or a full unit spec from a variant (with `type`). */
 function addUnitsToFloor(floor, building, { count, unitType, ...spec }) {
   const property = byId(db.properties, floor.propertyId);
-  let made = 0;
-  for (let n = 1; made < count && n < 999; n += 1) {
-    const label = `${building.code}-${levelCode(floor.level)}${String(n).padStart(2, '0')}`;
-    if (liveUnitsOf(property.id).some((u) => u.label.toLowerCase() === label.toLowerCase())) continue;
-    addUnitRecord(property, { type: unitType, ...spec, label, buildingId: building.id, floorId: floor.id });
-    made += 1;
+  const { labels } = planLabels(property, { floorId: floor.id, variantId: spec.variantId, unitType: spec.type || unitType, count });
+  for (const label of labels) addUnitRecord(property, { type: unitType, ...spec, label, buildingId: building.id, floorId: floor.id });
+  return labels.length;
+}
+
+/**
+ * Names for new units at a placement, continuing the pattern of the units
+ * already there. Priority: the last unit of the same variant in that place,
+ * then the last unit there, then (for an empty floor) the building's other
+ * floors re-based to this level (A-104 → A-201), then the default scheme
+ * (A-G01 on floors, R-01 / A-01 … directly under the property).
+ * placement: { floorId } | { buildingId, level } (a floor not created yet) | {} (directly under the property)
+ */
+function planLabels(property, { buildingId = null, floorId = null, level = null, variantId = null, unitType = null, count = 1 }) {
+  const all = liveUnitsOf(property.id);
+  const floor = floorId ? byId(db.floors, floorId) : null;
+  const bId = floor ? floor.buildingId : buildingId || null;
+  const building = bId ? byId(db.buildings, bId) : null;
+  const lvl = floor ? floor.level : Number(level);
+  const scope = all.filter((u) => (floor ? u.floorId === floor.id : building ? false : !u.buildingId));
+  const latest = (list) => [...list].sort(latestFirst)[0] || null;
+
+  let ref = (variantId && latest(scope.filter((u) => u.variantId === variantId))) || latest(scope);
+  let peers = scope;
+  let start = '';
+  if (!ref && building && Number.isFinite(lvl)) {
+    const others = all.filter((u) => u.buildingId === building.id && u.floorId);
+    // Reference: the floor nearest this level (prefer one below), its latest unit.
+    const levelOf = (u) => byId(db.floors, u.floorId)?.level ?? 0;
+    const distance = (u) => Math.abs(levelOf(u) - lvl) + (levelOf(u) > lvl ? 0.5 : 0);
+    const nearest = (list) => {
+      if (!list.length) return null;
+      const best = Math.min(...list.map(distance));
+      return latest(list.filter((u) => distance(u) === best));
+    };
+    const other = (variantId && nearest(others.filter((u) => u.variantId === variantId))) || nearest(others);
+    if (other) {
+      // Level-coded numbers move to this floor (A-104 → A-201); others carry on
+      // the building's count (Room 14 → Room 15).
+      start = shiftToLevel(other.label, byId(db.floors, other.floorId)?.level, lvl) || '';
+      ref = other;
+      peers = others;
+    }
   }
-  return made;
+  const prefix = { room: 'R', selfContained: 'SC', chamberHall: 'CH', house: 'H', office: 'O', shop: 'S', storage: 'ST', apartment: 'A' }[unitType] || 'U';
+  const fallback = building && Number.isFinite(lvl)
+    ? (n) => `${building.code}-${levelCode(lvl)}${String(n).padStart(2, '0')}`
+    : (n) => `${prefix}-${String(n).padStart(2, '0')}`;
+  const labels = suggestLabels({
+    template: start ? '' : ref?.label || '',
+    start,
+    peers: peers.map((u) => u.label),
+    taken: all.map((u) => u.label),
+    count,
+    fallback,
+  });
+  return { labels, basedOn: ref ? ref.label : null };
+}
+
+/**
+ * Suggested names for `count` new units at a placement (see planLabels).
+ * input: { buildingId?, floorId?, level?, variantId?, unitType?, count? }
+ * Returns { labels, basedOn } (basedOn: the label whose pattern is continued, or null).
+ */
+export async function suggestUnitLabels(propertyId, input = {}) {
+  await latency(0);
+  const property = scopeProperty(propertyId);
+  const count = Math.min(Math.max(1, Math.floor(Number(input.count) || 1)), 200);
+  return clone(planLabels(property, { ...input, count }));
 }
 
 /** input: { buildingId, level, name?, units?, variantId? } or, without a variant, { unitType?, rent?, rentFrequency? } */
@@ -894,10 +974,9 @@ function addUnitsFromVariant(property, variant, { count, buildingId = '', floorI
     const floor = byId(db.floors, where.floorId);
     return addUnitsToFloor(floor, byId(db.buildings, where.buildingId), { count, ...unitSpecFromVariant(variant) });
   }
-  for (let i = 0; i < count; i += 1) {
-    addUnitRecord(property, { label: nextDirectLabel(property.id, variant.unitType), ...unitSpecFromVariant(variant) });
-  }
-  return count;
+  const { labels } = planLabels(property, { variantId: variant.id, unitType: variant.unitType, count });
+  for (const label of labels) addUnitRecord(property, { label, ...unitSpecFromVariant(variant) });
+  return labels.length;
 }
 
 const unitCount = (input) => optionalNumber(input.count, { field: 'count', label: 'Units to create', min: 0, max: 200, integer: true }) ?? 0;

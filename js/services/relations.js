@@ -7,7 +7,8 @@
 
 import { db, byId, isLive } from './demoDatabase.js';
 import { PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, OWNERSHIP_TYPES, FURNISHING } from '../data/catalog.js';
-import { occupancyOf, outstandingOf, monthlyRentOf } from './metrics.js';
+import { occupancyOf, monthlyRentOf, isCurrentLease, monthlyLeaseRent } from './metrics.js';
+import { outstandingOfCharges } from './ledger.js';
 
 export const DIRECT_PLACEMENT = 'Directly under property';
 
@@ -116,10 +117,10 @@ export function priceRangeOf(propertyId) {
 export function propertyStats(property, now = new Date()) {
   const units = liveUnitsOf(property.id);
   const buildings = liveBuildingsOf(property.id);
-  const leases = db.leases.filter((l) => l.propertyId === property.id);
+  const leases = db.leases.filter((l) => l.propertyId === property.id && isCurrentLease(l, now));
   const charges = db.charges.filter((c) => c.propertyId === property.id);
   const occupancy = occupancyOf(units);
-  const { outstanding, overdue } = outstandingOf(charges, now);
+  const { outstanding, overdue } = outstandingOfCharges(charges, now);
   return {
     buildings: buildings.length,
     floors: buildings.reduce((n, b) => n + liveFloorsOf(b.id).length, 0),
@@ -130,7 +131,8 @@ export function propertyStats(property, now = new Date()) {
     reserved: occupancy.reserved,
     maintenance: occupancy.maintenance,
     occupancyRate: occupancy.rate,
-    rentRoll: leases.reduce((sum, l) => sum + l.rent, 0),
+    rentRoll: leases.reduce((sum, l) => sum + monthlyLeaseRent(l), 0),
+    tenants: new Set(leases.map((l) => l.tenantId)).size,
     potentialRent: units.reduce((sum, u) => sum + monthlyRentOf(u), 0),
     outstanding,
     overdue,
@@ -146,7 +148,7 @@ export function describeProperty(property) {
     ...property,
     typeLabel: type.label,
     category: type.category,
-    location: [property.area, property.city].filter(Boolean).join(', '),
+    location: [...new Set([property.area, property.city].filter(Boolean))].join(', '),
     ownershipLabel: OWNERSHIP_TYPES[property.ownershipType] || OWNERSHIP_TYPES.company,
     archived: Boolean(property.archivedAt),
     stats: propertyStats(property),

@@ -5,6 +5,7 @@
 
 import { config } from '../config.js';
 import { RENT_FREQUENCIES } from '../data/catalog.js';
+import { toDay } from '../utils/dates.js';
 
 const DAY = 86400000;
 
@@ -14,7 +15,7 @@ export function startOfToday(now = new Date()) {
   return d;
 }
 
-const daysFrom = (from, to) => Math.round((startOfToday(to) - startOfToday(from)) / DAY);
+const daysFrom = (from, to) => Math.round((toDay(to) - toDay(from)) / DAY);
 
 /** Occupancy figures for a list of units. */
 export function occupancyOf(units) {
@@ -32,59 +33,53 @@ export function monthlyRentOf(unit) {
   return (Number(unit.rent) || 0) / months;
 }
 
-/**
- * Rent charge status:
- *   paid     — settled in full
- *   due      — unpaid, still within the grace period (or not yet due)
- *   overdue  — unpaid balance past the grace period
+/*
+ * Rent charge balances and statuses moved to js/services/ledger.js in
+ * Phase 4: they are derived from payment allocations and adjustments,
+ * in integer minor units, rather than from a stored "amount paid".
  */
-export function chargeStatus(charge, now = new Date()) {
-  const balance = charge.amountDue - charge.amountPaid;
-  if (balance <= 0) return 'paid';
-  const age = daysFrom(charge.dueDate, now);
-  return age > config.rentGraceDays ? 'overdue' : 'due';
-}
 
-export const chargeBalance = (charge) => Math.max(0, charge.amountDue - charge.amountPaid);
-
-export function isChargeDue(charge, now = new Date()) {
-  return new Date(charge.dueDate) <= now;
-}
-
-/** Outstanding = unpaid balance on charges that have fallen due. */
-export function outstandingOf(charges, now = new Date()) {
-  let outstanding = 0;
-  let overdue = 0;
-  for (const c of charges) {
-    if (!isChargeDue(c, now)) continue;
-    const bal = chargeBalance(c);
-    outstanding += bal;
-    if (chargeStatus(c, now) === 'overdue') overdue += bal;
-  }
-  return { outstanding, overdue };
-}
-
-/** Arrears aging buckets by days past due date. */
-export function arrearsAging(charges, now = new Date()) {
-  const buckets = { current: 0, d30: 0, d60: 0, d90: 0 };
-  for (const c of charges) {
-    const bal = chargeBalance(c);
-    if (!bal || !isChargeDue(c, now)) continue;
-    const age = daysFrom(c.dueDate, now);
-    if (age <= 30) buckets.current += bal;
-    else if (age <= 60) buckets.d30 += bal;
-    else if (age <= 90) buckets.d60 += bal;
-    else buckets.d90 += bal;
-  }
-  return buckets;
-}
-
-/** Lease status derived from its end date. */
+/**
+ * Lease status, derived from the record's dates and today's date:
+ *   upcoming    signed, starts in the future
+ *   active      running
+ *   expiring    running, ends within config.leaseExpiryWindowDays (no renewal signed)
+ *   notice      running, but terminated with a future end date ("ending early")
+ *   expired     end date passed without a renewal
+ *   renewed     end date passed and a renewal lease follows it
+ *   terminated  ended early on its termination date
+ *   cancelled   terminated before it started
+ * `terminatedOn` is the last day of the tenancy.
+ */
 export function leaseStatus(lease, now = new Date()) {
-  const days = daysFrom(now, lease.endDate);
-  if (days < 0) return 'expired';
-  if (days <= config.leaseExpiryWindowDays) return 'expiring';
+  if (lease.terminatedOn) {
+    if (lease.terminatedOn < lease.startDate) return 'cancelled';
+    return daysFrom(now, lease.terminatedOn) < 0 ? 'terminated' : 'notice';
+  }
+  if (daysFrom(now, lease.startDate) > 0) return 'upcoming';
+  const left = daysFrom(now, lease.endDate);
+  if (left < 0) return lease.renewedToId ? 'renewed' : 'expired';
+  if (left <= config.leaseExpiryWindowDays && !lease.renewedToId) return 'expiring';
   return 'active';
+}
+
+/** Statuses of a lease that occupies its unit today. */
+export const CURRENT_LEASE_STATUSES = new Set(['active', 'expiring', 'notice']);
+/** Statuses of a lease that is over (kept as history). */
+export const ENDED_LEASE_STATUSES = new Set(['expired', 'renewed', 'terminated', 'cancelled']);
+
+export const isCurrentLease = (lease, now = new Date()) => CURRENT_LEASE_STATUSES.has(leaseStatus(lease, now));
+
+/** Last day of the tenancy: the termination date if ended early, else the end date. */
+export const leaseLastDay = (lease) => lease.terminatedOn || lease.endDate;
+
+/** Do two date ranges (inclusive ISO dates) overlap? */
+export const rangesOverlap = (aStart, aEnd, bStart, bEnd) => aStart <= bEnd && bStart <= aEnd;
+
+/** A lease's rent expressed per month. */
+export function monthlyLeaseRent(lease) {
+  if (lease.rentFrequency === 'daily') return (Number(lease.rent) || 0) * 30;
+  return (Number(lease.rent) || 0) / (RENT_FREQUENCIES[lease.rentFrequency]?.months || 1);
 }
 
 export const daysUntil = (value, now = new Date()) => daysFrom(now, value);

@@ -349,3 +349,21 @@ a.unit-tile { color: inherit; text-decoration: none; }
 
 .property-card__price { margin-top: 6px; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--color-ink); }
 .property-card__price span { color: var(--color-ink-3); font-weight: var(--weight-regular); }
+
+/* ---- Website listing (client listings imported from their site) ---- */
+.prose-stack > p + p { margin-top: 10px; }
+.listing-card__facts { margin-top: 4px; }
+.listing-card__sub { font-size: var(--text-sm, 0.875rem); font-weight: 600; margin: 20px 0 10px; display: flex; gap: 8px; align-items: baseline; }
+.listing-gallery {
+  display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+  margin: 0 0 18px; padding-bottom: 6px; border-radius: var(--radius-md, 14px);
+  scrollbar-width: thin;
+}
+.listing-gallery img {
+  flex: none; width: min(320px, 78%); aspect-ratio: 4 / 3; object-fit: cover;
+  border-radius: var(--radius-md, 14px); scroll-snap-align: start; background: var(--color-neutral-soft);
+}
+.listing-gallery:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+@media (min-width: 900px) {
+  .listing-card__facts { grid-template-columns: minmax(110px, max-content) 1fr minmax(110px, max-content) 1fr; column-gap: 24px; }
+}

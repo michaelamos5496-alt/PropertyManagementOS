@@ -5,7 +5,8 @@
  * mirrors the planned Supabase schema (see database/schema.sql):
  *
  *   organisations → properties → buildings → floors → units
- *   units → tenants → leases → rent charges → payments
+ *   units → tenants → leases → rent charges ← allocations → payments
+ *   leases → security deposits → deposit transactions; properties → expenses
  *   properties → maintenance_requests, documents, activity, notifications
  *
  * Generation is deterministic (seeded per property), so the portfolio is
@@ -15,11 +16,17 @@
 
 import { organisations, currentUser } from './organisations.js';
 import { propertySpecs, UNIT_TYPES, PROPERTY_TYPES } from './properties.js';
-import { firstNames, lastNames, companyNames, paymentMethods, phonePrefixes } from './people.js';
+import {
+  firstNames, lastNames, companyNames, phonePrefixes,
+  occupations, studentOccupations, employers, businessSectors, relations, terminationReasons,
+} from './people.js';
 import { maintenanceSpecs } from './maintenance.js';
 import { documentTemplates } from './documents.js';
 import { extraActivitySpecs } from './activities.js';
+import { ymd, toDay } from '../utils/dates.js';
 import { DEFAULT_UNIT_PHOTOS, UNIT_AMENITIES, unitPhoto } from './catalog.js';
+import { buildLedger, ledgerBalances } from './ledger-seed.js';
+import { fromMinor } from '../utils/money.js';
 
 /* ---------------------------------------------------------------------- */
 /* Seeded randomness                                                       */
@@ -89,6 +96,8 @@ function addMonths(d, n) {
 
 const firstOfMonth = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
 const iso = (d) => d.toISOString();
+/** Calendar day "YYYY-MM-DD" (lease dates). */
+const day = (d) => ymd(d);
 
 /* ---------------------------------------------------------------------- */
 /* Labels                                                                  */
@@ -243,7 +252,15 @@ export function generateDemoDatabase(now = new Date()) {
     tenants: [],
     leases: [],
     charges: [],
+    adjustments: [],
     payments: [],
+    allocations: [],
+    deposits: [],
+    depositTransactions: [],
+    expenses: [],
+    followUps: [],
+    auditLog: [],
+    sequences: {},
     maintenance: [],
     documents: [],
     activities: [],
@@ -253,8 +270,6 @@ export function generateDemoDatabase(now = new Date()) {
   const usedNames = new Set();
   let tenantSeq = 1001;
   let leaseSeq = 5001;
-  let chargeSeq = 1;
-  let paymentSeq = 88001;
 
   for (const spec of propertySpecs) {
     const rng = mulberry32(hashString(spec.id));
@@ -286,6 +301,9 @@ export function generateDemoDatabase(now = new Date()) {
       parkingSpaces: spec.parkingSpaces ?? null,
       imageIsStock: Boolean(spec.imageIsStock),
       source: spec.source || null,
+      // Website listing (G29): status, price label, details, gallery.
+      listing: spec.listing ? structuredClone(spec.listing) : null,
+      gallery: [...(spec.gallery || [])],
       archivedAt: null,
     });
 
@@ -403,93 +421,36 @@ export function generateDemoDatabase(now = new Date()) {
         ? `accounts.${slug(name).slice(0, 18)}`
         : `${slug(contactName.split(' ')[0])}.${slug(contactName.split(' ')[1])}`;
 
-      db.tenants.push({
-        id: tenantId,
-        organisationId: spec.organisationId,
-        propertyId: spec.id,
-        unitId: unit.id,
-        type: commercial ? 'company' : 'individual',
-        name,
-        contactName,
-        email: `${emailLocal}@example.com`,
-        phone: `+233 ${pick(rng, phonePrefixes)} ${intBetween(rng, 100, 999)} ${intBetween(rng, 1000, 9999)}`,
-        moveInDate: iso(startDate),
-        status: 'active',
-      });
+      const phone = `+233 ${pick(rng, phonePrefixes)} ${intBetween(rng, 100, 999)} ${intBetween(rng, 1000, 9999)}`;
+      db.tenants.push(tenantRecord({
+        id: tenantId, orgId: spec.organisationId, commercial, student: unit.type === 'room', name, contactName,
+        email: `${emailLocal}@example.com`, phone, createdAt: iso(addDays(startDate, -14)),
+      }));
 
-      db.leases.push({
-        id: leaseId,
-        organisationId: spec.organisationId,
-        propertyId: spec.id,
-        unitId: unit.id,
-        tenantId,
-        startDate: iso(startDate),
-        endDate: iso(endDate),
-        termMonths,
-        rent: unit.rent,
+      // Rent terms: most residential leases pay monthly; commercial tenants
+      // pay quarterly, and some residential tenants pay six months or a year
+      // ahead, as is common in Accra. Rent on the lease is per period.
+      const fr = mulberry32(hashString(`frequency:${leaseId}`))();
+      const rentFrequency = unit.rentFrequency === 'daily' ? 'monthly'
+        : commercial ? (fr < 0.7 ? 'quarterly' : 'monthly')
+          : unit.type === 'room' ? (fr < 0.5 ? 'biannual' : 'monthly')
+            : fr < 0.12 ? 'annual' : fr < 0.24 ? 'biannual' : 'monthly';
+      const months = { monthly: 1, quarterly: 3, biannual: 6, annual: 12 }[rentFrequency];
+      const lease = leaseRecord({
+        id: leaseId, spec, unit, tenantId, startDate, endDate, termMonths, rent: unit.rent * months, rentFrequency,
         deposit: unit.rent * (commercial ? 3 : 2),
-        paymentFrequency: 'monthly',
-        status: 'active',
       });
+      db.leases.push(lease);
+      addHistory(db, { spec, unit, lease, commercial, today });
 
       unit.status = 'occupied';
       unit.tenantId = tenantId;
       unit.leaseId = leaseId;
 
-      // Payment behaviour profile.
-      const r = mulberry32(hashString(`profile:${leaseId}`))();
-      const profile = r < 0.03 ? 'chronic' : r < 0.1 ? 'late' : 'good';
-      const method = pick(rng, paymentMethods);
-
-      for (let m = -5; m <= 0; m += 1) {
-        const dueDate = firstOfMonth(addMonths(today, m));
-        if (dueDate < firstOfMonth(startDate)) continue;
-
-        let paidRatio = 1;
-        if (profile === 'late' && m === -1) paidRatio = 0.6;
-        if (profile === 'chronic' && m === -2) paidRatio = 0.4;
-        if (profile === 'chronic' && m >= -1) paidRatio = 0;
-
-        let paidAt = addDays(dueDate, rng() < 0.8 ? intBetween(rng, -3, 3) : intBetween(rng, 4, 9));
-        paidAt = new Date(paidAt.getTime() + intBetween(rng, 8, 18) * HOUR + intBetween(rng, 0, 59) * 60000);
-        if (paidAt > now) paidRatio = 0; // not paid yet this month
-
-        const amountPaid = roundTo(unit.rent * paidRatio, 1);
-        const chargeId = `chg-${chargeSeq++}`;
-
-        db.charges.push({
-          id: chargeId,
-          organisationId: spec.organisationId,
-          propertyId: spec.id,
-          unitId: unit.id,
-          tenantId,
-          leaseId,
-          period: iso(dueDate),
-          dueDate: iso(dueDate),
-          amountDue: unit.rent,
-          amountPaid,
-        });
-
-        if (amountPaid > 0) {
-          const viaMomo = method.includes('Money') || method.includes('Cash');
-          db.payments.push({
-            id: `pay-${paymentSeq}`,
-            organisationId: spec.organisationId,
-            propertyId: spec.id,
-            unitId: unit.id,
-            tenantId,
-            leaseId,
-            chargeId,
-            amount: amountPaid,
-            paidAt: iso(paidAt),
-            method,
-            reference: `${viaMomo ? 'MM' : method === 'Cheque' ? 'CHQ' : 'TRF'}-${paymentSeq}`,
-            recordedBy: spec.manager,
-          });
-          paymentSeq += 1;
-        }
-      }
     }
+
+    /* ---- Applicants and leases signed for later ---- */
+    addPipeline(db, { spec, propertyUnits, occupied, today });
 
     /* ---- Documents ---- */
     for (const tpl of documentTemplates) {
@@ -532,6 +493,7 @@ export function generateDemoDatabase(now = new Date()) {
     });
   }
 
+  buildLedger(db, now);
   buildActivity(db, now);
   buildNotifications(db, now);
 
@@ -547,17 +509,18 @@ function buildActivity(db, now) {
   const tenantOf = (id) => db.tenants.find((t) => t.id === id);
   const horizon = now.getTime() - 21 * DAY;
 
+  const METHOD_LABELS = { cash: 'Cash', bank_transfer: 'Bank transfer', mobile_money: 'Mobile Money', cheque: 'Cheque', card: 'Card', other: 'Other' };
   for (const p of db.payments) {
-    if (new Date(p.paidAt).getTime() < horizon) continue;
+    if (new Date(p.createdAt).getTime() < horizon || new Date(p.createdAt) > now) continue;
     db.activities.push({
-      id: `act-${p.id}`, type: 'payment', organisationId: p.organisationId, propertyId: p.propertyId,
-      at: p.paidAt, title: `Payment received from ${tenantOf(p.tenantId)?.name}`,
-      detail: `Unit ${unitLabelOf(p.unitId)} · ${p.method}`, amount: p.amount,
+      id: `act-${p.id}`, type: 'payment', organisationId: p.organisationId, propertyId: p.propertyId, unitId: p.unitId, tenantId: p.tenantId, leaseId: p.leaseId,
+      at: p.createdAt, title: `Payment received from ${tenantOf(p.tenantId)?.name}`,
+      detail: `Unit ${unitLabelOf(p.unitId)} · ${METHOD_LABELS[p.method] || p.method} · ${p.receiptNumber}`, amount: fromMinor(p.amountMinor, p.currency),
     });
   }
 
   for (const l of db.leases) {
-    const start = new Date(l.startDate).getTime();
+    const start = toDay(l.startDate).getTime();
     if (start < now.getTime() - 60 * DAY || start > now.getTime()) continue;
     db.activities.push({
       id: `act-${l.id}`, type: 'lease', organisationId: l.organisationId, propertyId: l.propertyId,
@@ -611,12 +574,12 @@ function buildNotifications(db, now) {
 
   for (const org of db.organisations) {
     const expiring = db.leases
-      .filter((l) => l.organisationId === org.id)
-      .filter((l) => (new Date(l.endDate) - today) / DAY <= 30)
-      .sort((a, b) => new Date(a.endDate) - new Date(b.endDate))
+      .filter((l) => l.organisationId === org.id && !l.terminatedOn && !l.renewedToId)
+      .filter((l) => { const d = (toDay(l.endDate) - today) / DAY; return d >= 0 && d <= 30; })
+      .sort((a, b) => toDay(a.endDate) - toDay(b.endDate))
       .slice(0, 3);
     for (const l of expiring) {
-      const days = Math.round((new Date(l.endDate) - today) / DAY);
+      const days = Math.round((toDay(l.endDate) - today) / DAY);
       push({
         id: `ntf-lse-${l.id}`, organisationId: org.id, kind: 'info', icon: 'calendar',
         at: new Date(now.getTime() - (2 + days) * HOUR).toISOString(),
@@ -627,9 +590,10 @@ function buildNotifications(db, now) {
     }
 
     const arrears = new Map();
+    const bal = ledgerBalances(db, now);
     db.charges
-      .filter((c) => c.organisationId === org.id && c.amountPaid < c.amountDue && (today - new Date(c.dueDate)) / DAY > 5)
-      .forEach((c) => arrears.set(c.leaseId, (arrears.get(c.leaseId) || 0) + (c.amountDue - c.amountPaid)));
+      .filter((c) => c.organisationId === org.id && bal.outstanding(c) > 0 && bal.daysOverdue(c) > 5)
+      .forEach((c) => arrears.set(c.leaseId, (arrears.get(c.leaseId) || 0) + fromMinor(bal.outstanding(c), c.currency)));
     [...arrears.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 2)
@@ -640,22 +604,170 @@ function buildNotifications(db, now) {
           at: new Date(now.getTime() - (9 + i * 20) * HOUR).toISOString(),
           title: 'Rent arrears need follow-up', amount,
           text: `${tenantOf(lease.tenantId)?.name} · ${nameOf(lease.propertyId)} ${unitLabelOf(lease.unitId)}`,
-          href: '#/payments?status=overdue',
+          href: '#/arrears',
         });
       });
 
     const largest = db.payments
-      .filter((p) => p.organisationId === org.id && now - new Date(p.paidAt) < 4 * DAY)
-      .sort((a, b) => b.amount - a.amount)[0];
+      .filter((p) => p.organisationId === org.id && now - new Date(p.createdAt) < 4 * DAY && new Date(p.createdAt) <= now)
+      .sort((a, b) => b.amountMinor - a.amountMinor)[0];
     if (largest) {
       push({
         id: `ntf-pay-${largest.id}`, organisationId: org.id, kind: 'success', icon: 'check',
-        at: largest.paidAt, title: 'Payment received', amount: largest.amount,
-        text: `${tenantOf(largest.tenantId)?.name} · ${largest.method}`,
-        href: '#/payments',
+        at: largest.createdAt, title: 'Payment received', amount: fromMinor(largest.amountMinor, largest.currency),
+        text: `${tenantOf(largest.tenantId)?.name} · ${largest.receiptNumber}`,
+        href: `#/payments/${largest.id}`,
       });
     }
   }
 
   db.notifications.sort((a, b) => new Date(b.at) - new Date(a.at));
+}
+
+/* ---------------------------------------------------------------------- */
+/* Tenancy records (Phase 3)                                               */
+/* ---------------------------------------------------------------------- */
+
+/** Fictional profile details, drawn from the tenant's own seed so the main sequence is unchanged. */
+function tenantRecord({ id, orgId, commercial, student = false, name, contactName, email, phone, createdAt }) {
+  const r = mulberry32(hashString(`tenant:${id}`));
+  const kin = `${pick(r, firstNames)} ${contactName.split(' ').at(-1)}`;
+  return {
+    id,
+    organisationId: orgId,
+    type: commercial ? 'company' : 'individual',
+    name,
+    contactName,
+    email,
+    phone,
+    altPhone: '',
+    idType: commercial ? 'business_registration' : pick(r, ['ghana_card', 'ghana_card', 'ghana_card', 'passport']),
+    idNumber: commercial ? `CS${intBetween(r, 100000000, 999999999)}` : `GHA-${intBetween(r, 700000000, 799999999)}-${intBetween(r, 0, 9)}`,
+    occupation: commercial ? pick(r, businessSectors) : student ? pick(r, studentOccupations) : pick(r, occupations),
+    employer: commercial ? '' : student ? 'University' : pick(r, employers),
+    nationality: commercial ? '' : 'Ghanaian',
+    postalAddress: '',
+    emergencyName: commercial ? '' : kin,
+    emergencyPhone: commercial ? '' : `+233 ${pick(r, phonePrefixes)} ${intBetween(r, 100, 999)} ${intBetween(r, 1000, 9999)}`,
+    emergencyRelation: commercial ? '' : pick(r, relations),
+    notes: '',
+    createdAt,
+    updatedAt: createdAt,
+    archivedAt: null,
+  };
+}
+
+function leaseRecord({ id, spec, unit, tenantId, startDate, endDate, termMonths, rent, deposit, rentFrequency = 'monthly' }) {
+  return {
+    id,
+    organisationId: spec.organisationId,
+    propertyId: spec.id,
+    unitId: unit.id,
+    tenantId,
+    startDate: day(startDate),
+    endDate: day(endDate),
+    termMonths,
+    rent,
+    rentFrequency,
+    deposit,
+    paymentDay: 1,
+    // Set by buildLedger(): the first day the ledger tracks (its opening date).
+    billingFrom: null,
+    reference: null,
+    terminatedOn: null,
+    terminationReason: '',
+    terminationNotes: '',
+    depositReturned: null,
+    renewedFromId: null,
+    renewedToId: null,
+    notes: '',
+    createdAt: iso(addDays(startDate, -7)),
+  };
+}
+
+function personFrom(r, commercial) {
+  const contactName = `${pick(r, firstNames)} ${pick(r, lastNames)}`;
+  const name = commercial ? pick(r, companyNames) : contactName;
+  const local = commercial ? `office.${slug(name).slice(0, 18)}` : `${slug(contactName.split(' ')[0])}.${slug(contactName.split(' ')[1])}`;
+  return { name, contactName, email: `${local}@example.com`, phone: `+233 ${pick(r, phonePrefixes)} ${intBetween(r, 100, 999)} ${intBetween(r, 1000, 9999)}` };
+}
+
+/**
+ * Earlier tenancies of a let unit, kept as history: either the same tenant's
+ * previous lease (this one is its renewal) or a previous tenant who left.
+ * No rent charges are generated for them.
+ */
+function addHistory(db, { spec, unit, lease, commercial, today }) {
+  const r = mulberry32(hashString(`history:${unit.id}`));
+  const roll = r();
+  if (roll >= 0.55) return;
+  const start = toDay(lease.startDate);
+
+  if (roll < 0.25) {
+    // Renewal: the same tenant's previous 12-month lease ended the day before this one began.
+    const prevEnd = addDays(start, -1);
+    const prevStart = addDays(addMonths(prevEnd, -12), 1);
+    const prev = leaseRecord({
+      id: `${lease.id}-p`, spec, unit, tenantId: lease.tenantId, startDate: prevStart, endDate: prevEnd, termMonths: 12,
+      rent: roundTo(lease.rent * 0.92, 50), deposit: lease.deposit, rentFrequency: lease.rentFrequency,
+    });
+    prev.renewedToId = lease.id;
+    lease.renewedFromId = prev.id;
+    const tenant = db.tenants.find((t) => t.id === lease.tenantId);
+    if (tenant) tenant.createdAt = iso(addDays(prevStart, -14));
+    db.leases.push(prev);
+    return;
+  }
+
+  // A previous tenant, who left 10–60 days before the current lease began.
+  const gap = intBetween(r, 10, 60);
+  const prevEnd = addDays(start, -gap);
+  const term = unit.type === 'room' ? 12 : pick(r, [12, 24]);
+  const prevStart = addDays(addMonths(prevEnd, -term), 1);
+  const tenantId = `${lease.tenantId}-p`;
+  const person = personFrom(r, commercial);
+  db.tenants.push(tenantRecord({ id: tenantId, orgId: spec.organisationId, commercial, student: unit.type === 'room', ...person, createdAt: iso(addDays(prevStart, -14)) }));
+  const prev = leaseRecord({
+    id: `${lease.id}-q`, spec, unit, tenantId, startDate: prevStart, endDate: prevEnd, termMonths: term,
+    rent: roundTo(unit.rent * 0.9, 50), deposit: roundTo(unit.rent * 0.9, 50) * (commercial ? 3 : 2),
+  });
+  if (r() < 0.35) {
+    // Ended early: the agreed end date was later than the day they left.
+    prev.endDate = day(addMonths(prevEnd, intBetween(r, 2, 6)));
+    prev.terminatedOn = day(prevEnd);
+    prev.terminationReason = pick(r, terminationReasons);
+    prev.depositReturned = prev.terminationReason === 'Rent arrears' ? 0 : prev.deposit;
+  } else {
+    prev.depositReturned = prev.deposit;
+  }
+  db.leases.push(prev);
+}
+
+/** Applicants without a lease yet, and leases signed to start soon on vacant units. */
+function addPipeline(db, { spec, propertyUnits, occupied, today }) {
+  const r = mulberry32(hashString(`pipeline:${spec.id}`));
+  const taken = new Set(occupied.map((u) => u.id));
+  const vacant = propertyUnits.filter((u) => !taken.has(u.id) && u.status !== 'maintenance' && u.rent > 0);
+
+  if (vacant.length && r() < 0.45) {
+    const unit = pick(r, vacant);
+    const commercial = UNIT_TYPES[unit.type]?.category === 'commercial';
+    const tenantId = `ten-${spec.code.toLowerCase()}-u1`;
+    const person = personFrom(r, commercial);
+    db.tenants.push(tenantRecord({ id: tenantId, orgId: spec.organisationId, commercial, student: unit.type === 'room', ...person, createdAt: iso(addDays(today, -intBetween(r, 3, 12))) }));
+    const startDate = addDays(today, intBetween(r, 6, 35));
+    const termMonths = commercial ? 24 : 12;
+    db.leases.push(leaseRecord({
+      id: `lse-${spec.code.toLowerCase()}-u1`, spec, unit, tenantId, startDate, endDate: addDays(addMonths(startDate, termMonths), -1), termMonths,
+      rent: unit.rent, deposit: unit.rent * (commercial ? 3 : 2),
+    }));
+  }
+
+  if (r() < 0.4) {
+    const commercial = PROPERTY_TYPES[spec.type]?.category === 'commercial';
+    const person = personFrom(r, commercial);
+    const t = tenantRecord({ id: `ten-${spec.code.toLowerCase()}-a1`, orgId: spec.organisationId, commercial, ...person, createdAt: iso(addDays(today, -intBetween(r, 1, 20))) });
+    t.notes = `Applicant: viewed ${spec.name} and asked about availability.`;
+    db.tenants.push(t);
+  }
 }

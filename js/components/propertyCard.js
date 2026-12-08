@@ -26,7 +26,8 @@ export function propertyCard(p, { menu = false } = {}) {
         <div>
           <h3 class="property-card__name"><a class="property-card__link" href="#/properties/${p.id}">${p.name}</a></h3>
           <p class="property-card__loc">${icon('pin', 13)} ${p.location}</p>
-          ${s.priceRange ? html`<p class="property-card__price num">${money(s.priceRange.min, { whole: true })}${s.priceRange.max > s.priceRange.min ? ` – ${money(s.priceRange.max, { whole: true })}` : ''}<span> / ${s.priceRange.per}</span></p>` : ''}
+          ${s.priceRange ? html`<p class="property-card__price num">${money(s.priceRange.min, { whole: true })}${s.priceRange.max > s.priceRange.min ? ` – ${money(s.priceRange.max, { whole: true })}` : ''}<span> / ${s.priceRange.per}</span></p>`
+            : p.listing?.priceLabel ? html`<p class="property-card__price num">${p.listing.priceLabel}<span> · ${p.listing.status || 'Listed'}</span></p>` : ''}
         </div>
         <div class="property-card__stats">
           <div>

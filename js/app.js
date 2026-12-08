@@ -1,5 +1,5 @@
 /**
- * EstateOS — application bootstrap.
+ * FIE — application bootstrap (formerly EstateOS).
  *
  * Wires the shell (sidebar, topbar, dock), the router and page modules.
  * Pages are async functions that receive a context and return:
@@ -7,6 +7,7 @@
  */
 
 import { $, html, mount, prefersReducedMotion } from './utils/dom.js';
+import { config } from './config.js';
 import { setCurrency } from './utils/format.js';
 import { store } from './utils/store.js';
 import { createRouter } from './router.js';
@@ -18,8 +19,10 @@ import { createDock } from './components/dock.js';
 import { createMobileActions } from './components/mobileActions.js';
 import { watchSwipers } from './components/swipe.js';
 import { openCommandPalette } from './components/commandPalette.js';
-import { openRecordPaymentModal, openMaintenanceModal } from './components/forms.js';
+import { openMaintenanceModal } from './components/forms.js';
+import { openRecordPayment, openExpenseForm } from './components/financeForms.js';
 import { openPropertyForm } from './components/propertyForm.js';
+import { openTenantForm, openLeaseForm } from './components/tenancyForms.js';
 import { closeActivePopover } from './components/popover.js';
 import { toast } from './components/toast.js';
 import { pageSkeleton, emptyState } from './components/ui.js';
@@ -31,8 +34,20 @@ const routes = [
   { path: '/properties/:id', load: () => import('./pages/propertyDetail.js') },
   { path: '/properties/:id/units/:unitId', load: () => import('./pages/unitDetail.js') },
   { path: '/tenants', load: () => import('./pages/tenants.js') },
+  { path: '/tenants/:id', load: () => import('./pages/tenantDetail.js') },
   { path: '/leases', load: () => import('./pages/leases.js') },
+  { path: '/leases/:id', load: () => import('./pages/leaseDetail.js') },
+  { path: '/finance', load: () => import('./pages/finance.js') },
+  { path: '/charges', load: () => import('./pages/charges.js') },
+  { path: '/charges/:id', load: () => import('./pages/chargeDetail.js') },
   { path: '/payments', load: () => import('./pages/payments.js') },
+  { path: '/payments/:id', load: () => import('./pages/paymentDetail.js') },
+  { path: '/receipts/:id', load: () => import('./pages/receipt.js') },
+  { path: '/arrears', load: () => import('./pages/arrears.js') },
+  { path: '/deposits', load: () => import('./pages/deposits.js') },
+  { path: '/deposits/:id', load: () => import('./pages/depositDetail.js') },
+  { path: '/expenses', load: () => import('./pages/expenses.js') },
+  { path: '/expenses/:id', load: () => import('./pages/expenseDetail.js') },
   { path: '/maintenance', load: () => import('./pages/maintenance.js') },
   { path: '/reports', load: () => import('./pages/reports.js') },
   { path: '/settings', load: () => import('./pages/settings.js') },
@@ -81,15 +96,25 @@ const actions = {
     onSaved: (p) => router.navigate(`#/properties/${p.id}`),
   }),
   editProperty: (property) => openPropertyForm({ orgId: property.organisationId, property }),
-  recordPayment: (chargeId) => openRecordPaymentModal({ orgId: store.get().organisationId, chargeId }),
+  recordPayment: (preset = {}) => openRecordPayment({
+    orgId: store.get().organisationId,
+    ...(typeof preset === 'string' ? { chargeId: preset } : preset),
+    onSaved: (p) => router.navigate(`#/payments/${p.id}`),
+  }),
+  addExpense: (preset = {}) => openExpenseForm({ orgId: store.get().organisationId, preset, onSaved: (e) => router.navigate(`#/expenses/${e.id}`) }),
   logMaintenance: (opts = {}) => openMaintenanceModal({ orgId: store.get().organisationId, ...opts }),
+  addTenant: () => openTenantForm({ orgId: store.get().organisationId, onSaved: (t) => router.navigate(`#/tenants/${t.id}`) }),
+  newLease: (preset = {}) => openLeaseForm({ orgId: store.get().organisationId, preset, onSaved: (l) => router.navigate(`#/leases/${l.id}`) }),
   openSearch: (initialQuery = '') => openCommandPalette({
     orgId: store.get().organisationId,
     initialQuery,
     navigate: (href) => router.navigate(href),
     actions: [
       { id: 'add-property', label: 'Add a property', icon: 'plus', run: actions.addProperty },
+      { id: 'add-tenant', label: 'Add a tenant', icon: 'user', run: actions.addTenant },
+      { id: 'new-lease', label: 'Sign a new lease', icon: 'lease', run: () => actions.newLease() },
       { id: 'record-payment', label: 'Record a payment', icon: 'wallet', run: () => actions.recordPayment() },
+      { id: 'record-expense', label: 'Record an expense', icon: 'receipt', run: () => actions.addExpense() },
       { id: 'log-maintenance', label: 'Log a maintenance request', icon: 'wrench', run: () => actions.logMaintenance() },
     ],
   }),
@@ -196,14 +221,14 @@ async function renderRoute({ route, params, query, path }, { preserveScroll = fa
       reload: () => router.reload(),
     });
   } catch (error) {
-    console.error('[EstateOS] page failed to render', error);
+    console.error('[FIE] page failed to render', error);
     page = errorPage(error);
   }
   clearTimeout(skeletonTimer);
   if (token !== navToken) return; // superseded by a newer navigation
 
   appEl.dataset.hero = page.hero || 'compact';
-  document.title = `${page.title} · EstateOS`;
+  document.title = `${page.title} · ${config.appName}`;
   topbar.update({ breadcrumbs: page.breadcrumbs || [{ label: page.title }], actions: page.actions || [] });
   mobileActions.update(page.actions || []);
 
@@ -236,7 +261,7 @@ const router = createRouter(routes, {
     current?.cleanup?.();
     current = { path, cleanup: null, page: null };
     appEl.dataset.hero = 'compact';
-    document.title = 'Page not found · EstateOS';
+    document.title = `Page not found · ${config.appName}`;
     sidebar.setActive(null);
     dock.setVisible(false);
     topbar.update({ breadcrumbs: [{ label: 'Overview', href: '#/' }, { label: 'Not found' }] });
@@ -317,6 +342,6 @@ async function boot() {
 }
 
 boot().catch((error) => {
-  console.error('[EstateOS] failed to start', error);
+  console.error('[FIE] failed to start', error);
   mount(view, errorPage(error).html);
 });

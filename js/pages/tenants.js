@@ -1,42 +1,80 @@
 /**
- * Tenants — directory of everyone renting across the portfolio.
+ * Tenants — everyone renting, moving in, applying or who has rented before.
+ * Rows open the tenant profile (#/tenants/:id).
  */
 
 import { html, mount, $, delegate, createCleanup } from '../utils/dom.js';
 import { money, date, number, pluralize } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
-import { avatar, emptyState, statusBadge, LEASE_STATUS } from '../components/ui.js';
+import { avatar, emptyState, statusBadge, LEASE_STATUS, TENANT_STATUS } from '../components/ui.js';
+import { openTenantForm } from '../components/tenancyForms.js';
+
+const VIEWS = [
+  { id: 'current', label: 'Current' },
+  { id: 'upcoming', label: 'Moving in' },
+  { id: 'applicant', label: 'Applicants' },
+  { id: 'past', label: 'Former' },
+  { id: 'all', label: 'All' },
+  { id: 'archived', label: 'Archived' },
+];
 
 export default async function tenantsPage(ctx) {
   const { orgId, query } = ctx;
-  const tenants = await repo.listTenants(orgId);
+  const [everyone, archived] = await Promise.all([repo.listTenants(orgId), repo.listTenants(orgId, { status: 'archived' })]);
+  let view = VIEWS.some((v) => v.id === query.view) ? query.view : 'current';
   let q = query.q || '';
   let type = ['individual', 'company'].includes(query.type) ? query.type : 'all';
 
-  const inArrears = tenants.filter((t) => t.balance > 0).length;
-  const companies = tenants.filter((t) => t.type === 'company').length;
+  const count = (status) => everyone.filter((t) => t.status === status).length;
+  const inArrears = everyone.filter((t) => t.balance > 0);
+  const arrears = inArrears.reduce((s, t) => s + t.balance, 0);
+
+  function rowsFor() {
+    const source = view === 'archived' ? archived : everyone;
+    const needle = q.trim().toLowerCase();
+    return source
+      .filter((t) => view === 'all' || view === 'archived' || t.status === view)
+      .filter((t) => type === 'all' || t.type === type)
+      .filter((t) => !needle || `${t.name} ${t.contactName} ${t.propertyName || ''} ${t.unitLabel || ''} ${t.email} ${t.phone} ${t.idNumber || ''}`.toLowerCase().includes(needle));
+  }
+
+  const where = (t) => (t.unitLabel
+    ? html`<a href="#/properties/${t.propertyId}">${t.propertyName}</a><span class="table__sub">Unit ${t.unitLabel}</span>`
+    : html`<span class="subtle">No lease yet</span>`);
+
+  const leaseCell = (t) => {
+    if (!t.leaseId) return html`<span class="subtle">—</span>`;
+    if (t.status === 'upcoming') return html`Starts ${date(t.leaseStart)}`;
+    return html`${t.status === 'past' ? 'Ended' : 'Ends'} ${date(t.leaseEnd)} ${['expiring', 'notice', 'expired'].includes(t.leaseStatus) ? statusBadge(LEASE_STATUS, t.leaseStatus) : ''}`;
+  };
 
   function table() {
-    const needle = q.trim().toLowerCase();
-    const rows = tenants
-      .filter((t) => type === 'all' || t.type === type)
-      .filter((t) => !needle || `${t.name} ${t.contactName} ${t.propertyName} ${t.unitLabel} ${t.email} ${t.phone}`.toLowerCase().includes(needle));
-    if (!rows.length) return html`<div class="card">${emptyState({ iconName: 'users', title: 'No tenants match', text: 'Try a name, unit, phone number or property.' })}</div>`;
+    const rows = rowsFor();
+    const showStatus = view === 'all' || view === 'archived';
+    if (!rows.length) {
+      return html`<div class="card">${emptyState({
+        iconName: 'users',
+        title: q || type !== 'all' ? 'No tenants match' : view === 'applicant' ? 'No applicants' : 'No tenants here yet',
+        text: q || type !== 'all' ? 'Try a name, unit, phone number or property.' : 'Add a tenant, then sign a lease for them.',
+        action: html`<button class="btn btn--primary btn--sm" type="button" data-action="add-tenant">${icon('plus', 14)} Add tenant</button>`,
+      })}</div>`;
+    }
     return html`
       <div class="card card--flush">
         <div class="card__head"><h3 class="card__title">${pluralize(rows.length, 'tenant')}</h3></div>
         <div class="table-wrap" style="margin:0">
           <table class="table">
-            <thead><tr><th scope="col">Tenant</th><th scope="col">Property · unit</th><th scope="col">Contact</th><th scope="col">Lease ends</th><th scope="col" class="is-num">Monthly rent</th><th scope="col" class="is-num">Balance</th></tr></thead>
+            <thead><tr><th scope="col">Tenant</th>${showStatus ? html`<th scope="col">Status</th>` : ''}<th scope="col">Property · unit</th><th scope="col">Phone</th><th scope="col">Lease</th><th scope="col" class="is-num">Monthly rent</th><th scope="col" class="is-num">Balance</th></tr></thead>
             <tbody>
               ${rows.map((t) => html`
-                <tr data-href="#/properties/${t.propertyId}?tab=tenants">
-                  <td><div class="row gap-3">${avatar(t.name, { size: 'sm', square: t.type === 'company' })}<div><span class="table__primary">${t.name}</span><span class="table__sub">${t.type === 'company' ? `Company · ${t.contactName}` : 'Individual'}</span></div></div></td>
-                  <td><a href="#/properties/${t.propertyId}">${t.propertyName}</a><span class="table__sub">Unit ${t.unitLabel}</span></td>
-                  <td><span class="num">${t.phone}</span><span class="table__sub">${t.email}</span></td>
-                  <td>${t.leaseEnd ? html`${date(t.leaseEnd)} ${t.leaseStatus !== 'active' ? statusBadge(LEASE_STATUS, t.leaseStatus) : ''}` : '—'}</td>
-                  <td class="is-num">${money(t.rent, { whole: true })}</td>
+                <tr data-href="#/tenants/${t.id}" tabindex="0">
+                  <td><div class="row gap-3">${avatar(t.name, { size: 'sm', square: t.type === 'company' })}<div><a class="table__primary" href="#/tenants/${t.id}">${t.name}</a><span class="table__sub">${t.type === 'company' ? `Company · ${t.contactName}` : t.occupation || 'Individual'}</span></div></div></td>
+                  ${showStatus ? html`<td>${statusBadge(TENANT_STATUS, t.status)}</td>` : ''}
+                  <td>${where(t)}</td>
+                  <td class="num" style="white-space:nowrap">${t.phone}</td>
+                  <td>${leaseCell(t)}</td>
+                  <td class="is-num">${t.rent ? money(t.rent, { whole: true }) : html`<span class="subtle">—</span>`}</td>
                   <td class="is-num ${t.balance ? 'text-danger' : ''}">${money(t.balance)}</td>
                 </tr>`)}
             </tbody>
@@ -45,44 +83,55 @@ export default async function tenantsPage(ctx) {
       </div>`;
   }
 
+  const addTenant = () => openTenantForm({ orgId, onSaved: (t) => ctx.navigate(`#/tenants/${t.id}`) });
+
   return {
     title: 'Tenants',
     breadcrumbs: [{ label: 'Overview', href: '#/' }, { label: 'Tenants' }],
+    actions: [{ id: 'add-tenant', label: 'Add tenant', icon: 'plus', variant: 'primary' }],
+    onAction(id) { if (id === 'add-tenant') addTenant(); },
     html: html`
       <section class="page-head">
         <div>
-          <p class="page-head__meta">${pluralize(tenants.length, 'active tenant')} · ${number(companies)} companies · ${number(inArrears)} with a balance due</p>
+          <p class="page-head__meta">${pluralize(count('current'), 'current tenant')} · ${number(count('upcoming'))} moving in · ${number(count('applicant'))} ${count('applicant') === 1 ? 'applicant' : 'applicants'}</p>
           <h1 class="display page-head__title">Tenants</h1>
-          <p class="page-head__lede">Individuals and businesses renting rooms, apartments, houses, offices and shops.</p>
+          <p class="page-head__lede">People and businesses renting rooms, apartments, houses, offices and shops, with every past tenancy kept.</p>
         </div>
       </section>
+      <div class="summary-row" data-swipe="tiles" data-swipe-label="Summary">
+        <div class="card stat-tile"><div class="stat-tile__label">Current tenants</div><div class="stat-tile__value figure num">${number(count('current'))}</div><div class="stat-tile__note">${number(everyone.filter((t) => t.status === 'current' && t.type === 'company').length)} companies</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">Moving in</div><div class="stat-tile__value figure num">${number(count('upcoming'))}</div><div class="stat-tile__note">signed, not started</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">Applicants</div><div class="stat-tile__value figure num">${number(count('applicant'))}</div><div class="stat-tile__note">no lease yet</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">With a balance due</div><div class="stat-tile__value figure num">${number(inArrears.length)}</div><div class="stat-tile__note">${money(arrears, { whole: true })} outstanding</div></div>
+      </div>
       <div class="toolbar">
-        <label class="input-icon" style="flex:1 1 260px;max-width:380px">
-          ${icon('search', 16)}<span class="sr-only">Search tenants</span>
-          <input class="input" type="search" placeholder="Name, unit, phone or property" value="${q}" data-filter>
-        </label>
-        <div class="segmented" role="group" aria-label="Tenant type">
-          ${[['all', 'All'], ['individual', 'Individuals'], ['company', 'Companies']].map(([id, label]) => html`<button class="segmented__option" type="button" data-type="${id}" aria-pressed="${id === type}">${label}</button>`)}
+        <div class="segmented" role="group" aria-label="Tenant status">
+          ${VIEWS.map((v) => html`<button class="segmented__option" type="button" data-view="${v.id}" aria-pressed="${v.id === view}">${v.label}</button>`)}
         </div>
+        <label class="input-icon" style="flex:1 1 240px;max-width:340px">
+          ${icon('search', 16)}<span class="sr-only">Search tenants</span>
+          <input class="input" type="search" placeholder="Name, unit, phone, ID or property" value="${q}" data-filter>
+        </label>
+        <select class="input" style="width:auto" data-type aria-label="Tenant type">
+          ${[['all', 'All types'], ['individual', 'Individuals'], ['company', 'Companies']].map(([id, label]) => html`<option value="${id}" ${id === type ? 'selected' : ''}>${label}</option>`)}
+        </select>
       </div>
       <div data-results>${table()}</div>`,
     mount(root) {
       const cleanup = createCleanup();
       const results = $('[data-results]', root);
-      cleanup.add(delegate(root, 'input', '[data-filter]', (_e, el) => {
-        q = el.value;
-        ctx.setQuery({ q: q || null });
-        mount(results, table());
+      const rerender = () => mount(results, table());
+      cleanup.add(delegate(root, 'input', '[data-filter]', (_e, el) => { q = el.value; ctx.setQuery({ q: q || null }); rerender(); }));
+      cleanup.add(delegate(root, 'change', '[data-type]', (_e, el) => { type = el.value; ctx.setQuery({ type: type === 'all' ? null : type }); rerender(); }));
+      cleanup.add(delegate(root, 'click', '[data-view]', (_e, el) => {
+        view = el.dataset.view;
+        root.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+        ctx.setQuery({ view: view === 'current' ? null : view });
+        rerender();
       }));
-      cleanup.add(delegate(root, 'click', '[data-type]', (_e, el) => {
-        type = el.dataset.type;
-        root.querySelectorAll('[data-type]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
-        ctx.setQuery({ type: type === 'all' ? null : type });
-        mount(results, table());
-      }));
-      cleanup.add(delegate(root, 'click', 'tr[data-href]', (event, row) => {
-        if (!event.target.closest('a')) ctx.navigate(row.dataset.href);
-      }));
+      cleanup.add(delegate(root, 'click', '[data-action="add-tenant"]', addTenant));
+      cleanup.add(delegate(root, 'click', 'tr[data-href]', (event, row) => { if (!event.target.closest('a, button')) ctx.navigate(row.dataset.href); }));
+      cleanup.add(delegate(root, 'keydown', 'tr[data-href]', (event, row) => { if (event.key === 'Enter') ctx.navigate(row.dataset.href); }));
       return cleanup.run;
     },
   };

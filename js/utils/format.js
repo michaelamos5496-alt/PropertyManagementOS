@@ -72,7 +72,12 @@ const monthFmt = new Intl.DateTimeFormat('en-GB', { month: 'short' });
 const monthYearFmt = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' });
 const timeFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-const toDate = (value) => (value instanceof Date ? value : new Date(value));
+/** "YYYY-MM-DD" is a calendar day (read as local midnight); anything else is a timestamp. */
+const toDate = (value) => {
+  if (value instanceof Date) return value;
+  const m = typeof value === "string" && value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(value);
+};
 
 /** 8 Dec 2026 */
 export const date = (value) => dateFmt.format(toDate(value));

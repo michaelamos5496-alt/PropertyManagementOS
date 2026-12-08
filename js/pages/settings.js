@@ -69,7 +69,7 @@ export default async function settingsPage(ctx) {
               ${toggle('sidebarCollapsed', prefs.sidebarCollapsed, 'Collapse the sidebar')}
             </div>
             <div class="setting-row">
-              <div><div class="setting-row__title">Motion and transparency</div><div class="setting-row__text">EstateOS follows your system settings for reduced motion, reduced transparency and increased contrast.</div></div>
+              <div><div class="setting-row__title">Motion and transparency</div><div class="setting-row__text">FIE follows your system settings for reduced motion, reduced transparency and increased contrast.</div></div>
               ${badge('Follows system', '')}
             </div>
             <div class="setting-row">

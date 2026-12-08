@@ -16,6 +16,8 @@ import {
 } from '../components/ui.js';
 import { openActionMenu } from '../components/actionMenu.js';
 import { openUnitForm, archiveWithConfirm, restoreArchived } from '../components/structureForms.js';
+import { deleteWithConfirm } from '../components/deleteDialog.js';
+import { tenancyCard, leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 
 const notFound = (propertyId) => ({
   title: 'Unit not found',
@@ -109,28 +111,28 @@ export default async function unitDetailPage(ctx) {
 
     <div class="grid grid--2" style="align-items:start;margin-top:var(--space-5)">
       <article class="card">
-        ${cardHead('Tenancy')}
-        ${u.tenant ? html`
-          <div class="row gap-3" style="margin-bottom:16px">
+        ${cardHead('Tenancy', editable && u.status !== 'maintenance' ? html`<button class="btn btn--${u.lease ? 'ghost' : 'primary'} btn--sm" type="button" data-action="lease">${icon('plus', 14)} ${u.lease || u.upcomingLease ? 'Next lease' : 'New lease'}</button>` : '')}
+        ${u.lease && u.tenant ? html`
+          <a class="row gap-3 tenancy-person" href="#/tenants/${u.tenant.id}" style="margin-bottom:16px">
             ${avatar(u.tenant.name, { size: 'lg', square: u.tenant.type === 'company' })}
             <div style="min-width:0">
               <div class="h3">${u.tenant.name}</div>
-              ${u.tenant.type === 'company' ? html`<div class="meta">Contact: ${u.tenant.contactName}</div>` : html`<div class="meta">Moved in ${date(u.tenant.moveInDate)}</div>`}
+              <div class="meta">${u.tenant.type === 'company' ? `Contact: ${u.tenant.contactName}` : u.tenant.phone}${u.balance ? html` · <span class="text-danger">${money(u.balance)} due</span>` : ' · paid up'}</div>
             </div>
-          </div>
-          <dl class="kv">
-            <dt>Phone</dt><dd class="num">${u.tenant.phone}</dd>
-            <dt>Email</dt><dd class="truncate">${u.tenant.email}</dd>
-            ${u.lease ? html`
-              <dt>Lease</dt><dd>${date(u.lease.startDate)} – ${date(u.lease.endDate)}</dd>
-              <dt>Time remaining</dt><dd>${u.lease.daysLeft >= 0 ? `${u.lease.daysLeft} days` : 'Ended'} ${statusBadge(LEASE_STATUS, u.lease.status)}</dd>
-              <dt>Deposit held</dt><dd class="num">${money(u.lease.deposit)}</dd>` : ''}
-            <dt>Balance due</dt><dd class="num ${u.balance ? 'text-danger' : 'text-success'}">${u.balance ? money(u.balance) : 'Paid up'}</dd>
-          </dl>` : emptyState({
+          </a>
+          ${tenancyCard(u.lease, { editable })}` : emptyState({
             iconName: 'key',
             title: { vacant: 'Vacant and available to let', reserved: 'Reserved for an applicant', maintenance: 'Off the market for works' }[u.status] || 'No tenant',
-            text: 'Tenant onboarding and leases are created in a later phase. Availability can be changed by editing the unit.',
+            text: u.status === 'maintenance'
+              ? 'Finish the works and set the unit back to vacant before signing a lease.'
+              : u.upcomingLease ? 'A lease is signed and starts soon — see below.' : 'Sign a lease with a new or existing tenant to let this unit.',
+            action: editable && u.status !== 'maintenance' && !u.upcomingLease ? html`<button class="btn btn--primary btn--sm" type="button" data-action="lease">${icon('lease', 14)} Create lease</button>` : '',
           })}
+        ${u.upcomingLease ? html`
+          <div style="margin-top:var(--space-5);padding-top:var(--space-5);border-top:1px solid var(--color-line)">
+            <p class="eyebrow" style="margin-bottom:8px">Next tenancy</p>
+            ${tenancyCard(u.upcomingLease, { showTenant: true, editable })}
+          </div>` : ''}
       </article>
 
       <article class="card">
@@ -169,6 +171,12 @@ export default async function unitDetailPage(ctx) {
           </div>` : emptyState({ iconName: 'checkCircle', title: 'No maintenance history', text: 'Issues logged for this unit appear here.' })}
       </article>
 
+      ${u.leaseHistory.length ? html`
+      <article class="card card--flush" style="grid-column:1 / -1">
+        ${cardHead('Lease history', html`<span class="meta">${pluralize(u.leaseHistory.length, 'lease')} · nothing is deleted</span>`)}
+        ${leaseHistoryTable(u.leaseHistory, { showTenant: true, showUnit: false })}
+      </article>` : ''}
+
       <article class="card" style="grid-column:1 / -1">
         ${cardHead('History')}
         ${u.activity.length ? html`
@@ -190,8 +198,10 @@ export default async function unitDetailPage(ctx) {
     edit: () => openUnitForm({ property: p, unit: u }),
     issue: () => actions.logMaintenance({ propertyId: p.id, unitId: u.id }),
     payment: () => actions.recordPayment(u.openChargeId),
+    lease: () => actions.newLease({ propertyId: p.id, unitId: u.id }),
     archive: () => archiveWithConfirm('unit', u.id, `Unit ${u.label}`),
     restore: () => restoreArchived('unit', u.id, `Unit ${u.label}`),
+    delete: () => deleteWithConfirm('unit', u.id, `Unit ${u.label}`, { onDone: () => ctx.navigate(propertyHref) }),
   };
 
   return {
@@ -201,15 +211,20 @@ export default async function unitDetailPage(ctx) {
     actions: editable ? [
       { id: 'more', label: 'More', icon: 'more' },
       { id: 'edit', label: 'Edit unit', icon: 'edit', variant: 'primary' },
-    ] : u.archived && !u.archivedWith && !p.archived ? [{ id: 'restore', label: 'Restore unit', icon: 'restore', variant: 'primary' }] : [],
+    ] : u.archived && !u.archivedWith && !p.archived ? [
+      { id: 'delete', label: 'Delete', icon: 'trash' },
+      { id: 'restore', label: 'Restore unit', icon: 'restore', variant: 'primary' },
+    ] : [{ id: 'delete', label: 'Delete unit', icon: 'trash' }],
     html: page,
     onAction(id, trigger) {
       if (id === 'more') {
         openActionMenu(trigger, [
+          { id: 'lease', label: u.lease || u.upcomingLease ? 'Sign the next lease' : 'Let this unit', icon: 'lease', disabled: u.status === 'maintenance', hint: u.status === 'maintenance' ? 'Under maintenance' : '' },
           { id: 'issue', label: 'Log maintenance issue', icon: 'wrench' },
           { id: 'payment', label: 'Record payment', icon: 'wallet', disabled: !u.openChargeId, hint: u.openChargeId ? '' : 'No rent outstanding' },
           'divider',
-          { id: 'archive', label: 'Archive unit', icon: 'archive', danger: true, disabled: let_, hint: let_ ? 'Let units can’t be archived' : '' },
+          { id: 'archive', label: 'Archive unit', icon: 'archive', danger: true, disabled: let_ || Boolean(u.upcomingLease), hint: let_ || u.upcomingLease ? 'Let or pre-let units can’t be archived' : '' },
+          { id: 'delete', label: 'Delete unit', icon: 'trash', danger: true },
         ], (choice) => run[choice]?.(), { label: `Unit ${u.label} actions` });
         return;
       }
@@ -243,6 +258,7 @@ export default async function unitDetailPage(ctx) {
         }
       }));
       cleanup.add(delegate(root, 'click', '[data-action]', (_e, el) => run[el.dataset.action]?.()));
+      bindLeaseActions(root, cleanup, (id) => [u.lease, u.upcomingLease, ...u.leaseHistory].find((l) => l?.id === id));
       return cleanup.run;
     },
   };

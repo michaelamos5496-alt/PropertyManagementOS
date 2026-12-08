@@ -127,7 +127,8 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
             ${field({ name: 'unitType', label: 'Category', control: html`<select class="input" name="unitType">${options(Object.entries(UNIT_TYPES).map(([k, v]) => [k, v.label]), defaultUnit)}</select>` })}
             ${field({ name: 'rent', label: `Rent (${currency().symbol})`, control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="0" inputmode="decimal">` })}
             ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), 'monthly')}</select>` })}
-          </div>`, { lede: 'Optional. Units are numbered from the building code and level, e.g. B-201.' })}
+          </div>
+          <p class="meta" data-label-preview aria-live="polite"></p>`, { lede: 'Optional. Units are named by continuing the pattern of this building’s units, or from the building code and level, e.g. B-201.' })}
         ${demoNotice()}
       </form>`,
     footer: html`
@@ -141,6 +142,10 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
     const syncVariant = () => { $('[data-custom-units]', form).hidden = Boolean(form.elements.variantId.value); };
     form.elements.variantId.addEventListener('change', syncVariant);
     syncVariant();
+    bindLabelPreview(form, property, () => ({
+      count: Number(form.elements.units.value), buildingId: form.elements.buildingId.value, level: form.elements.level.value,
+      variantId: form.elements.variantId.value, unitType: form.elements.unitType.value,
+    }));
   }
 
   const validate = bindValidation(form, {
@@ -285,6 +290,31 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
   form.elements.buildingId.addEventListener('change', syncFloors);
   syncFloors();
 
+  // New units: suggest the next name in this place's pattern until one is typed.
+  if (!editing) {
+    const labelInput = form.elements.label;
+    const hint = $('[data-field="label"] .field__hint', form);
+    let touched = false;
+    let ticket = 0;
+    const suggest = async () => {
+      const mine = ++ticket;
+      const bId = form.elements.buildingId.value;
+      const r = await repo.suggestUnitLabels(property.id, {
+        buildingId: bId, floorId: bId ? form.elements.floorId.value : '', variantId: form.elements.variantId.value, unitType: form.elements.type.value,
+      });
+      if (mine !== ticket || !r.labels[0]) return;
+      if (!touched) labelInput.value = r.labels[0];
+      hint.textContent = r.basedOn
+        ? `Suggested ${r.labels[0]}, following the pattern of ${r.basedOn}. Type to use another name.`
+        : `Suggested ${r.labels[0]}. Unique within the property; type to use another name.`;
+    };
+    labelInput.addEventListener('input', () => { touched = labelInput.value.trim() !== ''; });
+    form.addEventListener('change', (event) => {
+      if (['variantId', 'buildingId', 'floorId', 'type'].includes(event.target.getAttribute?.('name'))) suggest();
+    });
+    suggest();
+  }
+
   const rentNote = () => {
     const amount = Number(form.elements.rent.value) || 0;
     const freq = RENT_FREQUENCIES[form.elements.rentFrequency.value];
@@ -358,6 +388,24 @@ function bindPlacement(form, buildings) {
   return (v, f) => (f.elements.buildingId.value && !v ? 'Choose a floor, or add one to this building first.' : '');
 }
 
+/** Live preview of the names new units will get, e.g. "A-104 – A-106, after A-103". */
+function bindLabelPreview(form, property, read) {
+  const out = $('[data-label-preview]', form);
+  let ticket = 0;
+  const run = async () => {
+    const mine = ++ticket;
+    const q = read();
+    if (!(q.count > 0) || q.count > 200 || (q.buildingId && !q.floorId && q.level === undefined)) { out.textContent = ''; return; }
+    const r = await repo.suggestUnitLabels(property.id, q).catch(() => null);
+    if (mine !== ticket || !r?.labels.length) { if (mine === ticket) out.textContent = ''; return; }
+    const names = r.labels.length <= 3 ? r.labels.join(', ') : `${r.labels[0]} – ${r.labels.at(-1)}`;
+    out.textContent = `Will be named ${names}${r.basedOn ? `, following the pattern of ${r.basedOn}` : ''}.`;
+  };
+  form.addEventListener('input', run);
+  form.addEventListener('change', run);
+  run();
+}
+
 const placementOf = (form) => (form.elements.buildingId.value
   ? { buildingId: form.elements.buildingId.value, floorId: form.elements.floorId.value }
   : { buildingId: '', floorId: '' });
@@ -417,7 +465,8 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
             <div class="form-grid form-grid--3">
               ${field({ name: 'count', label: 'Number of units', optional: true, control: html`<input class="input num" name="count" type="number" min="0" max="200" value="0" inputmode="numeric">` })}
               ${placementFields(buildings)}
-            </div>`, { lede: 'Optional. You can also add units from the variant later.' })}
+            </div>
+            <p class="meta" data-label-preview aria-live="polite"></p>`, { lede: 'Optional. You can also add units from the variant later.' })}
         ${demoNotice()}
       </form>`,
     footer: html`
@@ -431,6 +480,7 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
     library: PHOTO_LIBRARY.unit, value: v.images, multiple: true, max: 6, label: 'Variant photos', resize: { maxWidth: 1000, maxHeight: 750, quality: 0.7 },
   });
   const floorRule = editing ? null : bindPlacement(form, buildings);
+  if (!editing) bindLabelPreview(form, property, () => ({ count: Number(form.elements.count.value), ...placementOf(form), unitType: form.elements.unitType.value }));
 
   const priceNote = () => {
     const rent = form.elements.rent.value;
@@ -484,7 +534,8 @@ export async function openVariantUnitsForm({ property, variant, onSaved }) {
           ${field({ name: 'count', label: 'Number of units', control: html`<input class="input num" name="count" type="number" min="1" max="200" value="1" inputmode="numeric" autofocus>` })}
           ${placementFields(buildings, { buildingId: buildings[0]?.id || '', floorId: buildings[0]?.floors[0]?.id || '' })}
         </div>
-        <p class="meta">Units are numbered automatically and copy the variant’s specification, price and photos. All start vacant.</p>
+        <p class="meta" data-label-preview aria-live="polite"></p>
+        <p class="meta">Units copy the variant’s specification, price and photos. All start vacant.</p>
         ${demoNotice()}
       </form>`,
     footer: html`
@@ -494,6 +545,7 @@ export async function openVariantUnitsForm({ property, variant, onSaved }) {
   const form = $('#variant-units-form', dialog.element);
   const submit = $('[data-submit]', dialog.element);
   const floorRule = bindPlacement(form, buildings);
+  bindLabelPreview(form, property, () => ({ count: Number(form.elements.count.value), ...placementOf(form), variantId: variant.id, unitType: variant.unitType }));
   const validate = bindValidation(form, { count: rules.number('Units', { min: 1, max: 200, integer: true, optional: false }), floorId: floorRule });
   form.addEventListener('submit', (event) => {
     event.preventDefault();

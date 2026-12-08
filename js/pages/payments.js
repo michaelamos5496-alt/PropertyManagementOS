@@ -7,6 +7,7 @@ import { money, monthYear, dateShort, time, pluralize, currency } from '../utils
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, emptyState, statusBadge, CHARGE_STATUS } from '../components/ui.js';
+import { deleteWithConfirm } from '../components/deleteDialog.js';
 
 const VIEWS = [
   { id: 'received', label: 'Payments received' },
@@ -39,7 +40,7 @@ export default async function paymentsPage(ctx) {
         <div class="card card--flush">
           <div class="table-wrap" style="margin:0">
             <table class="table">
-              <thead><tr><th scope="col">Received</th><th scope="col">Tenant</th><th scope="col">Property · unit</th><th scope="col">Method</th><th scope="col">Reference</th><th scope="col" class="is-num">Amount</th></tr></thead>
+              <thead><tr><th scope="col">Received</th><th scope="col">Tenant</th><th scope="col">Property · unit</th><th scope="col">Method</th><th scope="col">Reference</th><th scope="col" class="is-num">Amount</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 ${payments.slice(0, 120).map((p) => html`
                   <tr data-href="#/properties/${p.propertyId}?tab=payments">
@@ -49,6 +50,7 @@ export default async function paymentsPage(ctx) {
                     <td>${p.method}</td>
                     <td class="num subtle">${p.reference}</td>
                     <td class="is-num text-success">+${money(p.amount)}</td>
+                    <td><button class="icon-btn icon-btn--sm icon-btn--bare" type="button" data-delete-payment="${p.id}" data-name="Payment ${p.reference}" aria-label="Delete payment ${p.reference}">${icon('trash', 15)}</button></td>
                   </tr>`)}
               </tbody>
             </table>
@@ -118,6 +120,7 @@ export default async function paymentsPage(ctx) {
         mount($('[data-results]', root), content());
       }));
       cleanup.add(delegate(root, 'click', '[data-record]', (_e, el) => actions.recordPayment(el.dataset.record)));
+      cleanup.add(delegate(root, 'click', '[data-delete-payment]', (_e, el) => deleteWithConfirm('payment', el.dataset.deletePayment, el.dataset.name)));
       cleanup.add(delegate(root, 'click', 'tr[data-href]', (event, row) => {
         if (!event.target.closest('a, button')) ctx.navigate(row.dataset.href);
       }));

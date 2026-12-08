@@ -11,14 +11,24 @@ export const NAV_SECTIONS = [
       { id: 'properties', label: 'Properties', href: '#/properties', icon: 'building', match: /^\/properties/ },
       { id: 'tenants', label: 'Tenants', href: '#/tenants', icon: 'users', match: /^\/tenants/ },
       { id: 'leases', label: 'Leases', href: '#/leases', icon: 'lease', match: /^\/leases/ },
-      { id: 'payments', label: 'Payments', href: '#/payments', icon: 'wallet', match: /^\/payments/ },
       { id: 'maintenance', label: 'Maintenance', href: '#/maintenance', icon: 'wrench', match: /^\/maintenance/ },
+    ],
+  },
+  {
+    label: 'Finance',
+    items: [
+      { id: 'finance', label: 'Financial overview', href: '#/finance', icon: 'chart', match: /^\/finance/ },
+      { id: 'charges', label: 'Rent charges', href: '#/charges', icon: 'receipt', match: /^\/charges/ },
+      { id: 'payments', label: 'Payments', href: '#/payments', icon: 'wallet', match: /^\/(payments|receipts)/ },
+      { id: 'arrears', label: 'Arrears', href: '#/arrears', icon: 'alert', match: /^\/arrears/ },
+      { id: 'deposits', label: 'Deposits', href: '#/deposits', icon: 'key', match: /^\/deposits/ },
+      { id: 'expenses', label: 'Expenses', href: '#/expenses', icon: 'file', match: /^\/expenses/ },
     ],
   },
   {
     label: 'Insights',
     items: [
-      { id: 'reports', label: 'Reports', href: '#/reports', icon: 'chart', match: /^\/reports/ },
+      { id: 'reports', label: 'Reports', href: '#/reports', icon: 'layers', match: /^\/reports/ },
     ],
   },
   {

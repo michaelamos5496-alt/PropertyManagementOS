@@ -14,6 +14,7 @@ import { meter, emptyState, statusBadge, UNIT_STATUS } from '../components/ui.js
 import { propertyCard, addPropertyCard } from '../components/propertyCard.js';
 import { openActionMenu } from '../components/actionMenu.js';
 import { archiveWithConfirm, restoreArchived } from '../components/structureForms.js';
+import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { options } from '../components/formKit.js';
 
 const { PROPERTY_TYPES, PROPERTY_CATEGORIES, REGIONS } = repo.catalog;
@@ -246,11 +247,13 @@ export default async function propertiesPage(ctx) {
       p.archived
         ? { id: 'restore', label: 'Restore property', icon: 'restore' }
         : { id: 'archive', label: 'Archive property', icon: 'archive', danger: true, hint: check?.allowed ? '' : 'Has let units' },
+      { id: 'delete', label: 'Delete property', icon: 'trash', danger: true },
     ], async (choice) => {
       if (choice === 'open') ctx.navigate(`#/properties/${id}`);
       if (choice === 'edit') actions.editProperty(await repo.getProperty(id));
       if (choice === 'archive') archiveWithConfirm('property', id, p.name);
       if (choice === 'restore') restoreArchived('property', id, p.name);
+      if (choice === 'delete') deleteWithConfirm('property', id, p.name);
     }, { label: `${p.name} actions` });
   }
 

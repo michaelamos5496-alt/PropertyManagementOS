@@ -8,13 +8,23 @@ buildings and properties let room by room.
 Company → Properties → Buildings → Floors → Rooms/Units → Tenants, leases, rent, maintenance
 ```
 
-**Current release: Phase 2, Property Portfolio, Buildings, Floors & Rooms**
-(built on Phase 1, Foundation & Design System).
+**Current release: Phase 3, Tenants & Leases**
+(built on Phase 2, Property Portfolio, and Phase 1, Foundation & Design System).
 
 **First client: G29 Property Consults Limited** ([g29.vercel.app](https://g29.vercel.app)).
-EstateOS opens on G29, in **US dollars**, with the 16 rental listings from its
-website: names, unit types, published prices and photos (supplied by the
-client). Units, occupancy, tenants, leases, payments and maintenance for G29
+EstateOS opens on G29, in **US dollars**, with every listing on its website
+(16 to rent and The Rye, for sale). Each property's description, amenities,
+details, status, availability, price and photo gallery are **imported from
+the website's listing data** and shown in a *Website listing* card; the unit
+types and prices become variants. When the website's listings change, run:
+
+```
+node scripts/import-g29.mjs "/path/to/G29 website repo"
+```
+
+then bump `SCHEMA_VERSION` in `js/services/demoDatabase.js` so browsers
+reload the data. (The import is one-way: EstateOS does not update the
+website.) Units, occupancy, tenants, leases, payments and maintenance for G29
 are **demonstration data**, as are the two sample organisations (Meridian
 and Coastline, in GHS) that you can switch to from the account menu. No backend is
 connected yet: what you add or change is saved in **this browser's local
@@ -57,6 +67,37 @@ Routing uses the URL hash (`#/properties/...`), so no rewrite rules are needed.
 
 ---
 
+## What's in Phase 3
+
+A manager can create tenants, sign leases connecting them to a specific room
+or unit, renew or end those leases, and see the effect on occupancy, rent and
+the dashboard straight away.
+
+| Area | What works |
+|---|---|
+| **Tenants page** | Views: current, moving in, applicants, former, all and archived. Search by name, unit, phone, ID or property; filter by individual or company. Summary tiles (current, moving in, applicants, balances due). Rows open the profile. |
+| **Add / edit tenant** | Individual or company: name, company contact, phone (Ghana or international, validated), other phone, email, ID type and number (Ghana Card format checked), occupation, employer, nationality, address, emergency contact, notes. Duplicate phone numbers or emails in the same company are rejected, with the existing tenant named. |
+| **Tenant profile** | `#/tenants/:id`: current or upcoming tenancy (dates, progress, rent, deposit, Renew / End early), full profile, **every lease they have held**, rent charges (with Record payment), payments, activity. Archive (blocked while a lease is current or upcoming) and restore. |
+| **New lease** | From the Leases page, a tenant profile, a property (More, Leases or Tenants tab, unit menu) or a unit (*Create lease*). Choose an existing tenant (or add one on the spot), then a property and room/unit; each unit shows its state (*vacant*, *let to X, free 1 Mar*, *booked by Y*). Term presets set the end date. **Availability is checked live as the dates change**: a clash names the tenant and dates and offers *Start on the first free day*. Rent and deposit prefill from the unit. A start date in the past is allowed, and its rent is charged as due. |
+| **No double-letting** | Two leases can never hold the same unit on overlapping days. The service rejects it whatever the form says, and `database/schema.sql` enforces it with an exclusion constraint. A lease starting after the current one ends is allowed, so a unit can be pre-let. |
+| **Lease statuses from dates** | Upcoming → active → expiring (60 days) → expired, or renewed. Ending early puts a lease *on notice* until its last day, then *terminated*. Ending a lease that hasn't started *cancels* it. Statuses are worked out from today's date every time; nothing needs updating by hand. |
+| **Renew** | Creates a new lease starting the day after the current one ends, with new rent, term and deposit, linked both ways (previous lease ↔ renewal). One renewal at a time; cancelling a renewal reopens the original for renewal. |
+| **End early / cancel** | Last day (today or later puts it on notice; earlier ends it), reason, deposit returned, notes. The form says when the unit becomes vacant. |
+| **Lease page** | `#/leases/:id`: status line, terms with a progress bar, tenant, renewal chain (including cancelled renewals), rent charges, payments and activity. Edit deposit, payment day and notes. |
+| **Leases page** | Filters: current, expiring soon, ending early, starting soon, ended, all. Search; tiles for current leases and rent roll, expiring rent, starting soon and deposits held. |
+| **History is kept** | Nothing is deleted. Ended, terminated and cancelled leases, their charges and payments stay on the tenant, unit, property and lease pages. |
+| **Occupancy & dashboard** | A unit is occupied exactly when a current lease covers today. Occupancy, vacancy, rent roll, active leases, the expiry calendar (now linking to each lease), tenant counts and search all come from the tenant and lease records, and update straight after every change. |
+| **Rent charges** | Each lease is billed from its start: one charge per period (monthly, quarterly, etc.; periods start on the 1st, the first falls due on the start date, no proration). New periods are charged automatically as time passes. |
+
+**Changed from Phase 2:** demonstration dates no longer shift forward to stay
+"current". Statuses follow the real calendar, so leases expire as days pass.
+Settings → *Reset demonstration data* regenerates the data around today.
+
+**Still simulated or not yet built:** user accounts and permissions, a real
+database (everything is saved in this browser only), lease documents and
+e-signature, proration, deposits as a ledger, editing or reversing payments,
+expenses and landlord statements.
+
 ## What's in Phase 2
 
 A company can create a property, open it, organise its buildings and floors,
@@ -70,15 +111,15 @@ create individual rooms or units, and inspect everything about them.
 | **Property workspace** | Tabs: Overview, **Details**, **Structure**, **Rooms & units**, Tenants, Leases, Rent & payments, **Documents**, **Activity**, Maintenance. Tab, filters and archive view survive refreshes. |
 | **Buildings & floors** | Create, edit and archive buildings (with N empty floors); create floors with an optional batch of numbered units; edit floors and **move them to another building** (their units follow); restore from the archive. |
 | **Variants** | The unit types a property offers, e.g. *3-bedroom apartment*: category, bedrooms, bathrooms (halves allowed), size, furnishing, amenities, photos and an asking price or published range (*from – up to*, or *price on request*), with daily short-stay rates as well. A Variants tab shows each one with occupancy; you can create units from a variant in bulk on a floor or directly under the property, apply edits to its vacant units, and archive it (its units stay as they are). New properties start from a list of variants with counts, and floors and units can be created from a variant. Property cards and the overview show the price range. |
-| **Rooms & units** | Create, edit and archive. Number, category (incl. self-contained and chamber & hall), placement on a floor **or directly under the property**, bedrooms, bathrooms, size, furnishing, amenities, description, rent amount and **frequency** (monthly → yearly, normalised to a monthly figure for totals), availability (vacant / reserved / under maintenance; *occupied* comes from a lease), up to six photos. |
+| **Rooms & units** | Create, edit and archive. **Names are suggested by continuing the pattern already there** (A-104 → A-105, Room 9 → Room 10, Shop A → Shop B, 3A → 3B; a new floor follows the floor below, A-201 → A-301; the same variant's units first), and floor, variant and bulk forms preview the names before creating; a name you type is kept. Number, category (incl. self-contained and chamber & hall), placement on a floor **or directly under the property**, bedrooms, bathrooms, size, furnishing, amenities, description, rent amount and **frequency** (monthly → yearly, normalised to a monthly figure for totals), availability (vacant / reserved / under maintenance; *occupied* comes from a lease), up to six photos. |
 | **Room / unit workspace** | `#/properties/:id/units/:unitId`: photo gallery, rent and facts, placement, tenancy and lease, recent rent, maintenance and history; previous / next unit on the same floor. |
-| **Persistence** | Demo data is saved to localStorage after every change and dates stay relative to today on later visits. If storage is full or blocked, the app says so. |
+| **Persistence** | Demo data is saved to localStorage after every change. If storage is full or blocked, the app says so. |
 | **Phones** | Card rows (overview operations and portfolio, property cards, statistics and summary tiles) become swipeable, snapping carousels with position dots below 600px. The unit photo gallery swipes at every size. Page actions (Add property, Edit, Add room / unit, More) move to a glass bar at the bottom of the screen below 900px. Controls are touch-sized and no page scrolls sideways. |
 
 **Still simulated or not yet built:** user accounts and permissions, a real
 database, file storage (documents record their details only; sample documents
 have no file), creating tenants and leases, editing payments, expenses and
-landlord statements.
+landlord statements. *(Tenants and leases arrived in Phase 3.)*
 
 ## What's in Phase 1
 
@@ -117,6 +158,7 @@ estate-os/
 │   ├── components.css         Buttons, cards, glass, charts, tables, forms, overlays
 │   ├── pages.css              Page compositions (overview, property workspace…)
 │   ├── portfolio.css          Phase 2: forms, image picker, portfolio, structure, unit workspace
+│   ├── tenancy.css            Phase 3: tenancy cards, availability notices
 │   ├── responsive.css         Breakpoints: 1360 / 1180 / 900 / 600
 │   └── mobile.css             Swipeable card rows, bottom action bar, touch sizing
 ├── js/
@@ -126,8 +168,9 @@ estate-os/
 │   ├── navigation.js          Single nav definition (sidebar, search, active state)
 │   ├── data/                  DEMONSTRATION DATA, seeded generator, catalog.js (vocabularies, photo library), clients/g29.js (G29 listings)
 │   ├── services/
-│   │   ├── repository.js      The only data API the UI uses (async); re-exports portfolioService
+│   │   ├── repository.js      The only data API the UI uses (async); re-exports portfolioService and tenancyService
 │   │   ├── portfolioService.js Properties, buildings, floors, units, documents: reads, writes, rules
+│   │   ├── tenancyService.js  Tenants and leases: profiles, availability, sign / renew / end, billing run
 │   │   ├── relations.js       Joins and derived fields (placement, stats)
 │   │   ├── demoDatabase.js    Demo dataset + localStorage persistence + change events
 │   │   └── metrics.js         Pure business calculations (occupancy, arrears, monthly rent…)
@@ -151,9 +194,11 @@ estate-os/
   adapter can replace the demo adapter without UI changes. See
   `database/README.md`.
 - **Consistent demo data.** `js/data/generate.js` expands compact property
-  specs into units, tenants, leases, monthly rent charges and payments. It is
-  deterministic (seeded) and dates are relative to today, so totals always
-  reconcile and the dashboard always looks current.
+  specs into units, tenants (with profiles), leases (current, renewal chains,
+  former tenants, pre-lets, applicants), rent charges and payments. It is
+  deterministic (seeded) and generated around today, so totals always
+  reconcile. Since Phase 3, stored dates are real: lease statuses move on
+  as the calendar does.
 - **Safe by default.** The `html` tagged template escapes every interpolated
   value. Only trusted markup, such as icons, is passed through `raw()`.
 - **Pages are modules.** Each is an async function returning

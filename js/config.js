@@ -7,9 +7,11 @@
  */
 
 export const config = Object.freeze({
-  appName: 'EstateOS',
-  version: '0.2.1',
-  phase: 'Phase 2 — Property portfolio & structure',
+  appName: 'FIE',
+  /** Former product name; kept for storage keys and imported records. */
+  formerName: 'EstateOS',
+  version: '0.4.0',
+  phase: 'Phase 4 — Payments & financial management',
 
   /**
    * 'demo'     → demonstration data (js/data), kept in this browser's
@@ -27,8 +29,13 @@ export const config = Object.freeze({
   locale: 'en-GH',
   currency: 'GHS',
 
-  /** Days after the due date before unpaid rent is treated as overdue. */
-  rentGraceDays: 5,
+  /**
+   * Days after the due date before an unpaid charge counts as overdue.
+   * 0: overdue from the day after it falls due, so "days overdue" in the
+   * arrears groupings (1–7, 8–30…) counts from the due date. No penalty
+   * or late fee is ever added automatically.
+   */
+  rentGraceDays: 0,
 
   /** Leases ending within this many days are flagged as "expiring". */
   leaseExpiryWindowDays: 60,

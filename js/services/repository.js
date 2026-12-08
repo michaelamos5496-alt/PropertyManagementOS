@@ -5,10 +5,13 @@
  * can be replaced by a Supabase implementation (same function names, same
  * return shapes) without touching pages or components.
  *
- * Phase 2: data is the demonstration dataset, kept in this browser's
- * localStorage by js/services/demoDatabase.js so changes survive a refresh.
- * Nothing is sent to a server. Property, building, floor and unit operations
- * live in js/services/portfolioService.js and are re-exported below.
+ * Data is the demonstration dataset, kept in this browser's localStorage by
+ * js/services/demoDatabase.js so changes survive a refresh. Nothing is sent
+ * to a server. Property, building, floor and unit operations live in
+ * js/services/portfolioService.js; tenants and leases in
+ * js/services/tenancyService.js; charges, payments, deposits, expenses and
+ * financial reports in js/services/financeService.js; permanent deletion in
+ * js/services/deletionService.js. All are re-exported below.
  */
 
 import { config } from '../config.js';
@@ -18,11 +21,22 @@ import {
 } from './demoDatabase.js';
 import { enrich, activePropertiesOf, liveUnitsOfOrg, ofOrg } from './relations.js';
 import {
-  occupancyOf, outstandingOf, chargeStatus, chargeBalance, arrearsAging, leaseStatus, daysUntil, startOfToday,
+  occupancyOf, daysUntil, startOfToday, isCurrentLease, monthlyLeaseRent, leaseLastDay,
 } from './metrics.js';
+import { chargeState, balancesOf } from './ledger.js';
+import { fromMinor, sumMinor } from '../utils/money.js';
+import { ymd } from '../utils/dates.js';
+import { syncTenancies, describeTenant } from './tenancyService.js';
+import { toDay } from '../utils/dates.js';
 
 export * from './portfolioService.js';
+export * from './tenancyService.js';
+export * from './financeService.js';
+export * from './deletionService.js';
 export { onDataChange } from './demoDatabase.js';
+
+// Bring occupancy and rent charges up to date with today's date.
+if (syncTenancies()) commit({ type: 'tenancy:synced' });
 
 if (config.dataSource !== 'demo') {
   throw new Error(`[EstateOS] Data source "${config.dataSource}" is not implemented yet. Only "demo" is available.`);
@@ -52,15 +66,27 @@ export async function getPortfolioSummary(orgId) {
   const ids = new Set(properties.map((p) => p.id));
   const units = liveUnitsOfOrg(orgId);
   const occupancy = occupancyOf(units);
-  const leases = ofOrg(db.leases, orgId);
-  const charges = ofOrg(db.charges, orgId);
-  const { outstanding, overdue } = outstandingOf(charges, now);
+  const leases = ofOrg(db.leases, orgId).filter((l) => isCurrentLease(l, now) && ids.has(l.propertyId));
+  const cur = byId(db.organisations, orgId)?.currency || 'GHS';
+  const charges = ofOrg(db.charges, orgId).filter((c) => !c.cancelledAt);
+  const balances = balancesOf(charges, now);
+  const outstanding = fromMinor(balances.outstanding, cur);
+  const overdue = fromMinor(balances.overdue, cur);
 
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const billedThisMonth = charges.filter((c) => new Date(c.dueDate) >= monthStart).reduce((s, c) => s + c.amountDue, 0);
-  const collectedThisMonth = ofOrg(db.payments, orgId)
-    .filter((p) => new Date(p.paidAt) >= monthStart)
-    .reduce((s, p) => s + p.amount, 0);
+  const today = ymd(now);
+  const monthStart = `${today.slice(0, 8)}01`;
+  const billedThisMonth = fromMinor(sumMinor(charges.filter((c) => c.dueDate >= monthStart && c.dueDate <= today), (c) => chargeState(c, now).effectiveMinor), cur);
+  const collectedThisMonth = fromMinor(sumMinor(ofOrg(db.payments, orgId).filter((p) => p.status === 'confirmed' && p.paidOn >= monthStart && p.paidOn <= today), (p) => p.amountMinor), cur);
+
+  // Arrears ageing by days past the due date.
+  const aging = { current: 0, d30: 0, d60: 0, d90: 0 };
+  for (const c of charges) {
+    const s = chargeState(c, now);
+    if (!s.outstandingMinor || !s.isDue) continue;
+    const key = s.daysOverdue <= 30 ? 'current' : s.daysOverdue <= 60 ? 'd30' : s.daysOverdue <= 90 ? 'd60' : 'd90';
+    aging[key] += s.outstandingMinor;
+  }
+  Object.keys(aging).forEach((k) => { aging[k] = fromMinor(aging[k], cur); });
 
   const byType = {};
   for (const u of units) {
@@ -77,13 +103,13 @@ export async function getPortfolioSummary(orgId) {
     vacant: occupancy.vacant,
     maintenanceUnits: occupancy.maintenance,
     occupancyRate: occupancy.rate,
-    monthlyRentRoll: leases.reduce((s, l) => s + l.rent, 0),
-    activeLeases: leases.filter((l) => leaseStatus(l, now) !== 'expired').length,
+    monthlyRentRoll: leases.reduce((s, l) => s + monthlyLeaseRent(l), 0),
+    activeLeases: leases.length,
     outstanding,
     overdue,
     billedThisMonth,
     collectedThisMonth,
-    aging: arrearsAging(charges, now),
+    aging,
     unitMix: Object.values(byType).sort((a, b) => b.total - a.total),
     openMaintenance: ofOrg(db.maintenance, orgId).filter((m) => m.status !== 'resolved').length,
     generatedAt: now.toISOString(),
@@ -97,8 +123,9 @@ export async function getPortfolioSummary(orgId) {
 export async function getCollectionSeries(orgId, range = 'month') {
   await latency(60);
   const today = startOfToday();
-  const payments = ofOrg(db.payments, orgId);
-  const charges = ofOrg(db.charges, orgId);
+  const cur = byId(db.organisations, orgId)?.currency || 'GHS';
+  const payments = ofOrg(db.payments, orgId).filter((p) => p.status === 'confirmed');
+  const charges = ofOrg(db.charges, orgId).filter((c) => !c.cancelledAt);
   const buckets = [];
 
   if (range === 'half') {
@@ -117,110 +144,48 @@ export async function getCollectionSeries(orgId, range = 'month') {
     }
   }
 
+  // Calendar-day bounds: [from, to) as YYYY-MM-DD.
   const series = buckets.map((b) => {
-    const inBucket = payments.filter((p) => {
-      const t = new Date(p.paidAt);
-      return t >= b.start && t < b.end;
-    });
+    const from = ymd(b.start);
+    const to = ymd(b.end);
+    const inBucket = payments.filter((p) => p.paidOn >= from && p.paidOn < to);
     return {
       label: b.label,
       start: b.start.toISOString(),
       end: b.end.toISOString(),
-      collected: inBucket.reduce((s, p) => s + p.amount, 0),
+      collected: fromMinor(sumMinor(inBucket, (p) => p.amountMinor), cur),
       count: inBucket.length,
     };
   });
 
-  const from = buckets[0].start;
-  const billed = charges.filter((c) => new Date(c.dueDate) >= from && new Date(c.dueDate) <= new Date()).reduce((s, c) => s + c.amountDue, 0);
-  const collected = series.reduce((s, b) => s + b.collected, 0);
+  const from = ymd(buckets[0].start);
+  const todayDay = ymd(today);
+  const billed = fromMinor(sumMinor(charges.filter((c) => c.dueDate >= from && c.dueDate <= todayDay), (c) => chargeState(c).effectiveMinor), cur);
+  const collected = fromMinor(sumMinor(payments.filter((p) => p.paidOn >= from && p.paidOn <= todayDay), (p) => p.amountMinor), cur);
 
-  return clone({ range, series, collected, billed, from: from.toISOString() });
+  return clone({ range, series, collected, billed, from: buckets[0].start.toISOString() });
 }
 
 /** Lease expiries grouped by month for the next `months` months. */
 export async function getExpiryCalendar(orgId, months = 6) {
   await latency(60);
   const today = startOfToday();
-  const leases = ofOrg(db.leases, orgId);
+  // Tenancies that end (no renewal signed), including those ending early on notice.
+  const leases = ofOrg(db.leases, orgId).filter((l) => isCurrentLease(l) && !l.renewedToId);
   const out = [];
   for (let m = 0; m < months; m += 1) {
     const start = new Date(today.getFullYear(), today.getMonth() + m, 1);
     const end = new Date(today.getFullYear(), today.getMonth() + m + 1, 1);
     const items = leases
       .filter((l) => {
-        const d = new Date(l.endDate);
+        const d = toDay(leaseLastDay(l));
         return d >= start && d < end && d >= today;
       })
-      .sort((a, b) => new Date(a.endDate) - new Date(b.endDate))
-      .map((l) => ({ ...enrich(l), daysLeft: daysUntil(l.endDate) }));
+      .sort((a, b) => toDay(leaseLastDay(a)) - toDay(leaseLastDay(b)))
+      .map((l) => ({ ...enrich(l), endDate: leaseLastDay(l), daysLeft: daysUntil(leaseLastDay(l)) }));
     out.push({ month: start.toISOString(), items });
   }
   return clone(out);
-}
-
-/* ---------------------------------------------------------------------- */
-/* Tenants, leases, rent, payments                                         */
-/* ---------------------------------------------------------------------- */
-
-export async function listTenants(orgId, { query = '' } = {}) {
-  await latency();
-  const now = new Date();
-  const q = query.trim().toLowerCase();
-  const list = ofOrg(db.tenants, orgId)
-    .map((t) => {
-      const lease = db.leases.find((l) => l.tenantId === t.id);
-      const charges = db.charges.filter((c) => c.tenantId === t.id);
-      return {
-        ...enrich(t),
-        rent: lease?.rent ?? 0,
-        leaseEnd: lease?.endDate,
-        leaseStatus: lease ? leaseStatus(lease, now) : null,
-        balance: outstandingOf(charges, now).outstanding,
-      };
-    })
-    .filter((t) => !q || `${t.name} ${t.contactName} ${t.propertyName} ${t.unitLabel} ${t.email} ${t.phone}`.toLowerCase().includes(q))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  return clone(list);
-}
-
-export async function listLeases(orgId, { filter = 'all' } = {}) {
-  await latency();
-  const now = new Date();
-  const list = ofOrg(db.leases, orgId)
-    .map((l) => ({ ...enrich(l), status: leaseStatus(l, now), daysLeft: daysUntil(l.endDate, now) }))
-    .filter((l) => filter === 'all' || l.status === filter)
-    .sort((a, b) => new Date(a.endDate) - new Date(b.endDate));
-  return clone(list);
-}
-
-export async function listCharges(orgId, { status = 'all' } = {}) {
-  await latency();
-  const now = new Date();
-  const list = ofOrg(db.charges, orgId)
-    .filter((c) => new Date(c.dueDate) <= now)
-    .map((c) => ({ ...enrich(c), status: chargeStatus(c, now), balance: chargeBalance(c) }))
-    .filter((c) => status === 'all' || c.status === status)
-    .sort((a, b) => new Date(b.dueDate) - new Date(a.dueDate) || b.balance - a.balance);
-  return clone(list);
-}
-
-export async function listPayments(orgId, { limit = 0 } = {}) {
-  await latency();
-  const list = ofOrg(db.payments, orgId).map(enrich).sort((a, b) => new Date(b.paidAt) - new Date(a.paidAt));
-  return clone(limit ? list.slice(0, limit) : list);
-}
-
-/** Open (unpaid) charges a payment can be recorded against. */
-export async function listOpenCharges(orgId) {
-  await latency(40);
-  const now = new Date();
-  return clone(
-    ofOrg(db.charges, orgId)
-      .filter((c) => chargeBalance(c) > 0 && new Date(c.dueDate) <= now)
-      .map((c) => ({ ...enrich(c), balance: chargeBalance(c), status: chargeStatus(c, now) }))
-      .sort((a, b) => (a.tenantName || '').localeCompare(b.tenantName || '') || new Date(a.dueDate) - new Date(b.dueDate)),
-  );
 }
 
 /* ---------------------------------------------------------------------- */
@@ -272,11 +237,12 @@ export async function search(orgId, query) {
     .map((p) => ({ id: p.id, title: p.name, subtitle: `${PROPERTY_TYPES[p.type]?.label} · ${p.area}, ${p.city}`, href: `#/properties/${p.id}` }));
 
   const tenants = ofOrg(db.tenants, orgId)
-    .filter((t) => match(`${t.name} ${t.contactName} ${t.email} ${t.phone}`))
+    .filter((t) => !t.archivedAt && match(`${t.name} ${t.contactName} ${t.email} ${t.phone} ${t.idNumber || ''}`))
     .slice(0, 6)
     .map((t) => {
-      const e = enrich(t);
-      return { id: t.id, title: t.name, subtitle: `${e.propertyName} · Unit ${e.unitLabel}`, href: `#/properties/${t.propertyId}?tab=tenants` };
+      const d = describeTenant(t);
+      const where = d.unitLabel ? `${d.propertyName} · Unit ${d.unitLabel}` : 'No lease yet';
+      return { id: t.id, title: t.name, subtitle: `${where} · ${{ current: 'Current tenant', upcoming: 'Lease starts soon', past: 'Former tenant', applicant: 'Applicant' }[d.status] || ''}`, href: `#/tenants/${t.id}` };
     });
 
   const units = liveUnitsOfOrg(orgId)
@@ -297,34 +263,6 @@ export async function search(orgId, query) {
 /* ---------------------------------------------------------------------- */
 /* Writes (in-memory, session only)                                        */
 /* ---------------------------------------------------------------------- */
-
-/** input: { chargeId, amount, method, paidAt, reference } */
-export async function recordPayment(orgId, input) {
-  await latency(260);
-  const charge = byId(db.charges, input.chargeId);
-  if (!charge || charge.organisationId !== orgId) throw new Error('Rent charge not found.');
-  const balance = chargeBalance(charge);
-  const amount = Math.round(Number(input.amount) * 100) / 100;
-  if (!(amount > 0)) throw new Error('Enter an amount greater than zero.');
-  if (amount > balance + 0.001) throw new Error('Amount exceeds the outstanding balance.');
-
-  charge.amountPaid += amount;
-  const payment = {
-    id: `pay-${Date.now()}`, organisationId: orgId, propertyId: charge.propertyId, unitId: charge.unitId,
-    tenantId: charge.tenantId, leaseId: charge.leaseId, chargeId: charge.id, amount,
-    paidAt: new Date(input.paidAt || Date.now()).toISOString(), method: input.method,
-    reference: input.reference || `MAN-${String(Date.now()).slice(-6)}`, recordedBy: db.user.name,
-  };
-  db.payments.push(payment);
-  const tenant = byId(db.tenants, charge.tenantId);
-  db.activities.unshift({
-    id: `act-${payment.id}`, type: 'payment', organisationId: orgId, propertyId: charge.propertyId, unitId: charge.unitId, at: new Date().toISOString(),
-    title: `Payment recorded for ${tenant?.name}`, detail: `Unit ${byId(db.units, charge.unitId)?.label} · ${payment.method}`, amount,
-  });
-
-  commit({ type: 'payment:recorded', id: payment.id });
-  return clone(enrich(payment));
-}
 
 /** input: { propertyId, unitId?, title, category, priority, description } */
 export async function createMaintenanceRequest(orgId, input) {

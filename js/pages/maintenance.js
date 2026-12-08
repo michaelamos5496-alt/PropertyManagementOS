@@ -9,6 +9,7 @@ import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { emptyState, statusBadge, priorityTag, MAINTENANCE_STATUS } from '../components/ui.js';
 import { toast } from '../components/toast.js';
+import { deleteWithConfirm } from '../components/deleteDialog.js';
 
 const FILTERS = [
   { id: 'active', label: 'Active' },
@@ -65,7 +66,10 @@ export default async function maintenancePage(ctx) {
                 </span>
                 <span class="list-row__end" style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
                   ${m.costEstimate || m.actualCost ? html`<span class="num">${money(m.actualCost ?? m.costEstimate, { whole: true })}<span class="meta" style="display:block">${m.actualCost ? 'Actual cost' : 'Estimate'}</span></span>` : ''}
-                  ${next ? html`<button class="btn btn--secondary btn--sm" type="button" data-advance="${m.id}" data-next="${next.status}">${next.label}</button>` : ''}
+                  <span class="row gap-2">
+                    ${next ? html`<button class="btn btn--secondary btn--sm" type="button" data-advance="${m.id}" data-next="${next.status}">${next.label}</button>` : ''}
+                    <button class="icon-btn icon-btn--sm icon-btn--bare" type="button" data-delete-request="${m.id}" data-name="${m.title}" aria-label="Delete request: ${m.title}">${icon('trash', 15)}</button>
+                  </span>
                 </span>
               </div>`;
           })}
@@ -108,6 +112,7 @@ export default async function maintenancePage(ctx) {
         ctx.setQuery({ status: filter === 'active' ? null : filter });
         mount($('[data-results]', root), list());
       }));
+      cleanup.add(delegate(root, 'click', '[data-delete-request]', (_e, el) => deleteWithConfirm('maintenance', el.dataset.deleteRequest, el.dataset.name)));
       cleanup.add(delegate(root, 'click', '[data-advance]', async (_e, el) => {
         el.disabled = true;
         const record = await repo.updateMaintenanceStatus(el.dataset.advance, el.dataset.next);

@@ -3,6 +3,9 @@
 -- Status: design draft for a later phase. NOT applied to any database yet.
 -- Updated for Phase 2: archiving, rent frequency, room details, photos and
 -- units placed directly under a property (no building / floor).
+-- Updated for Phase 3: tenant profiles, the lease lifecycle (upcoming, notice,
+-- renewal, early termination, cancellation) and a database-level guarantee
+-- that two leases never overlap on the same unit.
 --
 -- Mirrors the shape of the Phase 1 demonstration data (js/data/generate.js)
 -- so js/services/repository.js can be re-implemented against Supabase
@@ -13,6 +16,7 @@
 -- ============================================================================
 
 create extension if not exists "pgcrypto";
+create extension if not exists "btree_gist";   -- uuid equality inside the lease exclusion constraint
 
 -- ---------------------------------------------------------------------------
 -- Organisations & membership
@@ -177,33 +181,80 @@ create unique index units_live_label on units (property_id, lower(label)) where 
 -- Tenants, leases, rent
 -- ---------------------------------------------------------------------------
 create type tenant_type as enum ('individual', 'company');
+create type tenant_id_type as enum ('ghana_card', 'passport', 'voter_id', 'drivers_licence', 'business_registration');
 
+-- A tenant is a person or company. They are never deleted: archived_at hides
+-- them once they have no current or upcoming lease. Where they live comes
+-- from their leases, not from columns here.
 create table tenants (
-  id               uuid primary key default gen_random_uuid(),
-  organisation_id  uuid not null references organisations(id) on delete cascade,
-  type             tenant_type not null default 'individual',
-  name             text not null,
-  contact_name     text,
-  email            text,
-  phone            text,
-  ghana_card_no    text,              -- sensitive: restrict via column privileges
-  created_at       timestamptz not null default now()
+  id                  uuid primary key default gen_random_uuid(),
+  organisation_id     uuid not null references organisations(id) on delete cascade,
+  type                tenant_type not null default 'individual',
+  name                text not null check (length(trim(name)) >= 2),
+  contact_name        text,               -- company tenants: the person to call
+  phone               text not null,
+  alt_phone           text,
+  email               text,
+  id_type             tenant_id_type,
+  id_number           text,               -- sensitive: restrict via column privileges
+  occupation          text,
+  employer            text,
+  nationality         text,
+  postal_address      text,
+  emergency_name      text,
+  emergency_phone     text,
+  emergency_relation  text,
+  notes               text,
+  created_at          timestamptz not null default now(),
+  updated_at          timestamptz not null default now(),
+  archived_at         timestamptz,
+  check (id_type <> 'ghana_card' or id_number is null or id_number ~ '^GHA-[0-9]{9}-[0-9]$')
 );
+create unique index tenants_phone_per_org on tenants (organisation_id, phone);
+create unique index tenants_email_per_org on tenants (organisation_id, lower(email)) where email is not null;
 
+-- Lease status is NOT stored: it is derived from the dates, exactly as
+-- js/services/metrics.js#leaseStatus does (expose it through a view):
+--   terminated_on < start_date      → cancelled
+--   terminated_on < today           → terminated   (≥ today → notice)
+--   start_date > today              → upcoming
+--   end_date < today                → renewed (renewed_to_id set) or expired
+--   end_date within 60 days         → expiring
+--   otherwise                       → active
+-- Rows are never deleted; ended leases are the tenancy history.
 create table leases (
-  id               uuid primary key default gen_random_uuid(),
-  organisation_id  uuid not null references organisations(id) on delete cascade,
-  property_id      uuid not null references properties(id) on delete restrict,
-  unit_id          uuid not null references units(id) on delete restrict,
-  tenant_id        uuid not null references tenants(id) on delete restrict,
-  start_date       date not null,
-  end_date         date not null check (end_date > start_date),
-  rent             numeric(12, 2) not null check (rent >= 0),
-  deposit          numeric(12, 2) not null default 0,
-  payment_frequency text not null default 'monthly',
-  status           text not null default 'active',
-  created_at       timestamptz not null default now()
+  id                  uuid primary key default gen_random_uuid(),
+  organisation_id     uuid not null references organisations(id) on delete cascade,
+  property_id         uuid not null references properties(id) on delete restrict,
+  unit_id             uuid not null references units(id) on delete restrict,
+  tenant_id           uuid not null references tenants(id) on delete restrict,
+  start_date          date not null,
+  end_date            date not null check (end_date >= start_date),   -- last day of the agreed term
+  term_months         int,
+  rent                numeric(12, 2) not null check (rent > 0),
+  rent_frequency      text not null default 'monthly',                 -- daily | weekly | monthly | quarterly | biannual | annual
+  payment_day         smallint not null default 1 check (payment_day between 1 and 28),
+  deposit             numeric(12, 2) not null default 0 check (deposit >= 0),
+  billed_through      date,                                            -- last period charged by the billing run
+  terminated_on       date,                                            -- last day when ended early; < start_date = cancelled
+  termination_reason  text,
+  termination_notes   text,
+  deposit_returned    numeric(12, 2) check (deposit_returned >= 0),
+  renewed_from_id     uuid references leases(id) on delete restrict,
+  renewed_to_id       uuid references leases(id) on delete restrict,
+  notes               text,
+  created_by          uuid references auth.users(id),
+  created_at          timestamptz not null default now(),
+  -- Occupied days: start → (terminated_on or end_date). Cancelled leases occupy nothing.
+  occupied            daterange generated always as (
+                        case when terminated_on is not null and terminated_on < start_date then 'empty'::daterange
+                             else daterange(start_date, coalesce(terminated_on, end_date), '[]') end
+                      ) stored,
+  -- The guarantee behind "two leases can't hold the same unit at once":
+  exclude using gist (unit_id with =, occupied with &&)
 );
+create unique index leases_one_renewal on leases (renewed_from_id) where renewed_from_id is not null
+  and (terminated_on is null or terminated_on >= start_date);
 
 create table rent_charges (
   id               uuid primary key default gen_random_uuid(),
@@ -283,6 +334,9 @@ create index on properties (organisation_id);
 create index on units (property_id, status);
 create index on units (variant_id);
 create index on leases (organisation_id, end_date);
+create index on leases (tenant_id, start_date desc);
+create index on leases (unit_id, start_date desc);
+create index on tenants (organisation_id) where archived_at is null;
 create index on rent_charges (organisation_id, due_date);
 create index on payments (organisation_id, paid_at desc);
 create index on maintenance_requests (organisation_id, status, priority);

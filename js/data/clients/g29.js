@@ -19,9 +19,12 @@
  * documents. Street addresses and digital addresses are not published, so
  * they are left empty for the team to fill in.
  *
- * Not imported: "The Rye" (a sale listing, US$2,000,000). EstateOS manages
- * lettings; sales are out of scope.
+ * Listing content: description, amenities, details, status (for rent / for
+ * sale), availability, price label and photo gallery come from
+ * g29-listings.js, generated from the website source by
+ * scripts/import-g29.mjs. Re-run it when the website changes.
  */
+import { g29Listings } from './g29-listings.js';
 
 const PHOTOS = 'assets/images/clients/g29';
 const photos = (slug, n = 3) => Array.from({ length: n }, (_v, i) => `${PHOTOS}/${slug}/photo-${i + 1}.jpg`);
@@ -50,7 +53,7 @@ const common = {
   source: 'g29.vercel.app',
 };
 
-export const g29Specs = [
+const specs = [
   {
     ...common,
     id: 'prop-g29-acacia-court', code: 'ACA', name: 'Acacia Court', type: 'apartments', area: 'North Ridge',
@@ -245,4 +248,42 @@ export const g29Specs = [
     ],
     buildings: [{ code: 'A', name: 'Main block', floors: storeys(3, ['1bed', '3bed']) }],
   },
+  {
+    ...common,
+    id: 'prop-g29-the-rye', code: 'RYE', name: 'The Rye', type: 'apartments', area: 'Cantonments',
+    image: 'assets/images/properties/oxford-street-plaza.jpg', imageIsStock: true, manager: 'Kojo Mensah', occupancyTarget: 0,
+    description: '',
+    amenities: [...BASE_AMENITIES],
+    // A sale listing (US$2,000,000): no rental units are set up.
+    variants: [
+      { key: '3bed', name: '3-bedroom apartment', bedrooms: 3, bathrooms: 3.5, sizeSqm: null, rent: null, furnishing: 'furnished', amenities: [...UNIT_BASE], images: [] },
+    ],
+  },
 ];
+
+/** Website listing slug for each property. */
+const SLUG = {
+  'prop-g29-acacia-court': 'acacia-court', 'prop-g29-palm-court': 'palm-court', 'prop-g29-bay-tree-gardens': 'bay-tree-gardens',
+  'prop-g29-ninth-avenue-square': 'ninth-avenue-square', 'prop-g29-novo-osu': 'novo-residences-osu', 'prop-g29-novo-westlands': 'novo-residences-westlands',
+  'prop-g29-allamanda-homes': 'allamanda-homes', 'prop-g29-imperial-grove': 'imperial-grove', 'prop-g29-wentworth-place': 'wentworth-place',
+  'prop-g29-danziger': 'danziger-apartments', 'prop-g29-imperial-oak': 'imperial-oak', 'prop-g29-toms-place': 'toms-place',
+  'prop-g29-capella-place': 'capella-place', 'prop-g29-ayanda': 'ayanda-urban-village', 'prop-g29-the-rye': 'the-rye',
+  'prop-g29-vida-villa': 'vida-villa-aburi', 'prop-g29-joels-place': 'joels-place',
+};
+const listingBySlug = new Map(g29Listings.map((l) => [l.slug, l]));
+
+/** Overlay the website listing's content on a property spec. */
+function withListing(spec) {
+  const l = listingBySlug.get(SLUG[spec.id]);
+  if (!l) return spec;
+  const { gallery, ...listing } = l;
+  return {
+    ...spec,
+    description: l.description.length ? l.description.join('\n\n') : spec.description,
+    amenities: l.amenities.length ? l.amenities : spec.amenities,
+    gallery,
+    listing,
+  };
+}
+
+export const g29Specs = specs.map(withListing);

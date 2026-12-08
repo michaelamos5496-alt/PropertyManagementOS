@@ -1,0 +1,213 @@
+/**
+ * Shared presentation for the finance module: status vocabularies, the
+ * period picker, KPI tiles, the expected-vs-collected chart, filter bars
+ * and report tables. Numbers are right-aligned, tabular and never
+ * decorated: clarity first.
+ */
+
+import { html, delegate } from '../utils/dom.js';
+import { money, date, percent, isoDate } from '../utils/format.js';
+import { PERIOD_PRESETS, periodText } from '../utils/periods.js';
+import { icon } from './icons.js';
+import { badge, CHARGE_STATUS } from './ui.js';
+
+export { CHARGE_STATUS };
+
+export const PAYMENT_STATUS = {
+  confirmed: { label: 'Confirmed', tone: 'success' },
+  reversed: { label: 'Reversed', tone: 'danger' },
+};
+
+export const DEPOSIT_STATUS = {
+  expected: { label: 'Expected', tone: 'info' },
+  partially_received: { label: 'Partially received', tone: 'warning' },
+  held: { label: 'Held', tone: 'success' },
+  partially_refunded: { label: 'Partially refunded', tone: 'warning' },
+  refunded: { label: 'Refunded', tone: 'plain' },
+  forfeited: { label: 'Forfeited', tone: 'danger' },
+};
+
+export const statusOf = (map, key) => {
+  const e = map[key] || { label: key, tone: '' };
+  return badge(e.label, e.tone);
+};
+
+/** Signed, right-aligned money cell content. */
+export const amount = (value, { sign = '', tone = '' } = {}) => html`<span class="num ${tone ? `text-${tone}` : ''}">${sign}${money(value)}</span>`;
+
+/* ---- Period picker ----------------------------------------------------- */
+
+export function periodPicker(period) {
+  return html`
+    <div class="period-picker" data-period-picker>
+      <div class="segmented segmented--sm" role="group" aria-label="Date range">
+        ${PERIOD_PRESETS.map((p) => html`<button class="segmented__option" type="button" data-period="${p.id}" aria-pressed="${p.id === period.preset}">${p.label}</button>`)}
+      </div>
+      <div class="period-picker__custom" ${period.preset === 'custom' ? '' : 'hidden'} data-period-custom>
+        <label class="sr-only" for="period-from">From</label>
+        <input class="input input--sm" type="date" id="period-from" value="${period.from}" data-period-from>
+        <span class="subtle">to</span>
+        <label class="sr-only" for="period-to">To</label>
+        <input class="input input--sm" type="date" id="period-to" value="${period.to}" data-period-to>
+        <button class="btn btn--secondary btn--sm" type="button" data-period-apply>Apply</button>
+      </div>
+      <span class="period-picker__text meta">${periodText(period)}</span>
+    </div>`;
+}
+
+/** onChange({ p, from, to }) with the query fields to set. */
+export function bindPeriodPicker(root, onChange) {
+  const offs = [
+    delegate(root, 'click', '[data-period]', (_e, el) => {
+      const id = el.dataset.period;
+      if (id === 'custom') {
+        root.querySelector('[data-period-custom]')?.removeAttribute('hidden');
+        root.querySelectorAll('[data-period]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+        root.querySelector('[data-period-from]')?.focus();
+        return;
+      }
+      onChange({ p: id === 'month' ? null : id, from: null, to: null });
+    }),
+    delegate(root, 'click', '[data-period-apply]', () => {
+      const from = root.querySelector('[data-period-from]').value;
+      const to = root.querySelector('[data-period-to]').value;
+      if (!from || !to || from > to) return;
+      onChange({ p: 'custom', from, to });
+    }),
+  ];
+  return () => offs.forEach((off) => off());
+}
+
+/* ---- KPI tiles ----------------------------------------------------------- */
+
+export function kpi({ label, value, note = '', iconName = '', tone = '', href = '' }) {
+  const body = html`
+    <div class="stat-tile__label">${iconName ? icon(iconName, 14) : ''} ${label}</div>
+    <div class="stat-tile__value figure num ${tone ? `text-${tone}` : ''}">${value}</div>
+    ${note ? html`<div class="stat-tile__note">${note}</div>` : ''}`;
+  return href
+    ? html`<a class="card stat-tile kpi-tile" href="${href}">${body}</a>`
+    : html`<div class="card stat-tile kpi-tile">${body}</div>`;
+}
+
+/* ---- Expected vs collected ---------------------------------------------- */
+
+/** series: [{ label, expected, collected }] — paired thin bars per bucket. */
+export function pairChart(series, { height = 160 } = {}) {
+  const max = Math.max(1, ...series.flatMap((s) => [s.expected, s.collected]));
+  const dense = series.length > 16;
+  return html`
+    <figure class="pair-chart ${dense ? 'pair-chart--dense' : ''}" style="--plot-h:${height}px">
+      <div class="pair-chart__legend">
+        <span><i class="pair-chart__key pair-chart__key--expected"></i>Rent due</span>
+        <span><i class="pair-chart__key pair-chart__key--collected"></i>Cash received</span>
+      </div>
+      <div class="pair-chart__plot" role="list" aria-label="Rent due and cash received by period">
+        ${series.map((s) => html`
+          <div class="pair-chart__col" role="listitem" tabindex="0" data-tip="${s.label}\nRent due ${money(s.expected)}\nCash received ${money(s.collected)}" aria-label="${s.label}: rent due ${money(s.expected)}, cash received ${money(s.collected)}">
+            <span class="pair-chart__bar pair-chart__bar--expected" style="--h:${((s.expected / max) * 100).toFixed(1)}%"></span>
+            <span class="pair-chart__bar pair-chart__bar--collected" style="--h:${((s.collected / max) * 100).toFixed(1)}%"></span>
+          </div>`)}
+      </div>
+      <figcaption class="tick-chart__axis"><span>${series[0]?.label || ''}</span><span>${series.at(-1)?.label || ''}</span></figcaption>
+    </figure>`;
+}
+
+/* ---- Filter controls ------------------------------------------------------ */
+
+export const selectFilter = (name, label, entries, value) => html`
+  <label class="filter">
+    <span class="sr-only">${label}</span>
+    <select class="input input--sm" data-filter="${name}" aria-label="${label}">
+      ${entries.map(([v, l]) => html`<option value="${v}" ${String(v) === String(value ?? '') ? 'selected' : ''}>${l}</option>`)}
+    </select>
+  </label>`;
+
+export const searchFilter = (value, placeholder = 'Search') => html`
+  <label class="input-icon filter filter--search">
+    ${icon('search', 15)}
+    <span class="sr-only">${placeholder}</span>
+    <input class="input input--sm" type="search" data-filter="q" value="${value || ''}" placeholder="${placeholder}" autocomplete="off">
+  </label>`;
+
+/**
+ * Wire [data-filter] controls to the query string. Text search waits for a
+ * pause in typing; selects apply at once.
+ */
+export function bindFilters(root, setQuery) {
+  let timer;
+  const offs = [
+    delegate(root, 'change', 'select[data-filter]', (_e, el) => setQuery({ [el.dataset.filter]: el.value || null })),
+    delegate(root, 'input', 'input[data-filter]', (_e, el) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setQuery({ [el.dataset.filter]: el.value.trim() || null }), 350);
+    }),
+  ];
+  return () => { clearTimeout(timer); offs.forEach((off) => off()); };
+}
+
+/** Keep focus and caret in the search box across a re-render. */
+export function restoreSearchFocus(root, wasFocused, caret) {
+  if (!wasFocused) return;
+  const input = root.querySelector('input[data-filter="q"]');
+  if (!input) return;
+  input.focus();
+  try { input.setSelectionRange(caret, caret); } catch { /* type=search may refuse */ }
+}
+
+/* ---- Report table ---------------------------------------------------------- */
+
+export function cellText(col, value) {
+  if (value === null || value === undefined || value === '') return '';
+  if (col.type === 'money') return money(value);
+  if (col.type === 'date') return /^\d{4}-\d{2}-\d{2}/.test(value) ? date(String(value).slice(0, 10)) : value;
+  if (col.type === 'percent') return percent(value);
+  return String(value);
+}
+
+/** CSV value: plain numbers (2 decimals) for money, ISO dates. */
+export function csvValue(col, value) {
+  if (value === null || value === undefined) return '';
+  if (col.type === 'money') return Number(value).toFixed(2);
+  if (col.type === 'percent') return (Number(value) * 100).toFixed(1);
+  if (col.type === 'date' && /^\d{4}-\d{2}-\d{2}/.test(value)) return isoDate(String(value).slice(0, 10));
+  return value;
+}
+
+export function reportTable(report) {
+  const numeric = (c) => ['money', 'number', 'percent'].includes(c.type);
+  return html`
+    <div class="table-wrap">
+      <table class="table table--report">
+        <thead><tr>${report.columns.map((c) => html`<th scope="col" class="${numeric(c) ? 'is-num' : ''}">${c.label}</th>`)}</tr></thead>
+        <tbody>
+          ${report.rows.length ? report.rows.map((r) => html`
+            <tr>${report.columns.map((c, i) => html`<td class="${numeric(c) ? 'is-num num' : ''}">${i === 0 && r.href ? html`<a href="${r.href}">${cellText(c, r[c.key])}</a>` : cellText(c, r[c.key])}</td>`)}</tr>`)
+          : html`<tr><td colspan="${report.columns.length}" class="subtle" style="text-align:center;padding:28px">Nothing to report for this selection.</td></tr>`}
+        </tbody>
+        ${report.totals ? html`<tfoot><tr>${report.columns.map((c, i) => html`<td class="${numeric(c) ? 'is-num num' : ''}">${i === 0 ? report.totals[c.key] || 'Total' : cellText(c, report.totals[c.key])}</td>`)}</tr></tfoot>` : ''}
+      </table>
+    </div>`;
+}
+
+/** The organisation's letterhead for printable documents. */
+export function letterhead(org, title, meta = '') {
+  return html`
+    <header class="doc-head">
+      <div class="doc-head__org">
+        ${org.logo ? html`<img class="doc-head__logo" src="${org.logo}" alt="" width="44" height="44">` : html`<span class="doc-head__mark" aria-hidden="true">${(org.name || '?').slice(0, 1)}</span>`}
+        <div>
+          <div class="doc-head__name">${org.name}</div>
+          <div class="doc-head__contact">${[org.address, org.phone, org.email].filter(Boolean).join(' · ')}</div>
+        </div>
+      </div>
+      <div class="doc-head__title">
+        <div class="doc-head__doc">${title}</div>
+        ${meta ? html`<div class="doc-head__meta">${meta}</div>` : ''}
+      </div>
+    </header>`;
+}
+
+/** Note shown on every finance form and page that records money. */
+export const manualNotice = () => html`
+  <div class="notice">${icon('shield', 16)}<span>Payments are recorded manually by staff from money already received. FIE does not collect or process payments, and nothing here contacts a bank or Mobile Money provider. Demonstration data is saved in this browser only.</span></div>`;

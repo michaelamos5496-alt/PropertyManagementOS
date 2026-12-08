@@ -17,7 +17,7 @@ export function createSidebar(el, { onToggle } = {}) {
     mount(el, html`
       <div class="sidebar__brand">
         <span class="brand-mark">${icon('logo', 19, { strokeWidth: 1.8 })}</span>
-        <span class="brand-name" data-collapsible>Estate<span>OS</span></span>
+        <span class="brand-name" data-collapsible>FIE</span>
       </div>
 
       <nav class="sidebar__nav" aria-label="Main navigation">

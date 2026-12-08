@@ -1,7 +1,7 @@
 /**
  * Demo database: the in-browser stand-in for Supabase.
  *
- * Phase 2 keeps the demonstration dataset in this browser's localStorage so
+ * The demonstration dataset is kept in this browser's localStorage so
  * changes (new properties, buildings, floors, rooms, payments…) survive a
  * page refresh. This is LOCAL persistence only: nothing leaves the browser,
  * there is no server, and nothing here is secure storage. Clearing site data
@@ -13,49 +13,10 @@
 
 import { generateDemoDatabase } from '../data/generate.js';
 
+// Kept as 'estateos.*' through the rename to FIE so saved demo data is not orphaned.
 const STORAGE_KEY = 'estateos.demo-db';
 /** Bump when the shape of generated data changes, to discard old snapshots. */
-const SCHEMA_VERSION = 4; // 4: unit variants, G29 client portfolio
-const DAY = 86400000;
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
-
-/** Only fields that hold dates move; names and notes are never touched. */
-const DATE_KEYS = new Set(['at', 'period', 'scheduledFor', 'moveInDate', 'startDate', 'endDate', 'dueDate']);
-const isDateKey = (key) => DATE_KEYS.has(key) || key.endsWith('At');
-
-const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
-
-/**
- * Move every date in the dataset forward by `days`, so a snapshot saved last
- * week still shows "this month's" rent and "upcoming" lease expiries.
- * The whole timeline moves together, so relationships stay consistent.
- */
-function shiftDates(value, days) {
-  if (!days) return value;
-  const ms = days * DAY;
-  const walk = (node) => {
-    if (Array.isArray(node)) {
-      node.forEach((item) => item && typeof item === 'object' && walk(item));
-      return;
-    }
-    for (const key of Object.keys(node)) {
-      const v = node[key];
-      if (typeof v === 'string' && isDateKey(key) && ISO_DATE.test(v)) node[key] = shiftOne(v);
-      else if (v && typeof v === 'object') walk(v);
-    }
-  };
-  const shiftOne = (s) => {
-    if (s.length === 10) {
-      const [y, m, d] = s.split('-').map(Number);
-      const t = new Date(Date.UTC(y, m - 1, d) + ms);
-      return t.toISOString().slice(0, 10);
-    }
-    return new Date(new Date(s).getTime() + ms).toISOString();
-  };
-  walk(value);
-  return value;
-}
+const SCHEMA_VERSION = 7; // 4: unit variants, G29 client portfolio; 5: G29 website listings; 6: tenant profiles, lease lifecycle, real dates; 7: financial ledger (minor units, allocations, deposits, expenses, audit)
 
 function readSnapshot() {
   if (typeof localStorage === 'undefined') return null;
@@ -64,8 +25,9 @@ function readSnapshot() {
     if (!raw) return null;
     const snap = JSON.parse(raw);
     if (snap?.version !== SCHEMA_VERSION || !snap.db?.properties) return null;
-    const days = Math.round((startOfDay(new Date()) - startOfDay(new Date(snap.anchor))) / DAY);
-    return { db: shiftDates(snap.db, days), shifted: days };
+    // Dates are kept as recorded (Phase 3): leases expire and rent falls due
+    // as real time passes. "Reset demonstration data" starts a fresh timeline.
+    return { db: snap.db };
   } catch (error) {
     console.warn('[EstateOS] Saved demo data could not be read and was ignored.', error);
     return null;
@@ -77,6 +39,15 @@ const restored = readSnapshot();
 /** The live dataset. Mutated only by the service modules. */
 export const db = restored?.db || generateDemoDatabase(new Date());
 db.variants ||= [];
+for (const key of ['charges', 'adjustments', 'payments', 'allocations', 'deposits', 'depositTransactions', 'expenses', 'followUps', 'auditLog']) db[key] ||= [];
+db.sequences ||= {};
+
+/* ---- Revision: bumped by every write, so derived figures can be cached ---- */
+let rev = 0;
+/** Current data revision. js/services/ledger.js caches its index per revision. */
+export const revision = () => rev;
+/** Mark data as changed before commit(), when a write reads derived figures again. */
+export const touch = () => { rev += 1; };
 
 export const persistence = {
   /** 'restored' | 'fresh' | 'unavailable' | 'error' */
@@ -137,6 +108,7 @@ export function onDataChange(fn) {
  * The event carries `saved: false` when the browser refused to store it.
  */
 export function commit(event) {
+  rev += 1;
   const saved = save();
   listeners.forEach((fn) => fn({ ...event, saved, persistenceError: saved ? null : persistence.lastError }));
 }
@@ -162,13 +134,15 @@ export function newId(prefix) {
 }
 
 /** Append to the activity log (newest first). */
-export function logActivity({ organisationId, propertyId, type, title, detail = '', amount, unitId }) {
+export function logActivity({ organisationId, propertyId, type, title, detail = '', amount, unitId, tenantId, leaseId }) {
   db.activities.unshift({
     id: newId('act'),
     type,
     organisationId,
     propertyId,
     unitId: unitId || null,
+    ...(tenantId ? { tenantId } : {}),
+    ...(leaseId ? { leaseId } : {}),
     at: new Date().toISOString(),
     title,
     detail,

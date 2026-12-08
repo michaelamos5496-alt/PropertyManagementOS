@@ -126,3 +126,104 @@ export const DEFAULT_UNIT_PHOTOS = {
 };
 
 export const unitPhoto = (id) => PHOTO_LIBRARY.unit.find((p) => p.id === id)?.src;
+
+/* ---- Tenancy (Phase 3) ---- */
+
+/** Identification a tenant can provide. */
+export const TENANT_ID_TYPES = {
+  ghana_card: 'Ghana Card',
+  passport: 'Passport',
+  voter_id: 'Voter ID',
+  drivers_licence: 'Driver’s licence',
+  business_registration: 'Business registration',
+};
+
+export const TENANT_TYPES = { individual: 'Individual', company: 'Company' };
+
+export const TERMINATION_REASONS = [
+  'Moved out early by agreement',
+  'Relocated for work',
+  'Rent arrears',
+  'Breach of lease terms',
+  'Bought a home',
+  'Property needed by the owner',
+  'Other',
+];
+
+/* ---------------------------------------------------------------------- */
+/* Finance (Phase 4)                                                       */
+/* ---------------------------------------------------------------------- */
+
+/** How money changed hands. Keys are stored; labels are shown. */
+export const PAYMENT_METHODS = {
+  cash: { label: 'Cash' },
+  bank_transfer: { label: 'Bank transfer' },
+  mobile_money: { label: 'Mobile Money' },
+  cheque: { label: 'Cheque' },
+  card: { label: 'Card' },
+  other: { label: 'Other' },
+};
+
+export const MOMO_NETWORKS = {
+  mtn: 'MTN MoMo',
+  telecel: 'Telecel Cash',
+  airteltigo: 'AirtelTigo Money',
+};
+
+export const EXPENSE_CATEGORIES = {
+  maintenance: 'Maintenance and repairs',
+  utilities: 'Utilities',
+  cleaning: 'Cleaning',
+  security: 'Security',
+  management: 'Property management',
+  insurance: 'Insurance',
+  taxes: 'Taxes and statutory charges',
+  staff: 'Staff costs',
+  supplies: 'Supplies',
+  other: 'Other',
+};
+
+/** Movements on a security deposit. */
+export const DEPOSIT_TXN_TYPES = {
+  receipt: { label: 'Deposit received', sign: 1 },
+  deduction: { label: 'Deduction', sign: -1 },
+  refund: { label: 'Refund paid', sign: -1 },
+  forfeiture: { label: 'Forfeited', sign: -1 },
+};
+
+export const DEPOSIT_DEDUCTION_REASONS = [
+  'Damage beyond fair wear and tear',
+  'Unpaid rent at move-out',
+  'Unpaid utility bills',
+  'Cleaning at move-out',
+  'Lost keys or access cards',
+  'Other',
+];
+
+export const CHARGE_CANCEL_REASONS = [
+  'Charged in error',
+  'Duplicate charge',
+  'Wrong amount — replaced by a new charge',
+  'Lease ended early',
+  'Lease cancelled',
+  'Other',
+];
+
+export const ADJUSTMENT_REASONS = [
+  'Rent discount agreed with the landlord',
+  'Waiver approved by management',
+  'Credit for repairs paid by the tenant',
+  'Rent increase under the lease terms',
+  'Late fee under the lease terms',
+  'Correction of a billing error',
+  'Other',
+];
+
+export const FOLLOW_UP_TYPES = {
+  note: 'Internal note',
+  call: 'Phone call',
+  sms: 'SMS / WhatsApp reminder',
+  visit: 'Site visit',
+  letter: 'Demand letter',
+  promise: 'Promise to pay',
+};

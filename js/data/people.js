@@ -31,3 +31,16 @@ export const paymentMethods = [
 ];
 
 export const phonePrefixes = ['24', '54', '20', '27', '55', '59', '26'];
+
+export const occupations = [
+  'Software engineer', 'Nurse', 'Banker', 'Teacher', 'Civil engineer', 'Accountant', 'Pharmacist',
+  'Marketing manager', 'Doctor', 'Lawyer', 'Entrepreneur', 'Architect', 'Project manager', 'Consultant',
+];
+export const studentOccupations = ['Student', 'Postgraduate student', 'Graduate trainee'];
+export const employers = [
+  'Self-employed', 'Commercial bank', 'Telecoms company', 'Teaching hospital', 'Government ministry',
+  'International NGO', 'Tech start-up', 'University', 'Mining company', 'Accounting firm',
+];
+export const businessSectors = ['Professional services', 'Retail', 'Technology', 'Logistics', 'Healthcare', 'Hospitality', 'Finance'];
+export const relations = ['Spouse', 'Sister', 'Brother', 'Mother', 'Father', 'Friend', 'Cousin'];
+export const terminationReasons = ['Moved out early by agreement', 'Relocated for work', 'Rent arrears', 'Bought a home'];

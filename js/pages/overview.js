@@ -66,7 +66,7 @@ function expiryList(month) {
     ${month.items.length ? html`
       <div class="list">
         ${month.items.slice(0, 3).map((l) => html`
-          <a class="list-row" href="#/properties/${l.propertyId}?tab=leases">
+          <a class="list-row" href="#/leases/${l.id}">
             ${avatar(l.tenantName, { size: 'sm' })}
             <span class="list-row__body">
               <span class="list-row__title" style="display:block">${l.tenantName}</span>
@@ -85,11 +85,11 @@ function expiryList(month) {
 function activityRow(a) {
   const [iconName, tone] = ACTIVITY_ICONS[a.type] || ['info', 'info'];
   return html`
-    <a class="list-row" href="#/properties/${a.propertyId}">
+    <a class="list-row" href="${a.propertyId && a.propertyName ? `#/properties/${a.propertyId}` : a.tenantId ? `#/tenants/${a.tenantId}` : '#/'}">
       <span class="list-row__icon list-row__icon--${tone}">${icon(iconName, 16)}</span>
       <span class="list-row__body">
         <span class="list-row__title" style="display:block">${a.title}</span>
-        <span class="list-row__sub" style="display:block">${a.propertyName} · ${a.detail}</span>
+        <span class="list-row__sub" style="display:block">${[a.propertyName, a.detail].filter(Boolean).join(' · ')}</span>
       </span>
       <span class="list-row__end">
         ${a.amount ? html`<span class="text-success" style="display:block">+${money(a.amount)}</span>` : ''}

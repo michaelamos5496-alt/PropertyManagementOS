@@ -17,15 +17,32 @@ export const UNIT_STATUS = {
 };
 
 export const LEASE_STATUS = {
+  upcoming: { label: 'Starts soon', tone: 'info' },
   active: { label: 'Active', tone: 'success' },
   expiring: { label: 'Expiring soon', tone: 'warning' },
+  notice: { label: 'Ending early', tone: 'warning' },
   expired: { label: 'Expired', tone: 'danger' },
+  renewed: { label: 'Renewed', tone: 'plain' },
+  terminated: { label: 'Terminated', tone: 'plain' },
+  cancelled: { label: 'Cancelled', tone: 'plain' },
 };
 
+export const TENANT_STATUS = {
+  current: { label: 'Current tenant', tone: 'success' },
+  upcoming: { label: 'Moving in', tone: 'info' },
+  applicant: { label: 'Applicant', tone: 'accent' },
+  past: { label: 'Former tenant', tone: 'plain' },
+  archived: { label: 'Archived', tone: 'plain' },
+};
+
+/** Rent charge statuses (derived by js/services/ledger.js). */
 export const CHARGE_STATUS = {
+  upcoming: { label: 'Upcoming', tone: 'plain' },
+  unpaid: { label: 'Unpaid', tone: 'info' },
+  partial: { label: 'Partially paid', tone: 'warning' },
   paid: { label: 'Paid', tone: 'success' },
-  due: { label: 'Due', tone: 'info' },
   overdue: { label: 'Overdue', tone: 'danger' },
+  cancelled: { label: 'Cancelled', tone: 'plain' },
 };
 
 export const MAINTENANCE_STATUS = {
@@ -47,6 +64,14 @@ export const ACTIVITY_ICONS = {
   structure: ['layers', 'info'],
   unit: ['door', 'info'],
   archive: ['archive', 'warning'],
+  tenant: ['user', 'info'],
+  restore: ['restore', 'info'],
+  delete: ['trash', 'warning'],
+  charge: ['receipt', 'info'],
+  adjustment: ['sliders', 'warning'],
+  reversal: ['reverse', 'danger'],
+  deposit: ['key', 'info'],
+  expense: ['coins', 'warning'],
 };
 
 export const PRIORITY = {
