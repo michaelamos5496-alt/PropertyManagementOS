@@ -1,0 +1,306 @@
+/**
+ * EstateOS — application bootstrap.
+ *
+ * Wires the shell (sidebar, topbar, dock), the router and page modules.
+ * Pages are async functions that receive a context and return:
+ *   { title, breadcrumbs, actions, hero, html, mount(root) → cleanup, onAction(id) }
+ */
+
+import { $, html, mount, prefersReducedMotion } from './utils/dom.js';
+import { store } from './utils/store.js';
+import { createRouter } from './router.js';
+import { activeNavId } from './navigation.js';
+import * as repo from './services/repository.js';
+import { createSidebar } from './components/sidebar.js';
+import { createTopbar } from './components/topbar.js';
+import { createDock } from './components/dock.js';
+import { createMobileActions } from './components/mobileActions.js';
+import { watchSwipers } from './components/swipe.js';
+import { openCommandPalette } from './components/commandPalette.js';
+import { openRecordPaymentModal, openMaintenanceModal } from './components/forms.js';
+import { openPropertyForm } from './components/propertyForm.js';
+import { closeActivePopover } from './components/popover.js';
+import { toast } from './components/toast.js';
+import { pageSkeleton, emptyState } from './components/ui.js';
+import { icon } from './components/icons.js';
+
+const routes = [
+  { path: '/', load: () => import('./pages/overview.js') },
+  { path: '/properties', load: () => import('./pages/properties.js') },
+  { path: '/properties/:id', load: () => import('./pages/propertyDetail.js') },
+  { path: '/properties/:id/units/:unitId', load: () => import('./pages/unitDetail.js') },
+  { path: '/tenants', load: () => import('./pages/tenants.js') },
+  { path: '/leases', load: () => import('./pages/leases.js') },
+  { path: '/payments', load: () => import('./pages/payments.js') },
+  { path: '/maintenance', load: () => import('./pages/maintenance.js') },
+  { path: '/reports', load: () => import('./pages/reports.js') },
+  { path: '/settings', load: () => import('./pages/settings.js') },
+];
+
+const appEl = $('#app');
+const view = $('#view');
+
+let session = null;
+let notifications = [];
+let current = null; // { path, cleanup, page }
+let navToken = 0;
+let railExpanded = false;
+
+/* ---------------------------------------------------------------------- */
+/* Shell                                                                   */
+/* ---------------------------------------------------------------------- */
+
+const mqRail = window.matchMedia('(max-width: 1180px)');
+const mqMobile = window.matchMedia('(max-width: 900px)');
+
+function applyShellState() {
+  const { sidebarCollapsed, navOpen } = store.get();
+  let collapsed = sidebarCollapsed;
+  if (mqMobile.matches) collapsed = false;
+  else if (mqRail.matches) collapsed = !railExpanded;
+  appEl.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
+  appEl.dataset.navOpen = String(mqMobile.matches && navOpen);
+  sidebar.render();
+}
+
+function toggleSidebar() {
+  if (mqMobile.matches) store.set((s) => ({ navOpen: !s.navOpen }));
+  else if (mqRail.matches) {
+    railExpanded = !railExpanded;
+    applyShellState();
+  } else store.set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed }));
+}
+
+const sidebar = createSidebar($('#sidebar'), { onToggle: toggleSidebar });
+
+const actions = {
+  addProperty: () => openPropertyForm({
+    orgId: store.get().organisationId,
+    orgName: session?.organisations.find((o) => o.id === store.get().organisationId)?.name,
+    onSaved: (p) => router.navigate(`#/properties/${p.id}`),
+  }),
+  editProperty: (property) => openPropertyForm({ orgId: property.organisationId, property }),
+  recordPayment: (chargeId) => openRecordPaymentModal({ orgId: store.get().organisationId, chargeId }),
+  logMaintenance: (opts = {}) => openMaintenanceModal({ orgId: store.get().organisationId, ...opts }),
+  openSearch: (initialQuery = '') => openCommandPalette({
+    orgId: store.get().organisationId,
+    initialQuery,
+    navigate: (href) => router.navigate(href),
+    actions: [
+      { id: 'add-property', label: 'Add a property', icon: 'plus', run: actions.addProperty },
+      { id: 'record-payment', label: 'Record a payment', icon: 'wallet', run: () => actions.recordPayment() },
+      { id: 'log-maintenance', label: 'Log a maintenance request', icon: 'wrench', run: () => actions.logMaintenance() },
+    ],
+  }),
+};
+
+const topbar = createTopbar($('#topbar'), {
+  onSearch: () => actions.openSearch(),
+  onPageAction: (id, trigger) => current?.page?.onAction?.(id, trigger),
+  onSwitchOrganisation: switchOrganisation,
+  getSession: () => session,
+  getNotifications: () => notifications,
+});
+
+const mobileActions = createMobileActions($('#mobile-actions'), {
+  onAction: (id, trigger) => current?.page?.onAction?.(id, trigger),
+});
+
+watchSwipers(view);
+
+const dock = createDock($('#dock'), {
+  onSearch: () => actions.openSearch(),
+  onShortcuts: () => topbar.openShortcuts(),
+});
+
+async function refreshChrome() {
+  const orgId = store.get().organisationId;
+  const [notes, maintenance, expiring] = await Promise.all([
+    repo.listNotifications(orgId),
+    repo.listMaintenance(orgId, { status: 'active' }),
+    repo.listLeases(orgId, { filter: 'expiring' }),
+  ]);
+  notifications = notes;
+  sidebar.setCounts({
+    maintenance: { value: maintenance.length, alert: maintenance.some((m) => m.priority === 'urgent'), hint: 'open requests' },
+    leases: { value: expiring.length, hint: 'expiring soon' },
+  });
+  topbar.render();
+}
+
+function switchOrganisation(orgId) {
+  const org = session.organisations.find((o) => o.id === orgId);
+  store.set({ organisationId: orgId });
+  toast({ title: `Switched to ${org.name}`, text: 'Showing this organisation’s demonstration portfolio.', tone: 'success' });
+  refreshChrome();
+  if (current?.path?.startsWith('/properties/')) router.navigate('#/properties');
+  else router.reload();
+}
+
+/* ---------------------------------------------------------------------- */
+/* Routing                                                                 */
+/* ---------------------------------------------------------------------- */
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function renderRoute({ route, params, query, path }, { preserveScroll = false } = {}) {
+  const token = ++navToken;
+  const samePage = current?.path === path;
+  closeActivePopover();
+  if (store.get().navOpen) store.set({ navOpen: false });
+
+  current?.cleanup?.();
+  current = { path, cleanup: null, page: null };
+
+  sidebar.setActive(activeNavId(path));
+  dock.setVisible(path === '/');
+
+  if (!samePage && view.childElementCount && !prefersReducedMotion()) {
+    view.classList.remove('is-entering');
+    view.classList.add('is-leaving');
+    await wait(140);
+  }
+
+  // Only show a skeleton when loading is noticeably slow.
+  const skeletonTimer = setTimeout(() => {
+    if (token === navToken) {
+      view.classList.remove('is-leaving');
+      mount(view, pageSkeleton());
+    }
+  }, 220);
+
+  let page;
+  try {
+    const module = await route.load();
+    page = await module.default({
+      params,
+      query,
+      orgId: store.get().organisationId,
+      session,
+      actions,
+      navigate: (href) => router.navigate(href),
+      setQuery: (patch) => router.setQuery(patch),
+      reload: () => router.reload(),
+    });
+  } catch (error) {
+    console.error('[EstateOS] page failed to render', error);
+    page = errorPage(error);
+  }
+  clearTimeout(skeletonTimer);
+  if (token !== navToken) return; // superseded by a newer navigation
+
+  appEl.dataset.hero = page.hero || 'compact';
+  document.title = `${page.title} · EstateOS`;
+  topbar.update({ breadcrumbs: page.breadcrumbs || [{ label: page.title }], actions: page.actions || [] });
+  mobileActions.update(page.actions || []);
+
+  view.classList.remove('is-leaving', 'is-entering');
+  mount(view, page.html);
+  if (!samePage) {
+    void view.offsetWidth; // restart the enter animation
+    view.classList.add('is-entering');
+    if (!preserveScroll) window.scrollTo({ top: 0, behavior: 'instant' });
+    view.focus({ preventScroll: true });
+  }
+
+  current.page = page;
+  current.cleanup = page.mount?.(view) || null;
+  topbar.refresh();
+}
+
+function errorPage(error) {
+  return {
+    title: 'Something went wrong',
+    html: html`
+      <div class="page-head"><div><h1 class="display">Something went wrong</h1></div></div>
+      <div class="card">${emptyState({ iconName: 'alert', title: 'This page could not be displayed', text: error?.message || 'Unexpected error.', action: html`<a class="btn btn--secondary" href="#/">Back to Overview</a>` })}</div>`,
+  };
+}
+
+const router = createRouter(routes, {
+  onRoute: (match) => renderRoute(match),
+  onNotFound: ({ path }) => {
+    current?.cleanup?.();
+    current = { path, cleanup: null, page: null };
+    appEl.dataset.hero = 'compact';
+    document.title = 'Page not found · EstateOS';
+    sidebar.setActive(null);
+    dock.setVisible(false);
+    topbar.update({ breadcrumbs: [{ label: 'Overview', href: '#/' }, { label: 'Not found' }] });
+    mount(view, html`
+      <div class="page-head"><div><p class="page-head__meta">Error 404</p><h1 class="display">Page not found</h1></div></div>
+      <div class="card">${emptyState({ iconName: 'search', title: `Nothing lives at “${path}”`, text: 'The link may be out of date. Use search or the sidebar to find what you need.', action: html`<a class="btn btn--primary" href="#/">${icon('overview', 16)} Go to Overview</a>` })}</div>`);
+  },
+});
+
+/* Re-render the current page when data changes (e.g. a payment is recorded). */
+repo.onDataChange((event) => {
+  if (event.persistenceError) toast({ title: 'Not saved in this browser', text: event.persistenceError, tone: 'warning', duration: 8000 });
+  refreshChrome();
+  router.reload();
+});
+
+/* ---------------------------------------------------------------------- */
+/* Global interactions                                                     */
+/* ---------------------------------------------------------------------- */
+
+$('#sidebar-scrim').addEventListener('click', () => store.set({ navOpen: false }));
+
+let lastKey = '';
+let lastKeyAt = 0;
+document.addEventListener('keydown', (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  const typing = target?.closest('input, textarea, select, [contenteditable="true"]');
+  const modalOpen = document.querySelector('.modal-layer');
+
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    if (!modalOpen) actions.openSearch();
+    return;
+  }
+  if (typing || modalOpen || event.metaKey || event.ctrlKey || event.altKey) return;
+
+  if (event.key === 'Escape' && store.get().navOpen) store.set({ navOpen: false });
+  if (event.key === '/') {
+    event.preventDefault();
+    actions.openSearch();
+  }
+  if (event.key === '[') toggleSidebar();
+
+  const now = Date.now();
+  if (lastKey === 'g' && now - lastKeyAt < 900) {
+    const map = { o: '#/', p: '#/properties', t: '#/tenants', l: '#/leases', y: '#/payments', m: '#/maintenance', r: '#/reports', s: '#/settings' };
+    if (map[event.key]) router.navigate(map[event.key]);
+    lastKey = '';
+    return;
+  }
+  lastKey = event.key.toLowerCase();
+  lastKeyAt = now;
+});
+
+store.subscribe((state, prev) => {
+  if (state.sidebarCollapsed !== prev.sidebarCollapsed || state.navOpen !== prev.navOpen) applyShellState();
+});
+mqRail.addEventListener('change', applyShellState);
+mqMobile.addEventListener('change', () => {
+  store.set({ navOpen: false });
+  applyShellState();
+});
+
+/* ---------------------------------------------------------------------- */
+/* Boot                                                                    */
+/* ---------------------------------------------------------------------- */
+
+async function boot() {
+  session = await repo.getSession();
+  const saved = store.get().organisationId;
+  if (!session.organisations.some((o) => o.id === saved)) store.set({ organisationId: session.organisations[0].id });
+  applyShellState();
+  await refreshChrome();
+  router.start();
+}
+
+boot().catch((error) => {
+  console.error('[EstateOS] failed to start', error);
+  mount(view, errorPage(error).html);
+});

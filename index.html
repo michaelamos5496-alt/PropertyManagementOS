@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>EstateOS</title>
+  <meta name="description" content="EstateOS — property management and operations platform.">
+  <meta name="theme-color" content="#F3F2EE">
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="assets/icons/favicon.svg" type="image/svg+xml">
+
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/main.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/pages.css">
+  <link rel="stylesheet" href="css/portfolio.css">
+  <link rel="stylesheet" href="css/responsive.css">
+  <link rel="stylesheet" href="css/mobile.css">
+
+  <link rel="preload" href="assets/images/hero-flow.svg" as="image" type="image/svg+xml">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#view">Skip to content</a>
+
+  <div class="app" id="app" data-sidebar="expanded" data-hero="compact">
+    <!-- Sidebar is rendered by js/components/sidebar.js -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary"></aside>
+    <div class="sidebar-scrim" id="sidebar-scrim" aria-hidden="true"></div>
+
+    <div class="hero-canvas" aria-hidden="true"></div>
+
+    <div class="workspace">
+      <!-- Topbar is rendered by js/components/topbar.js -->
+      <header class="topbar" id="topbar"></header>
+
+      <main class="view" id="view" tabindex="-1" aria-live="polite">
+        <noscript>
+          <p style="padding:2rem;color:#fff">EstateOS requires JavaScript to run.</p>
+        </noscript>
+      </main>
+    </div>
+
+    <!-- Floating search dock (Overview) -->
+    <div class="dock is-hidden" id="dock" inert></div>
+
+    <!-- Page actions on phones and tablets (js/components/mobileActions.js) -->
+    <nav class="mobile-actions" id="mobile-actions" aria-label="Page actions" hidden></nav>
+  </div>
+
+  <div class="toast-region" id="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>

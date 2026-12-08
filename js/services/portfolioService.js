@@ -1,0 +1,806 @@
+/**
+ * Portfolio service: properties, buildings, floors and rooms/units.
+ *
+ * Re-exported by js/services/repository.js, which remains the single data
+ * API the UI imports. Every function is async and returns plain objects, so
+ * a Supabase implementation can replace this module without UI changes.
+ *
+ * Rules enforced here (not only in the forms), as a database would:
+ *  - every record belongs to the organisation of its property;
+ *  - a floor always belongs to a building; a unit sits either on a floor
+ *    (building + floor) or directly under the property (neither);
+ *  - unit labels are unique among a property's live units, floor levels are
+ *    unique within a building, property codes are unique per organisation;
+ *  - "occupied" is set by a lease, never by hand;
+ *  - anything with a let unit cannot be archived;
+ *  - archiving a building or floor archives what is inside it, and restoring
+ *    it brings those records back.
+ */
+
+import { db, byId, isLive, latency, clone, newId, commit, logActivity } from './demoDatabase.js';
+import {
+  PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, FURNISHING, OWNERSHIP_TYPES, REGIONS,
+  SETTABLE_UNIT_STATUSES, DEFAULT_PROPERTY_PHOTO, DOCUMENT_CATEGORIES,
+} from '../data/catalog.js';
+import {
+  activePropertiesOf, liveBuildingsOf, liveFloorsOf, liveUnitsOf, describeUnit, describeProperty, enrich, placementOf,
+} from './relations.js';
+import { occupancyOf, outstandingOf, chargeStatus, chargeBalance, leaseStatus, daysUntil } from './metrics.js';
+
+/* ---------------------------------------------------------------------- */
+/* Validation                                                              */
+/* ---------------------------------------------------------------------- */
+
+/** Thrown for invalid input; `field` names the form control to highlight. */
+export class ValidationError extends Error {
+  constructor(message, field = null) {
+    super(message);
+    this.name = 'ValidationError';
+    this.field = field;
+  }
+}
+
+const fail = (message, field) => { throw new ValidationError(message, field); };
+const text = (v) => (typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim());
+const optionalNumber = (v, { field, label, min = 0, max = Infinity, integer = false }) => {
+  if (v === '' || v === null || v === undefined) return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isInteger(n))) {
+    fail(`${label} must be ${integer ? 'a whole number' : 'a number'}${Number.isFinite(max) ? ` from ${min} to ${max}` : ` of ${min} or more`}.`, field);
+  }
+  return n;
+};
+
+const GH_DIGITAL_ADDRESS = /^[A-Z]{2}-\d{3,4}-\d{4}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const GH_PHONE = /^(\+233|0)\d{9}$/;
+const MAX_IMAGE_CHARS = 900_000; // ≈ 650 KB once decoded
+
+/** Images are library paths or photos resized in the browser (data URLs). */
+function cleanImage(value, field) {
+  const v = text(value);
+  if (!v) return '';
+  if (v.startsWith('assets/images/')) return v;
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) {
+    if (v.length > MAX_IMAGE_CHARS) fail('That photo is too large to keep in the browser. Choose a smaller one.', field);
+    return v;
+  }
+  return fail('Choose a photo from the library or your device.', field);
+}
+
+const pickList = (values, allowed) => [...new Set((Array.isArray(values) ? values : []).map(text).filter((v) => allowed.includes(v)))];
+
+function scopeProperty(propertyId, orgId) {
+  const property = byId(db.properties, propertyId);
+  if (!property || (orgId && property.organisationId !== orgId)) fail('Property not found.');
+  return property;
+}
+
+const requireLive = (record, what) => {
+  if (!record) fail(`${what} not found.`);
+  if (record.archivedAt) fail(`${what} is archived. Restore it first.`);
+  return record;
+};
+
+/* ---------------------------------------------------------------------- */
+/* Reads                                                                   */
+/* ---------------------------------------------------------------------- */
+
+const SORTERS = {
+  name: (a, b) => a.name.localeCompare(b.name),
+  newest: (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
+  occupancy: (a, b) => b.stats.occupancyRate - a.stats.occupancyRate || a.name.localeCompare(b.name),
+  vacancy: (a, b) => b.stats.vacant - a.stats.vacant || a.name.localeCompare(b.name),
+  units: (a, b) => b.stats.units - a.stats.units || a.name.localeCompare(b.name),
+  rent: (a, b) => b.stats.rentRoll - a.stats.rentRoll || a.name.localeCompare(b.name),
+};
+export const PROPERTY_SORTS = {
+  name: 'Name (A–Z)', newest: 'Newest first', occupancy: 'Highest occupancy', vacancy: 'Most vacant units', units: 'Most units', rent: 'Highest rent roll',
+};
+
+/**
+ * options: { status: 'active'|'archived'|'all', category, type, region, query, sort }
+ */
+export async function listProperties(orgId, { status = 'active', category = 'all', type = 'all', region = 'all', query = '', sort = 'name' } = {}) {
+  await latency();
+  const q = text(query).toLowerCase();
+  const list = db.properties
+    .filter((p) => p.organisationId === orgId)
+    .filter((p) => status === 'all' || (status === 'archived' ? p.archivedAt : !p.archivedAt))
+    .map(describeProperty)
+    .filter((p) => category === 'all' || p.category === category)
+    .filter((p) => type === 'all' || p.type === type)
+    .filter((p) => region === 'all' || p.region === region)
+    .filter((p) => !q || `${p.name} ${p.code} ${p.area} ${p.city} ${p.region} ${p.typeLabel} ${p.address}`.toLowerCase().includes(q))
+    .sort(SORTERS[sort] || SORTERS.name);
+  return clone(list);
+}
+
+function structureOf(propertyId) {
+  const units = db.units.filter((u) => u.propertyId === propertyId);
+  const buildings = db.buildings.filter((b) => b.propertyId === propertyId);
+  const live = (list) => list.filter(isLive);
+
+  const shapeFloor = (f) => {
+    const floorUnits = live(units.filter((u) => u.floorId === f.id)).map(describeUnit).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+    return { ...f, units: floorUnits, occupancy: occupancyOf(floorUnits) };
+  };
+
+  const liveBuildings = live(buildings).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })).map((b) => {
+    const floors = liveFloorsOf(b.id).map(shapeFloor);
+    const all = floors.flatMap((f) => f.units);
+    return { ...b, floors, occupancy: occupancyOf(all) };
+  });
+
+  const directUnits = live(units.filter((u) => !u.buildingId)).map(describeUnit).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+
+  const archived = {
+    buildings: buildings.filter((b) => b.archivedAt).map((b) => ({ ...b, contents: db.floors.filter((f) => f.archivedWith === b.id).length })),
+    floors: db.floors.filter((f) => f.propertyId === propertyId && f.archivedAt && !f.archivedWith).map((f) => ({ ...f, buildingName: byId(db.buildings, f.buildingId)?.name })),
+    units: units.filter((u) => u.archivedAt && !u.archivedWith).map(describeUnit),
+  };
+  return { buildings: liveBuildings, directUnits, archivedStructure: archived };
+}
+
+export async function getProperty(propertyId) {
+  await latency();
+  const property = byId(db.properties, propertyId);
+  if (!property) return null;
+  const now = new Date();
+  const structure = structureOf(propertyId);
+
+  const leases = db.leases
+    .filter((l) => l.propertyId === propertyId)
+    .map((l) => ({ ...enrich(l), status: leaseStatus(l, now), daysLeft: daysUntil(l.endDate, now) }));
+  const charges = db.charges
+    .filter((c) => c.propertyId === propertyId)
+    .map((c) => ({ ...enrich(c), status: chargeStatus(c, now), balance: chargeBalance(c) }))
+    .sort((a, b) => new Date(b.dueDate) - new Date(a.dueDate));
+
+  return clone({
+    ...describeProperty(property),
+    ...structure,
+    units: liveUnitsOf(propertyId).map(describeUnit).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })),
+    tenants: db.tenants.filter((t) => t.propertyId === propertyId).map(enrich),
+    leases,
+    charges,
+    payments: db.payments.filter((p) => p.propertyId === propertyId).map(enrich).sort((a, b) => new Date(b.paidAt) - new Date(a.paidAt)),
+    documents: db.documents.filter((d) => d.propertyId === propertyId).sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt)),
+    maintenance: db.maintenance.filter((m) => m.propertyId === propertyId).map(enrich).sort((a, b) => new Date(b.reportedAt) - new Date(a.reportedAt)),
+    activity: db.activities.filter((a) => a.propertyId === propertyId),
+  });
+}
+
+/** Everything the room / unit workspace shows. Archived units are readable. */
+export async function getUnit(unitId) {
+  await latency(80);
+  const unit = byId(db.units, unitId);
+  if (!unit) return null;
+  const now = new Date();
+  const property = byId(db.properties, unit.propertyId);
+  const tenant = unit.tenantId ? byId(db.tenants, unit.tenantId) : null;
+  const lease = unit.leaseId ? byId(db.leases, unit.leaseId) : null;
+  const charges = db.charges.filter((c) => c.unitId === unitId);
+  const siblings = liveUnitsOf(unit.propertyId)
+    .filter((u) => u.buildingId === unit.buildingId && u.floorId === unit.floorId)
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+  const index = siblings.findIndex((u) => u.id === unitId);
+
+  return clone({
+    ...describeUnit(unit),
+    property: describeProperty(property),
+    building: unit.buildingId ? byId(db.buildings, unit.buildingId) : null,
+    floor: unit.floorId ? byId(db.floors, unit.floorId) : null,
+    tenant,
+    lease: lease ? { ...lease, status: leaseStatus(lease, now), daysLeft: daysUntil(lease.endDate, now) } : null,
+    balance: outstandingOf(charges, now).outstanding,
+    overdue: outstandingOf(charges, now).overdue,
+    openChargeId: charges.find((c) => chargeBalance(c) > 0 && new Date(c.dueDate) <= now)?.id || null,
+    charges: charges
+      .filter((c) => new Date(c.dueDate) <= now)
+      .map((c) => ({ ...c, status: chargeStatus(c, now), balance: chargeBalance(c) }))
+      .sort((a, b) => new Date(b.dueDate) - new Date(a.dueDate))
+      .slice(0, 6),
+    payments: db.payments.filter((p) => p.unitId === unitId).sort((a, b) => new Date(b.paidAt) - new Date(a.paidAt)).slice(0, 6),
+    maintenance: db.maintenance.filter((m) => m.unitId === unitId).sort((a, b) => new Date(b.reportedAt) - new Date(a.reportedAt)),
+    activity: db.activities.filter((a) => a.unitId === unitId || (a.propertyId === unit.propertyId && a.detail?.includes(`Unit ${unit.label}`))).slice(0, 12),
+    previousId: index > 0 ? siblings[index - 1].id : null,
+    nextId: index >= 0 && index < siblings.length - 1 ? siblings[index + 1].id : null,
+  });
+}
+
+/** Live buildings with their live floors: options for placement pickers. */
+export async function listBuildingsForProperty(propertyId) {
+  await latency(30);
+  return clone(liveBuildingsOf(propertyId).map((b) => ({ id: b.id, code: b.code, name: b.name, floors: liveFloorsOf(b.id).map((f) => ({ id: f.id, name: f.name, level: f.level })) })));
+}
+
+/** Units across an organisation's active properties, optionally by status. */
+export async function listUnits(orgId, { status = 'all' } = {}) {
+  await latency();
+  const ids = new Set(activePropertiesOf(orgId).map((p) => p.id));
+  return clone(
+    db.units
+      .filter((u) => ids.has(u.propertyId) && isLive(u) && (status === 'all' || u.status === status))
+      .map((u) => ({
+        ...describeUnit(u),
+        propertyName: byId(db.properties, u.propertyId)?.name,
+        openIssue: db.maintenance.find((m) => m.unitId === u.id && m.status !== 'resolved')?.title || null,
+      }))
+      .sort((a, b) => a.propertyName.localeCompare(b.propertyName) || a.label.localeCompare(b.label, undefined, { numeric: true })),
+  );
+}
+
+/** Lightweight lookup for form pickers. */
+export async function listUnitsForProperty(propertyId) {
+  await latency(30);
+  return clone(liveUnitsOf(propertyId).map((u) => ({ id: u.id, label: u.label, status: u.status })).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })));
+}
+
+/* ---------------------------------------------------------------------- */
+/* Properties                                                              */
+/* ---------------------------------------------------------------------- */
+
+function propertyFields(input, orgId, existing = null) {
+  const name = text(input.name);
+  if (name.length < 3) fail('Enter a property name (at least 3 characters).', 'name');
+  if (name.length > 80) fail('Keep the name under 80 characters.', 'name');
+  if (!PROPERTY_TYPES[input.type]) fail('Choose a property type.', 'type');
+
+  const address = text(input.address);
+  const area = text(input.area);
+  const city = text(input.city);
+  if (!address) fail('Street address is required.', 'address');
+  if (!area) fail('Area is required.', 'area');
+  if (!city) fail('City or town is required.', 'city');
+  if (!REGIONS.includes(input.region)) fail('Choose a region.', 'region');
+
+  const gps = text(input.gps).toUpperCase();
+  if (gps && !GH_DIGITAL_ADDRESS.test(gps)) fail('Use the GhanaPostGPS format, e.g. GA-183-8164.', 'gps');
+
+  let code = text(input.code).toUpperCase();
+  if (code && !/^[A-Z0-9]{2,6}$/.test(code)) fail('Use 2–6 letters or numbers for the code.', 'code');
+  if (!code) code = name.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase().padEnd(3, 'X');
+  const taken = (c) => db.properties.some((p) => p.organisationId === orgId && p.code === c && p.id !== existing?.id);
+  if (text(input.code) && taken(code)) fail(`Code ${code} is already used by another property.`, 'code');
+  for (let n = 2; taken(code); n += 1) code = `${code.slice(0, 4)}${n}`;
+
+  const ownershipType = OWNERSHIP_TYPES[input.ownershipType] ? input.ownershipType : 'company';
+  const owner = text(input.owner);
+  if (!owner) fail('Enter the owner’s name.', 'owner');
+  const ownerPhone = text(input.ownerPhone).replace(/[\s-]/g, '');
+  if (ownerPhone && !GH_PHONE.test(ownerPhone)) fail('Enter a Ghana number, e.g. 024 412 3456 or +233 24 412 3456.', 'ownerPhone');
+  const ownerEmail = text(input.ownerEmail);
+  if (ownerEmail && !EMAIL.test(ownerEmail)) fail('Enter a valid email address.', 'ownerEmail');
+
+  const manager = text(input.manager);
+  if (!manager) fail('Choose a property manager.', 'manager');
+
+  return {
+    name,
+    code,
+    type: input.type,
+    description: text(input.description).slice(0, 600),
+    address,
+    area,
+    city,
+    region: input.region,
+    gps,
+    yearBuilt: optionalNumber(input.yearBuilt, { field: 'yearBuilt', label: 'Year built', min: 1900, max: new Date().getFullYear() + 3, integer: true }),
+    landSizeAcres: optionalNumber(input.landSizeAcres, { field: 'landSizeAcres', label: 'Land size', min: 0, max: 10000 }),
+    parkingSpaces: optionalNumber(input.parkingSpaces, { field: 'parkingSpaces', label: 'Parking spaces', min: 0, max: 5000, integer: true }),
+    amenities: [...new Set((Array.isArray(input.amenities) ? input.amenities : []).map(text).filter(Boolean))].slice(0, 24),
+    ownershipType,
+    owner,
+    ownerPhone,
+    ownerEmail,
+    managementFeePct: ownershipType === 'company' ? null : optionalNumber(input.managementFeePct, { field: 'managementFeePct', label: 'Management fee', min: 0, max: 50 }),
+    manager,
+    image: cleanImage(input.image, 'image') || existing?.image || DEFAULT_PROPERTY_PHOTO[input.type],
+  };
+}
+
+function documentRecord(propertyId, orgId, doc) {
+  const name = text(doc.name);
+  if (!name) fail('Give the document a name.', 'docName');
+  return {
+    id: newId('doc'),
+    propertyId,
+    organisationId: orgId,
+    name: name.slice(0, 120),
+    category: DOCUMENT_CATEGORIES.includes(doc.category) ? doc.category : 'Other',
+    fileType: text(doc.fileType).toUpperCase().slice(0, 6) || 'FILE',
+    sizeKb: Math.max(1, Math.round(Number(doc.sizeKb) || 1)),
+    uploadedAt: new Date().toISOString(),
+    uploadedBy: db.user.name,
+    recordOnly: true, // the file itself is not stored in Phase 2
+  };
+}
+
+/**
+ * Create a property, optionally with its first structure.
+ * input.setup: { layout: 'building' | 'direct' | 'empty', buildingName, floors, unitsPerFloor, units, unitType, rent, rentFrequency }
+ * input.documents: [{ name, category, fileType, sizeKb }] (records only)
+ */
+export async function createProperty(orgId, input) {
+  await latency(260);
+  if (!byId(db.organisations, orgId)) fail('Organisation not found.');
+  const fields = propertyFields(input, orgId);
+
+  const setup = input.setup || { layout: 'empty' };
+  const layout = ['building', 'direct', 'empty'].includes(setup.layout) ? setup.layout : 'empty';
+  let unitSpec = null;
+  if (layout !== 'empty') {
+    const unitType = UNIT_TYPES[setup.unitType] ? setup.unitType : PROPERTY_TYPES[fields.type].defaultUnit;
+    const rent = optionalNumber(setup.rent, { field: 'rent', label: 'Default rent', min: 0, max: 10_000_000 }) ?? 0;
+    const rentFrequency = RENT_FREQUENCIES[setup.rentFrequency] ? setup.rentFrequency : 'monthly';
+    if (layout === 'building') {
+      const floors = optionalNumber(setup.floors, { field: 'floors', label: 'Floors', min: 1, max: 40, integer: true });
+      const perFloor = optionalNumber(setup.unitsPerFloor, { field: 'unitsPerFloor', label: 'Units per floor', min: 0, max: 60, integer: true });
+      if (!floors) fail('Floors must be a whole number from 1 to 40.', 'floors');
+      unitSpec = { floors, perFloor: perFloor ?? 0, unitType, rent, rentFrequency, buildingName: text(setup.buildingName) || 'Main Building' };
+    } else {
+      const count = optionalNumber(setup.units, { field: 'units', label: 'Rooms or units', min: 1, max: 200, integer: true });
+      if (!count) fail('Rooms or units must be a whole number from 1 to 200.', 'units');
+      unitSpec = { count, unitType, rent, rentFrequency };
+    }
+  }
+  const docs = (Array.isArray(input.documents) ? input.documents : []).slice(0, 10);
+
+  const id = newId('prop');
+  const now = new Date().toISOString();
+  db.properties.push({
+    id, organisationId: orgId, ...fields, createdAt: now, updatedAt: now, archivedAt: null,
+  });
+
+  let created = 0;
+  if (layout === 'building') {
+    const building = addBuildingRecord(db.properties.at(-1), { name: unitSpec.buildingName, code: 'A' });
+    for (let level = 0; level < unitSpec.floors; level += 1) {
+      const floor = addFloorRecord(building, { level, name: defaultFloorName(level, unitSpec.floors) });
+      created += addUnitsToFloor(floor, building, { count: unitSpec.perFloor, ...unitSpec });
+    }
+  } else if (layout === 'direct') {
+    for (let i = 1; i <= unitSpec.count; i += 1) {
+      addUnitRecord(db.properties.at(-1), { label: nextDirectLabel(id, unitSpec.unitType), type: unitSpec.unitType, rent: unitSpec.rent, rentFrequency: unitSpec.rentFrequency });
+      created += 1;
+    }
+  }
+
+  for (const doc of docs) db.documents.push(documentRecord(id, orgId, doc));
+
+  logActivity({
+    organisationId: orgId, propertyId: id, type: 'property', title: 'Property added',
+    detail: `${fields.name}${created ? ` · ${created} ${created === 1 ? 'unit' : 'units'} created` : ''}`,
+  });
+  commit({ type: 'property:created', id });
+  return clone(describeProperty(byId(db.properties, id)));
+}
+
+export async function updateProperty(propertyId, input) {
+  await latency(220);
+  const property = scopeProperty(propertyId);
+  const fields = propertyFields(input, property.organisationId, property);
+  const changed = Object.keys(fields).filter((k) => JSON.stringify(fields[k]) !== JSON.stringify(property[k]));
+  Object.assign(property, fields, { updatedAt: new Date().toISOString() });
+  if (changed.length) {
+    logActivity({ organisationId: property.organisationId, propertyId, type: 'property', title: 'Property details updated', detail: `${property.name} · ${changed.length} ${changed.length === 1 ? 'field' : 'fields'} changed` });
+  }
+  commit({ type: 'property:updated', id: propertyId });
+  return clone(describeProperty(property));
+}
+
+/** Why a set of units cannot be archived, or null if it can. */
+function occupiedBlocker(units, what) {
+  const let_ = units.filter((u) => u.status === 'occupied' || u.leaseId);
+  if (!let_.length) return null;
+  return `${what} has ${let_.length} let ${let_.length === 1 ? 'unit' : 'units'} (${let_.slice(0, 3).map((u) => u.label).join(', ')}${let_.length > 3 ? '…' : ''}). Archive becomes available once those tenancies end.`;
+}
+
+export async function archiveProperty(propertyId) {
+  await latency(200);
+  const property = scopeProperty(propertyId);
+  if (property.archivedAt) fail('This property is already archived.');
+  const blocker = occupiedBlocker(liveUnitsOf(propertyId), 'This property');
+  if (blocker) fail(blocker);
+  property.archivedAt = new Date().toISOString();
+  logActivity({ organisationId: property.organisationId, propertyId, type: 'archive', title: 'Property archived', detail: property.name });
+  commit({ type: 'property:archived', id: propertyId });
+  return clone(describeProperty(property));
+}
+
+export async function restoreProperty(propertyId) {
+  await latency(160);
+  const property = scopeProperty(propertyId);
+  property.archivedAt = null;
+  logActivity({ organisationId: property.organisationId, propertyId, type: 'property', title: 'Property restored', detail: property.name });
+  commit({ type: 'property:restored', id: propertyId });
+  return clone(describeProperty(property));
+}
+
+/** Pre-flight check so the UI can explain a disabled Archive action. */
+export async function canArchive(kind, id) {
+  await latency(20);
+  const units = {
+    property: () => liveUnitsOf(id),
+    building: () => db.units.filter((u) => u.buildingId === id && isLive(u)),
+    floor: () => db.units.filter((u) => u.floorId === id && isLive(u)),
+    unit: () => [byId(db.units, id)].filter(Boolean),
+  }[kind]?.() || [];
+  const label = { property: 'This property', building: 'This building', floor: 'This floor', unit: 'This unit' }[kind];
+  const blocker = kind === 'unit' && units[0]?.leaseId ? 'This unit is let. Archive becomes available once the tenancy ends.' : occupiedBlocker(units, label);
+  return { allowed: !blocker, reason: blocker, units: units.length };
+}
+
+/* ---------------------------------------------------------------------- */
+/* Buildings                                                               */
+/* ---------------------------------------------------------------------- */
+
+const FLOOR_NAMES = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor', 'Sixth floor'];
+const defaultFloorName = (level, floorCount = 2) => {
+  if (level < 0) return level === -1 ? 'Basement' : `Basement ${-level}`;
+  if (floorCount === 1 && level === 0) return 'Ground level';
+  return FLOOR_NAMES[level] || `Level ${level}`;
+};
+
+function addBuildingRecord(property, { name, code, description = '' }) {
+  const building = {
+    id: newId('bld'), organisationId: property.organisationId, propertyId: property.id,
+    code, name, description, archivedAt: null, archivedWith: null,
+  };
+  db.buildings.push(building);
+  return building;
+}
+
+function buildingFields(property, input, existing = null) {
+  const name = text(input.name);
+  if (name.length < 2) fail('Enter a building name.', 'name');
+  let code = text(input.code).toUpperCase();
+  if (code && !/^[A-Z0-9]{1,4}$/.test(code)) fail('Use 1–4 letters or numbers for the code.', 'code');
+  const siblings = liveBuildingsOf(property.id).filter((b) => b.id !== existing?.id);
+  if (!code) {
+    const used = new Set(siblings.map((b) => b.code));
+    code = 'ABCDEFGHJKLMNPQRSTUVWXYZ'.split('').find((c) => !used.has(c)) || String(siblings.length + 1);
+  }
+  if (siblings.some((b) => b.code === code)) fail(`Building code ${code} is already used in this property.`, 'code');
+  if (siblings.some((b) => b.name.toLowerCase() === name.toLowerCase())) fail('Another building already has this name.', 'name');
+  return { name, code, description: text(input.description).slice(0, 400) };
+}
+
+/** input: { name, code?, description?, floors? } — floors: create N empty floors (0…N-1). */
+export async function createBuilding(propertyId, input) {
+  await latency(200);
+  const property = requireLive(scopeProperty(propertyId), 'Property');
+  const fields = buildingFields(property, input);
+  const floors = optionalNumber(input.floors, { field: 'floors', label: 'Floors', min: 0, max: 40, integer: true }) ?? 0;
+  const building = addBuildingRecord(property, fields);
+  for (let level = 0; level < floors; level += 1) addFloorRecord(building, { level, name: defaultFloorName(level, floors) });
+  logActivity({ organisationId: property.organisationId, propertyId, type: 'structure', title: 'Building added', detail: `${building.name}${floors ? ` · ${floors} ${floors === 1 ? 'floor' : 'floors'}` : ''}` });
+  commit({ type: 'building:created', id: building.id });
+  return clone(building);
+}
+
+export async function updateBuilding(buildingId, input) {
+  await latency(180);
+  const building = requireLive(byId(db.buildings, buildingId), 'Building');
+  const property = scopeProperty(building.propertyId);
+  Object.assign(building, buildingFields(property, input, building));
+  logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Building updated', detail: building.name });
+  commit({ type: 'building:updated', id: buildingId });
+  return clone(building);
+}
+
+export async function archiveBuilding(buildingId) {
+  await latency(200);
+  const building = requireLive(byId(db.buildings, buildingId), 'Building');
+  const units = db.units.filter((u) => u.buildingId === buildingId && isLive(u));
+  const blocker = occupiedBlocker(units, 'This building');
+  if (blocker) fail(blocker);
+  const at = new Date().toISOString();
+  building.archivedAt = at;
+  db.floors.filter((f) => f.buildingId === buildingId && isLive(f)).forEach((f) => Object.assign(f, { archivedAt: at, archivedWith: buildingId }));
+  units.forEach((u) => Object.assign(u, { archivedAt: at, archivedWith: buildingId }));
+  logActivity({ organisationId: building.organisationId, propertyId: building.propertyId, type: 'archive', title: 'Building archived', detail: `${building.name}${units.length ? ` · with ${units.length} vacant ${units.length === 1 ? 'unit' : 'units'}` : ''}` });
+  commit({ type: 'building:archived', id: buildingId });
+  return { archivedUnits: units.length };
+}
+
+function assertLabelsFree(propertyId, units) {
+  const live = new Set(liveUnitsOf(propertyId).map((u) => u.label.toLowerCase()));
+  const clash = units.find((u) => live.has(u.label.toLowerCase()));
+  if (clash) fail(`Unit ${clash.label} would clash with a live unit of the same name. Rename or archive that unit first.`);
+}
+
+export async function restoreBuilding(buildingId) {
+  await latency(160);
+  const building = byId(db.buildings, buildingId);
+  if (!building?.archivedAt) fail('Building not found in the archive.');
+  requireLive(scopeProperty(building.propertyId), 'Property');
+  const siblings = liveBuildingsOf(building.propertyId);
+  if (siblings.some((b) => b.code === building.code)) fail(`Building code ${building.code} is now used by another building. Edit that building first.`);
+  const units = db.units.filter((u) => u.archivedWith === buildingId);
+  assertLabelsFree(building.propertyId, units);
+  building.archivedAt = null;
+  db.floors.filter((f) => f.archivedWith === buildingId).forEach((f) => Object.assign(f, { archivedAt: null, archivedWith: null }));
+  units.forEach((u) => Object.assign(u, { archivedAt: null, archivedWith: null }));
+  logActivity({ organisationId: building.organisationId, propertyId: building.propertyId, type: 'structure', title: 'Building restored', detail: building.name });
+  commit({ type: 'building:restored', id: buildingId });
+  return clone(building);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Floors                                                                  */
+/* ---------------------------------------------------------------------- */
+
+function addFloorRecord(building, { level, name }) {
+  const floor = {
+    id: newId('flr'), organisationId: building.organisationId, buildingId: building.id, propertyId: building.propertyId,
+    level, name, archivedAt: null, archivedWith: null,
+  };
+  db.floors.push(floor);
+  return floor;
+}
+
+function floorFields(building, input, existing = null) {
+  const level = optionalNumber(input.level, { field: 'level', label: 'Level', min: -5, max: 99, integer: true });
+  if (level === null) fail('Enter the floor level (0 for ground, -1 for basement).', 'level');
+  if (liveFloorsOf(building.id).some((f) => f.level === level && f.id !== existing?.id)) {
+    fail(`${building.name} already has a floor at level ${level}.`, 'level');
+  }
+  const name = text(input.name) || defaultFloorName(level);
+  return { level, name: name.slice(0, 60) };
+}
+
+const levelCode = (level) => (level === 0 ? 'G' : level < 0 ? `B${-level}` : String(level));
+
+function addUnitsToFloor(floor, building, { count, unitType, rent, rentFrequency }) {
+  const property = byId(db.properties, floor.propertyId);
+  let made = 0;
+  for (let n = 1; made < count && n < 999; n += 1) {
+    const label = `${building.code}-${levelCode(floor.level)}${String(n).padStart(2, '0')}`;
+    if (liveUnitsOf(property.id).some((u) => u.label.toLowerCase() === label.toLowerCase())) continue;
+    addUnitRecord(property, { label, type: unitType, rent, rentFrequency, buildingId: building.id, floorId: floor.id });
+    made += 1;
+  }
+  return made;
+}
+
+/** input: { buildingId, level, name?, units?, unitType?, rent?, rentFrequency? } */
+export async function createFloor(input) {
+  await latency(200);
+  const building = requireLive(byId(db.buildings, input.buildingId), 'Building');
+  const property = requireLive(scopeProperty(building.propertyId), 'Property');
+  const fields = floorFields(building, input);
+  const count = optionalNumber(input.units, { field: 'units', label: 'Units to add', min: 0, max: 60, integer: true }) ?? 0;
+  const unitType = UNIT_TYPES[input.unitType] ? input.unitType : PROPERTY_TYPES[property.type].defaultUnit;
+  const rent = optionalNumber(input.rent, { field: 'rent', label: 'Rent', min: 0, max: 10_000_000 }) ?? 0;
+  const rentFrequency = RENT_FREQUENCIES[input.rentFrequency] ? input.rentFrequency : 'monthly';
+
+  const floor = addFloorRecord(building, fields);
+  const made = count ? addUnitsToFloor(floor, building, { count, unitType, rent, rentFrequency }) : 0;
+  logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Floor added', detail: `${building.name} · ${floor.name}${made ? ` · ${made} ${made === 1 ? 'unit' : 'units'}` : ''}` });
+  commit({ type: 'floor:created', id: floor.id });
+  return clone({ ...floor, unitsCreated: made });
+}
+
+/** input: { buildingId, level, name } — changing buildingId moves the floor and its units. */
+export async function updateFloor(floorId, input) {
+  await latency(180);
+  const floor = requireLive(byId(db.floors, floorId), 'Floor');
+  const target = requireLive(byId(db.buildings, input.buildingId || floor.buildingId), 'Building');
+  if (target.propertyId !== floor.propertyId) fail('A floor can only move between buildings of the same property.', 'buildingId');
+  const fields = floorFields(target, input, floor);
+  const moved = target.id !== floor.buildingId;
+  const from = byId(db.buildings, floor.buildingId);
+  Object.assign(floor, fields, { buildingId: target.id });
+  if (moved) db.units.filter((u) => u.floorId === floorId).forEach((u) => { u.buildingId = target.id; });
+  logActivity({
+    organisationId: floor.organisationId, propertyId: floor.propertyId, type: 'structure',
+    title: moved ? 'Floor moved' : 'Floor updated', detail: moved ? `${floor.name} · ${from?.name} → ${target.name}` : `${target.name} · ${floor.name}`,
+  });
+  commit({ type: 'floor:updated', id: floorId });
+  return clone(floor);
+}
+
+export async function archiveFloor(floorId) {
+  await latency(200);
+  const floor = requireLive(byId(db.floors, floorId), 'Floor');
+  const units = db.units.filter((u) => u.floorId === floorId && isLive(u));
+  const blocker = occupiedBlocker(units, 'This floor');
+  if (blocker) fail(blocker);
+  const at = new Date().toISOString();
+  floor.archivedAt = at;
+  floor.archivedWith = null;
+  units.forEach((u) => Object.assign(u, { archivedAt: at, archivedWith: floorId }));
+  const building = byId(db.buildings, floor.buildingId);
+  logActivity({ organisationId: floor.organisationId, propertyId: floor.propertyId, type: 'archive', title: 'Floor archived', detail: `${building?.name} · ${floor.name}${units.length ? ` · with ${units.length} vacant ${units.length === 1 ? 'unit' : 'units'}` : ''}` });
+  commit({ type: 'floor:archived', id: floorId });
+  return { archivedUnits: units.length };
+}
+
+export async function restoreFloor(floorId) {
+  await latency(160);
+  const floor = byId(db.floors, floorId);
+  if (!floor?.archivedAt) fail('Floor not found in the archive.');
+  const building = requireLive(byId(db.buildings, floor.buildingId), 'Its building');
+  if (liveFloorsOf(building.id).some((f) => f.level === floor.level)) fail(`${building.name} now has another floor at level ${floor.level}. Change that floor’s level first.`);
+  const units = db.units.filter((u) => u.archivedWith === floorId);
+  assertLabelsFree(floor.propertyId, units);
+  Object.assign(floor, { archivedAt: null, archivedWith: null });
+  units.forEach((u) => Object.assign(u, { archivedAt: null, archivedWith: null }));
+  logActivity({ organisationId: floor.organisationId, propertyId: floor.propertyId, type: 'structure', title: 'Floor restored', detail: `${building.name} · ${floor.name}` });
+  commit({ type: 'floor:restored', id: floorId });
+  return clone(floor);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Rooms & units                                                           */
+/* ---------------------------------------------------------------------- */
+
+function addUnitRecord(property, input) {
+  const unit = {
+    id: newId('unit'),
+    organisationId: property.organisationId,
+    propertyId: property.id,
+    buildingId: input.buildingId || null,
+    floorId: input.floorId || null,
+    label: input.label,
+    type: input.type,
+    bedrooms: input.bedrooms ?? null,
+    bathrooms: input.bathrooms ?? null,
+    sizeSqm: input.sizeSqm ?? null,
+    rent: input.rent ?? 0,
+    rentFrequency: input.rentFrequency || 'monthly',
+    status: input.status || 'vacant',
+    furnishing: input.furnishing || 'unfurnished',
+    amenities: input.amenities || [],
+    images: input.images || [],
+    description: input.description || '',
+    tenantId: null,
+    leaseId: null,
+    createdAt: new Date().toISOString(),
+    archivedAt: null,
+    archivedWith: null,
+  };
+  db.units.push(unit);
+  return unit;
+}
+
+function nextDirectLabel(propertyId, type) {
+  const prefix = { room: 'R', selfContained: 'SC', chamberHall: 'CH', house: 'H', office: 'O', shop: 'S', storage: 'ST', apartment: 'A' }[type] || 'U';
+  const used = new Set(liveUnitsOf(propertyId).map((u) => u.label.toLowerCase()));
+  for (let n = 1; n < 9999; n += 1) {
+    const label = `${prefix}-${String(n).padStart(2, '0')}`;
+    if (!used.has(label.toLowerCase())) return label;
+  }
+  return `${prefix}-${Date.now()}`;
+}
+
+function placement(property, input) {
+  const buildingId = text(input.buildingId);
+  if (!buildingId) return { buildingId: null, floorId: null };
+  const building = requireLive(byId(db.buildings, buildingId), 'Building');
+  if (building.propertyId !== property.id) fail('Choose a building in this property.', 'buildingId');
+  const floor = requireLive(byId(db.floors, text(input.floorId)), 'Floor');
+  if (floor.buildingId !== building.id) fail('Choose a floor of the selected building.', 'floorId');
+  return { buildingId, floorId: floor.id };
+}
+
+function unitFields(property, input, existing = null) {
+  const label = text(input.label);
+  if (!label) fail('Give the room or unit a name or number.', 'label');
+  if (label.length > 24) fail('Keep the name under 24 characters.', 'label');
+  if (liveUnitsOf(property.id).some((u) => u.id !== existing?.id && u.label.toLowerCase() === label.toLowerCase())) {
+    fail(`${label} is already used in this property.`, 'label');
+  }
+  if (!UNIT_TYPES[input.type]) fail('Choose a category.', 'type');
+  const rent = optionalNumber(input.rent, { field: 'rent', label: 'Rent', min: 0, max: 10_000_000 });
+  if (rent === null) fail('Enter the rent (0 if not yet set).', 'rent');
+  if (!RENT_FREQUENCIES[input.rentFrequency]) fail('Choose how often rent is charged.', 'rentFrequency');
+
+  let { status } = input;
+  if (existing?.leaseId || existing?.status === 'occupied') status = existing.status; // set by the lease
+  else if (!SETTABLE_UNIT_STATUSES.includes(status)) fail('Choose an availability status.', 'status');
+
+  const images = (Array.isArray(input.images) ? input.images : []).slice(0, 6).map((img) => cleanImage(img, 'images')).filter(Boolean);
+  return {
+    label,
+    type: input.type,
+    ...placement(property, input),
+    bedrooms: optionalNumber(input.bedrooms, { field: 'bedrooms', label: 'Bedrooms', min: 0, max: 20, integer: true }),
+    bathrooms: optionalNumber(input.bathrooms, { field: 'bathrooms', label: 'Bathrooms', min: 0, max: 20, integer: true }),
+    sizeSqm: optionalNumber(input.sizeSqm, { field: 'sizeSqm', label: 'Size', min: 1, max: 100000 }),
+    rent,
+    rentFrequency: input.rentFrequency,
+    status,
+    furnishing: FURNISHING[input.furnishing] ? input.furnishing : 'unfurnished',
+    amenities: [...new Set((Array.isArray(input.amenities) ? input.amenities : []).map(text).filter(Boolean))].slice(0, 20),
+    images,
+    description: text(input.description).slice(0, 600),
+  };
+}
+
+/** input: unit fields + { buildingId?, floorId? } (empty = directly under the property) */
+export async function createUnit(propertyId, input) {
+  await latency(220);
+  const property = requireLive(scopeProperty(propertyId), 'Property');
+  const fields = unitFields(property, input);
+  const unit = addUnitRecord(property, fields);
+  logActivity({ organisationId: property.organisationId, propertyId, unitId: unit.id, type: 'unit', title: `${UNIT_TYPES[unit.type].label} added`, detail: `Unit ${unit.label} · ${placementOf(unit).placement}` });
+  commit({ type: 'unit:created', id: unit.id });
+  return clone(describeUnit(unit));
+}
+
+export async function updateUnit(unitId, input) {
+  await latency(200);
+  const unit = requireLive(byId(db.units, unitId), 'Unit');
+  const property = scopeProperty(unit.propertyId);
+  const before = placementOf(unit).placement;
+  Object.assign(unit, unitFields(property, input, unit), { updatedAt: new Date().toISOString() });
+  const after = placementOf(unit).placement;
+  logActivity({
+    organisationId: property.organisationId, propertyId: property.id, unitId, type: 'unit',
+    title: before !== after ? 'Unit moved' : 'Unit updated', detail: `Unit ${unit.label}${before !== after ? ` · ${before} → ${after}` : ''}`,
+  });
+  commit({ type: 'unit:updated', id: unitId });
+  return clone(describeUnit(unit));
+}
+
+export async function archiveUnit(unitId) {
+  await latency(180);
+  const unit = requireLive(byId(db.units, unitId), 'Unit');
+  if (unit.leaseId || unit.status === 'occupied') fail('This unit is let. Archive becomes available once the tenancy ends.');
+  Object.assign(unit, { archivedAt: new Date().toISOString(), archivedWith: null });
+  logActivity({ organisationId: unit.organisationId, propertyId: unit.propertyId, unitId, type: 'archive', title: 'Unit archived', detail: `Unit ${unit.label}` });
+  commit({ type: 'unit:archived', id: unitId });
+  return clone(describeUnit(unit));
+}
+
+export async function restoreUnit(unitId) {
+  await latency(160);
+  const unit = byId(db.units, unitId);
+  if (!unit?.archivedAt) fail('Unit not found in the archive.');
+  requireLive(scopeProperty(unit.propertyId), 'Property');
+  if (unit.archivedWith) fail('This unit was archived with its building or floor. Restore that instead.');
+  if (unit.buildingId && (!isLive(byId(db.buildings, unit.buildingId)) || !isLive(byId(db.floors, unit.floorId)))) {
+    // Its floor has gone; bring it back directly under the property instead.
+    Object.assign(unit, { buildingId: null, floorId: null });
+  }
+  assertLabelsFree(unit.propertyId, [unit]);
+  Object.assign(unit, { archivedAt: null, archivedWith: null });
+  logActivity({ organisationId: unit.organisationId, propertyId: unit.propertyId, unitId, type: 'unit', title: 'Unit restored', detail: `Unit ${unit.label} · ${placementOf(unit).placement}` });
+  commit({ type: 'unit:restored', id: unitId });
+  return clone(describeUnit(unit));
+}
+
+/* ---------------------------------------------------------------------- */
+/* Documents (records only in Phase 2)                                     */
+/* ---------------------------------------------------------------------- */
+
+/** Register a document's details. The file itself is NOT stored until Supabase Storage. */
+export async function addDocumentRecord(propertyId, input) {
+  await latency(160);
+  const property = requireLive(scopeProperty(propertyId), 'Property');
+  const record = documentRecord(propertyId, property.organisationId, input);
+  db.documents.push(record);
+  logActivity({ organisationId: property.organisationId, propertyId, type: 'document', title: 'Document recorded', detail: `${record.name} · ${record.category}` });
+  commit({ type: 'document:created', id: record.id });
+  return clone(record);
+}
+
+export async function removeDocumentRecord(documentId) {
+  await latency(140);
+  const index = db.documents.findIndex((d) => d.id === documentId);
+  if (index < 0) fail('Document not found.');
+  const [record] = db.documents.splice(index, 1);
+  logActivity({ organisationId: record.organisationId, propertyId: record.propertyId, type: 'document', title: 'Document record removed', detail: record.name });
+  commit({ type: 'document:removed', id: documentId });
+  return { id: documentId };
+}
+
+/** The current user plus the organisation's managers, for the manager picker. */
+export async function listManagers(orgId) {
+  await latency(20);
+  const names = new Set([db.user.name, ...db.properties.filter((p) => p.organisationId === orgId).map((p) => p.manager).filter(Boolean)]);
+  return [...names].sort();
+}

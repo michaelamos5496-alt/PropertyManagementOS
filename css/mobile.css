@@ -1,0 +1,223 @@
+/* ==========================================================================
+   EstateOS — Mobile refinements
+   Loaded last. Covers:
+     · swipeable card rows ([data-swipe], js/components/swipe.js)
+     · the swipeable unit photo gallery
+     · the bottom page-actions bar (js/components/mobileActions.js)
+     · touch-sized controls and overflow fixes on phones
+   ========================================================================== */
+
+/* ---- Position dots (shared) -------------------------------------------------- */
+.swipe-dots {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  margin: calc(var(--space-1) * -1) 0 var(--space-4);
+}
+.swipe-dots[hidden] { display: none; }
+.swipe-dots__dot {
+  /* 24px hit target around a 6px dot */
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+}
+.swipe-dots__dot::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-ink-4);
+  transition: width var(--dur-base) var(--ease-out), background var(--dur-base) var(--ease-out);
+}
+.swipe-dots__dot[aria-current="true"]::before { width: 18px; background: var(--color-accent); }
+.swipe-dots__dot:focus-visible { outline: 2px solid var(--color-accent-ring); outline-offset: 0; }
+
+[data-swipe-active]:focus-visible { outline: 2px solid var(--color-accent-ring); outline-offset: 2px; }
+
+/* ---- Swipeable rows on phones -------------------------------------------------- */
+@media (max-width: 600px) {
+  [data-swipe]:not([data-swipe="always"]) {
+    display: flex !important;
+    align-items: stretch;
+    gap: var(--space-3);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    /* Bleed to the screen edges so cards slide in from beyond the margin. */
+    margin-inline: calc(var(--content-pad) * -1);
+    padding: 4px var(--content-pad) var(--space-3);
+    scroll-padding-inline: var(--content-pad);
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  [data-swipe]:not([data-swipe="always"])::-webkit-scrollbar { display: none; }
+
+  [data-swipe]:not([data-swipe="always"]) > :not([style*="display: none"]):not([style*="display:none"]),
+  [data-swipe]:not([data-swipe="always"]) > [style*="contents"] > * {
+    flex: 0 0 var(--swipe-item, 86%);
+    min-width: 0;
+    scroll-snap-align: start;
+    grid-column: auto;
+    grid-row: auto;
+  }
+
+  /* Operations cards vary a lot in height; don't stretch short ones. */
+  .overview-grid[data-swipe] { align-items: start; }
+
+  /* Small figures: two and a bit visible, hinting there is more. */
+  [data-swipe="tiles"] { --swipe-item: 44%; }
+  [data-swipe="tiles"] .stat-tile { height: 100%; }
+
+  /* Property cards keep equal heights across the row. */
+  .property-grid[data-swipe] > *,
+  .property-grid[data-swipe] > [style*="contents"] > * { --swipe-item: 84%; }
+}
+
+/* ---- Unit photo gallery (swipeable at every size) ------------------------------ */
+.unit-gallery__main[data-swipe] {
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.unit-gallery__main[data-swipe]::-webkit-scrollbar { display: none; }
+.unit-gallery__slide {
+  position: relative;
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+.unit-gallery__main[data-swipe] img { user-select: none; -webkit-user-drag: none; }
+/* Thumbnails do the dots' job where they are shown. */
+.unit-gallery .swipe-dots { margin: 0; }
+.unit-gallery__thumbs ~ .swipe-dots,
+.unit-gallery__main + .swipe-dots:has(+ .unit-gallery__thumbs) { display: none; }
+
+@media (max-width: 600px) {
+  .unit-gallery { position: relative; }
+  .unit-gallery__main { min-height: 0; aspect-ratio: 4 / 3; }
+  .unit-gallery__thumbs { display: none; }
+  /* Dots float over the photo instead. */
+  .unit-gallery__main + .swipe-dots:has(+ .unit-gallery__thumbs) {
+    display: flex;
+    position: absolute;
+    left: 50%;
+    bottom: var(--space-2);
+    transform: translateX(-50%);
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-pill);
+    background: var(--glass-dark-bg);
+    backdrop-filter: blur(var(--blur-sm));
+    -webkit-backdrop-filter: blur(var(--blur-sm));
+  }
+  .unit-gallery__main + .swipe-dots:has(+ .unit-gallery__thumbs)[hidden] { display: none; }
+  .unit-gallery .swipe-dots__dot::before { background: rgba(255, 255, 255, 0.55); }
+  .unit-gallery .swipe-dots__dot[aria-current="true"]::before { background: #fff; }
+}
+
+/* ---- Bottom page-actions bar ----------------------------------------------------- */
+.mobile-actions { display: none; }
+
+@media (max-width: 900px) {
+  .mobile-actions:not([hidden]) {
+    position: fixed;
+    z-index: var(--z-dock);
+    left: var(--space-3);
+    right: var(--space-3);
+    bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    margin-inline: auto;
+    max-width: 520px;
+    border-radius: var(--radius-pill);
+    background: var(--glass-bg-strong);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--shadow-lg), inset 0 1px 0 var(--glass-highlight);
+    backdrop-filter: blur(var(--blur-lg)) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(var(--blur-lg)) saturate(var(--glass-saturate));
+    animation: mobile-actions-in var(--dur-slow) var(--ease-sheet) both;
+  }
+  .mobile-actions__btn {
+    height: 44px;
+    padding: 0 var(--space-4);
+    border-radius: var(--radius-pill);
+    white-space: nowrap;
+  }
+  .mobile-actions__btn--primary { flex: 1 1 auto; justify-content: center; }
+  .mobile-actions__btn--icon { width: 44px; padding: 0; justify-content: center; flex: none; }
+  .mobile-actions__btn--icon .mobile-actions__label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .mobile-actions__btn:active { transform: scale(0.97); }
+
+  /* Keep the end of every page clear of the bar, and toasts above it. */
+  html[data-mobile-actions] .view { padding-bottom: calc(var(--space-16) + 72px + env(safe-area-inset-bottom, 0px)); }
+  html[data-mobile-actions] .toast-region { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+}
+
+@keyframes mobile-actions-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-actions:not([hidden]) { animation: none; }
+  .swipe-dots__dot::before { transition: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .mobile-actions:not([hidden]) { background: var(--glass-bg-solid); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+/* ---- Phones: overflow and spacing ------------------------------------------------ */
+@media (max-width: 600px) {
+  /* Long segmented filters scroll sideways instead of widening the page. */
+  .toolbar { min-width: 0; }
+  .toolbar .segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  .toolbar .segmented::-webkit-scrollbar { display: none; }
+  .segmented__option { flex: none; }
+
+  .view { overflow-x: clip; }
+}
+
+/* ---- Touch: comfortable targets (≈ 40–44px) -------------------------------------- */
+@media (pointer: coarse) {
+  .icon-btn--sm { width: 40px; height: 40px; }
+  .segmented__option { height: 38px; }
+  .segmented--sm .segmented__option { height: 34px; }
+  .btn--sm { min-height: 38px; }
+  .swipe-dots__dot { width: 24px; height: 28px; }
+}
+
+/* ---- Overview on phones ----------------------------------------------------------- */
+@media (max-width: 600px) {
+  /* The five KPI tiles stack taller than the default hero. */
+  .app[data-hero="full"] { --hero-h: 1190px; }
+
+  /* Row height follows the card in view (data-swipe-fit). */
+  [data-swipe-fit] {
+    overflow-y: hidden;
+    transition: height var(--dur-base) var(--ease-out);
+  }
+
+  /* Portfolio header: filter scrolls sideways, "View all" stays on its own line end. */
+  .section__head:has([data-category]) { flex-wrap: wrap; }
+  .section__head:has([data-category]) > .row { width: 100%; justify-content: space-between; min-width: 0; }
+  .section__head [aria-label="Filter properties"] {
+    min-width: 0; max-width: calc(100% - 90px); overflow-x: auto; scrollbar-width: none;
+  }
+  .section__head [aria-label="Filter properties"]::-webkit-scrollbar { display: none; }
+  .section__head:has([data-category]) .card-link { white-space: nowrap; }
+}
+@media (max-width: 600px) and (prefers-reduced-motion: reduce) {
+  [data-swipe-fit] { transition: none; }
+}

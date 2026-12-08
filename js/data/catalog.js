@@ -1,0 +1,124 @@
+/**
+ * Reference vocabularies shared by the demo data, the service layer and the
+ * forms. Changing a label here changes it everywhere.
+ *
+ * In the Supabase phase these become Postgres enums or lookup tables
+ * (see database/schema.sql).
+ */
+
+export const PROPERTY_TYPES = {
+  house: { label: 'Standalone house', category: 'residential', defaultUnit: 'house' },
+  apartments: { label: 'Apartment complex', category: 'residential', defaultUnit: 'apartment' },
+  commercial: { label: 'Commercial building', category: 'commercial', defaultUnit: 'office' },
+  rooms: { label: 'Rooms for rent', category: 'rooms', defaultUnit: 'room' },
+  townhouses: { label: 'Townhouse estate', category: 'residential', defaultUnit: 'house' },
+  mixed: { label: 'Mixed-use building', category: 'commercial', defaultUnit: 'apartment' },
+};
+
+export const PROPERTY_CATEGORIES = {
+  residential: 'Residential',
+  commercial: 'Commercial',
+  rooms: 'Rooms',
+};
+
+/** Rentable spaces. "Category" groups them for reporting. */
+export const UNIT_TYPES = {
+  apartment: { label: 'Apartment', plural: 'Apartments', category: 'residential' },
+  room: { label: 'Room', plural: 'Rooms', category: 'residential' },
+  selfContained: { label: 'Self-contained room', plural: 'Self-contained rooms', category: 'residential' },
+  chamberHall: { label: 'Chamber & hall', plural: 'Chamber & halls', category: 'residential' },
+  house: { label: 'House', plural: 'Houses', category: 'residential' },
+  office: { label: 'Office', plural: 'Offices', category: 'commercial' },
+  shop: { label: 'Shop', plural: 'Shops', category: 'commercial' },
+  storage: { label: 'Storage', plural: 'Storage units', category: 'commercial' },
+};
+
+/** Rent is stored per period. `months` lets us normalise to a monthly figure. */
+export const RENT_FREQUENCIES = {
+  monthly: { label: 'Monthly', per: 'month', months: 1 },
+  quarterly: { label: 'Quarterly', per: 'quarter', months: 3 },
+  biannual: { label: 'Every 6 months', per: '6 months', months: 6 },
+  annual: { label: 'Yearly', per: 'year', months: 12 },
+};
+
+/** Occupancy states a user may set directly. "Occupied" comes from a lease. */
+export const SETTABLE_UNIT_STATUSES = ['vacant', 'reserved', 'maintenance'];
+
+export const FURNISHING = {
+  unfurnished: 'Unfurnished',
+  semi: 'Semi-furnished',
+  furnished: 'Furnished',
+};
+
+export const OWNERSHIP_TYPES = {
+  company: 'Owned by the company',
+  landlord: 'Managed for a landlord',
+  joint: 'Joint venture',
+};
+
+export const PROPERTY_AMENITIES = [
+  '24h security', 'Standby generator', 'Borehole', 'Water storage tank', 'Parking',
+  'CCTV', 'Swimming pool', 'Gym', 'Lift', 'Gated compound', 'Solar backup', 'Fibre internet',
+];
+
+export const UNIT_AMENITIES = [
+  'Air conditioning', 'En-suite bathroom', 'Fitted kitchen', 'Balcony', 'Wardrobe',
+  'Water heater', 'Prepaid meter', 'Dedicated parking', 'Wi-Fi ready', 'Ceiling fan', 'Store room',
+];
+
+export const REGIONS = [
+  'Greater Accra', 'Ashanti', 'Western', 'Central', 'Eastern', 'Volta', 'Northern', 'Bono',
+  'Bono East', 'Ahafo', 'Upper East', 'Upper West', 'Oti', 'Savannah', 'North East', 'Western North',
+];
+
+export const DOCUMENT_CATEGORIES = ['Title & land', 'Legal', 'Compliance', 'Insurance', 'Plans & drawings', 'Lease template', 'Other'];
+
+/**
+ * Photo library (Pexels, free licence; see assets/images/CREDITS.md).
+ * Users can also attach their own photo; it is resized in the browser.
+ */
+export const PHOTO_LIBRARY = {
+  property: [
+    { id: 'cantonments-court', src: 'assets/images/properties/cantonments-court.jpg', label: 'Apartment block with balconies' },
+    { id: 'oxford-street-plaza', src: 'assets/images/properties/oxford-street-plaza.jpg', label: 'Glass office building' },
+    { id: 'east-legon-residence', src: 'assets/images/properties/east-legon-residence.jpg', label: 'Modern residence at dusk' },
+    { id: 'airport-residential-villa', src: 'assets/images/properties/airport-residential-villa.jpg', label: 'Villa with palms' },
+    { id: 'ahodwo-gardens', src: 'assets/images/properties/ahodwo-gardens.jpg', label: 'Brick townhouses' },
+    { id: 'harbour-view-house', src: 'assets/images/properties/harbour-view-house.jpg', label: 'Low-rise block' },
+    { id: 'community-25-homes', src: 'assets/images/properties/community-25-homes.jpg', label: 'Contemporary family home' },
+    { id: 'abura-student-hostel', src: 'assets/images/properties/abura-student-hostel.jpg', label: 'Residence with balconies' },
+  ],
+  unit: [
+    { id: 'bedroom-bright', src: 'assets/images/interiors/bedroom-bright.jpg', label: 'Bright bedroom' },
+    { id: 'bedroom-warm', src: 'assets/images/interiors/bedroom-warm.jpg', label: 'Warm bedroom' },
+    { id: 'living-grey', src: 'assets/images/interiors/living-grey.jpg', label: 'Living room' },
+    { id: 'living-studio', src: 'assets/images/interiors/living-studio.jpg', label: 'Studio living area' },
+    { id: 'living-luxury', src: 'assets/images/interiors/living-luxury.jpg', label: 'Large lounge' },
+    { id: 'room-plain', src: 'assets/images/interiors/room-plain.jpg', label: 'Plain room' },
+    { id: 'office-open', src: 'assets/images/interiors/office-open.jpg', label: 'Open-plan office shell' },
+    { id: 'office-desks', src: 'assets/images/interiors/office-desks.jpg', label: 'Fitted office' },
+  ],
+};
+
+/** Default photos per type, so new records never look broken. */
+export const DEFAULT_PROPERTY_PHOTO = {
+  house: PHOTO_LIBRARY.property[3].src,
+  apartments: PHOTO_LIBRARY.property[0].src,
+  commercial: PHOTO_LIBRARY.property[1].src,
+  rooms: PHOTO_LIBRARY.property[7].src,
+  townhouses: PHOTO_LIBRARY.property[4].src,
+  mixed: PHOTO_LIBRARY.property[5].src,
+};
+
+export const DEFAULT_UNIT_PHOTOS = {
+  apartment: ['living-grey', 'bedroom-bright'],
+  room: ['bedroom-warm'],
+  selfContained: ['bedroom-bright'],
+  chamberHall: ['living-studio', 'bedroom-warm'],
+  house: ['living-luxury', 'bedroom-bright'],
+  office: ['office-open', 'office-desks'],
+  shop: ['room-plain'],
+  storage: ['room-plain'],
+};
+
+export const unitPhoto = (id) => PHOTO_LIBRARY.unit.find((p) => p.id === id)?.src;

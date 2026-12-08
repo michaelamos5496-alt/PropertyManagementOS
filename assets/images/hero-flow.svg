@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <!-- EstateOS hero artwork — fluid glass forms in muted sage-teal with a warm amber glow. -->
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2A4F4B"/>
+      <stop offset="0.42" stop-color="#3B6B66"/>
+      <stop offset="0.75" stop-color="#6E9A90"/>
+      <stop offset="1" stop-color="#A9C7BC"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="0" y1="0" x2="1" y2="0.6">
+      <stop offset="0" stop-color="#E6F2ED" stop-opacity="0"/>
+      <stop offset="0.45" stop-color="#E6F2ED" stop-opacity="0.55"/>
+      <stop offset="0.7" stop-color="#CFE5DC" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#B9D6CB" stop-opacity="0.05"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#1B3835"/>
+      <stop offset="0.6" stop-color="#2F5A55"/>
+      <stop offset="1" stop-color="#4C807A" stop-opacity="0.2"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8FC0B3" stop-opacity="0.0"/>
+      <stop offset="0.5" stop-color="#9FCBBE" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#5E928A" stop-opacity="0.1"/>
+    </linearGradient>
+    <radialGradient id="amber" cx="0.5" cy="0.55" r="0.5">
+      <stop offset="0" stop-color="#F4C489"/>
+      <stop offset="0.45" stop-color="#DC9654"/>
+      <stop offset="0.8" stop-color="#B86E37" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#9A5A2D" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="amberCore" cx="0.45" cy="0.4" r="0.6">
+      <stop offset="0" stop-color="#FBE0B8" stop-opacity="0.95"/>
+      <stop offset="0.5" stop-color="#E9AA67" stop-opacity="0.7"/>
+      <stop offset="1" stop-color="#C77A3C" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blur-lg" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="46"/></filter>
+    <filter id="blur-md" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="20"/></filter>
+    <filter id="blur-sm" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="blur-xs"><feGaussianBlur stdDeviation="1.4"/></filter>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.05 0"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="900" fill="url(#base)"/>
+
+  <!-- Soft light pooling top right -->
+  <ellipse cx="1360" cy="120" rx="520" ry="300" fill="url(#glow)" filter="url(#blur-lg)"/>
+
+  <!-- Large luminous sweep from the top centre down and across -->
+  <path d="M760 -40 C 860 180, 720 400, 930 560 C 1110 700, 1360 600, 1640 660 L1640 -40 Z" fill="url(#sweep)" filter="url(#blur-md)"/>
+  <path d="M1010 -40 C 960 170, 1080 340, 1270 410 C 1420 465, 1540 390, 1640 300 L1640 -40 Z" fill="#DDEEE8" opacity="0.32" filter="url(#blur-md)"/>
+
+  <!-- Deep folds on the left for depth (and title contrast) -->
+  <path d="M-40 -40 L 700 -40 C 600 140, 640 300, 520 420 C 380 560, 140 520, -40 600 Z" fill="#1F3E3B" opacity="0.55" filter="url(#blur-lg)"/>
+  <path d="M-40 560 C 240 450, 430 650, 700 610 C 900 580, 990 760, 1120 940 L-40 940 Z" fill="url(#fold)" opacity="0.8" filter="url(#blur-md)"/>
+
+  <!-- Glass ribbon crossing the middle -->
+  <path d="M420 -40 C 520 220, 470 420, 640 560 C 790 680, 980 650, 1080 760 C 1150 840, 1160 900, 1170 940 L1260 940 C 1240 860, 1200 780, 1110 700 C 990 600, 820 620, 700 520 C 560 400, 600 200, 520 -40 Z" fill="url(#ribbon)" filter="url(#blur-sm)"/>
+
+  <!-- Amber glow rising from the bottom centre -->
+  <ellipse cx="930" cy="900" rx="380" ry="230" fill="url(#amber)" filter="url(#blur-md)"/>
+  <path d="M650 940 C 700 790, 860 720, 1000 735 C 1130 750, 1200 840, 1215 940 Z" fill="url(#amberCore)" filter="url(#blur-sm)"/>
+  <path d="M700 940 C 760 820, 880 775, 990 785 C 1090 795, 1150 860, 1160 940" fill="none" stroke="#FFE7C7" stroke-opacity="0.55" stroke-width="2" filter="url(#blur-xs)"/>
+
+  <!-- Fine highlight strokes, like light catching glass edges -->
+  <g fill="none" stroke="#FFFFFF" stroke-linecap="round" filter="url(#blur-xs)">
+    <path d="M770 -20 C 860 220, 730 420, 950 575 C 1120 690, 1330 630, 1620 690" stroke-opacity="0.42" stroke-width="2"/>
+    <path d="M805 -20 C 900 210, 780 420, 985 560 C 1150 670, 1340 610, 1620 650" stroke-opacity="0.18" stroke-width="1.4"/>
+    <path d="M1040 -20 C 1000 160, 1100 320, 1270 390 C 1420 450, 1530 380, 1620 300" stroke-opacity="0.3" stroke-width="1.6"/>
+    <path d="M470 -20 C 560 230, 500 420, 670 560 C 820 680, 1000 650, 1110 760" stroke-opacity="0.22" stroke-width="1.4"/>
+  </g>
+
+  <rect width="1600" height="900" filter="url(#grain)" opacity="0.6"/>
+</svg>

@@ -1,0 +1,133 @@
+/**
+ * Settings — organisation profile, interface preferences, and the honest
+ * state of data and integrations in Phase 1.
+ */
+
+import { html, delegate, createCleanup } from '../utils/dom.js';
+import { number, timeAgo } from '../utils/format.js';
+import * as repo from '../services/repository.js';
+import { store } from '../utils/store.js';
+import { config } from '../config.js';
+import { icon } from '../components/icons.js';
+import { badge } from '../components/ui.js';
+import { toast } from '../components/toast.js';
+import { confirmDialog } from '../components/modal.js';
+
+export default async function settingsPage(ctx) {
+  const { orgId, session } = ctx;
+  const org = session.organisations.find((o) => o.id === orgId);
+  const prefs = store.get();
+  const data = await repo.getDataStatus();
+  const kb = Math.round(data.bytes / 1024);
+
+  const toggle = (name, checked, label) => html`
+    <label class="switch">
+      <input type="checkbox" role="switch" data-pref="${name}" ${checked ? 'checked' : ''} aria-label="${label}">
+      <span class="switch__track"></span><span class="switch__thumb"></span>
+    </label>`;
+
+  return {
+    title: 'Settings',
+    breadcrumbs: [{ label: 'Overview', href: '#/' }, { label: 'Settings' }],
+    html: html`
+      <section class="page-head">
+        <div>
+          <p class="page-head__meta">${org?.name} · ${org?.role}</p>
+          <h1 class="display page-head__title">Settings</h1>
+        </div>
+      </section>
+
+      <div class="settings-layout">
+        <nav class="settings-nav" aria-label="Settings sections">
+          <a class="nav-link" href="#settings-org" data-scroll="settings-org">${icon('building', 18)} Organisation</a>
+          <a class="nav-link" href="#settings-prefs" data-scroll="settings-prefs">${icon('sliders', 18)} Preferences</a>
+          <a class="nav-link" href="#settings-data" data-scroll="settings-data">${icon('database', 18)} Data &amp; integrations</a>
+          <a class="nav-link" href="#settings-about" data-scroll="settings-about">${icon('info', 18)} About</a>
+        </nav>
+
+        <div class="stack gap-4">
+          <article class="card" id="settings-org">
+            <div class="card__head"><h2 class="card__title">Organisation</h2>${badge(`${org?.plan} plan`, 'accent')}</div>
+            <dl class="kv">
+              <dt>Name</dt><dd>${org?.name}</dd>
+              <dt>Head office</dt><dd>${org?.city}, Ghana</dd>
+              <dt>Currency</dt><dd>Ghana cedi (GHS, GH₵)</dd>
+              <dt>Your role</dt><dd>${org?.role}</dd>
+              <dt>Signed in as</dt><dd>${session.user.name} · ${session.user.email}</dd>
+            </dl>
+            <div class="notice" style="margin-top:20px">${icon('info', 16)}<span>Editing organisation details and inviting team members will be available once accounts are backed by Supabase Auth.</span></div>
+          </article>
+
+          <article class="card" id="settings-prefs">
+            <div class="card__head"><h2 class="card__title">Preferences</h2></div>
+            <div class="setting-row">
+              <div><div class="setting-row__title">Collapse the sidebar</div><div class="setting-row__text">Show icons only to give the workspace more room. Shortcut: [</div></div>
+              ${toggle('sidebarCollapsed', prefs.sidebarCollapsed, 'Collapse the sidebar')}
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-row__title">Motion and transparency</div><div class="setting-row__text">EstateOS follows your system settings for reduced motion, reduced transparency and increased contrast.</div></div>
+              ${badge('Follows system', '')}
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-row__title">Clear saved interface preferences</div><div class="setting-row__text">Resets the sidebar, selected organisation and read notifications stored in this browser.</div></div>
+              <button class="btn btn--secondary btn--sm" type="button" data-action="clear-prefs">Clear</button>
+            </div>
+          </article>
+
+          <article class="card" id="settings-data">
+            <div class="card__head"><h2 class="card__title">Data &amp; integrations</h2></div>
+            <div class="setting-row">
+              <div><div class="setting-row__title">Data source</div><div class="setting-row__text">Fictional demonstration data, saved in this browser’s local storage (${number(kb)} KB${data.savedAt ? `, last saved ${timeAgo(data.savedAt)}` : ''}). Properties, buildings, floors, rooms, payments and requests you add survive a refresh, but stay on this device only and are not backed up or shared.</div>${data.lastError ? html`<div class="notice notice--warning" style="margin-top:10px">${icon('alert', 16)}<span>${data.lastError}</span></div>` : ''}</div>
+              ${badge(data.lastError ? 'Not saving' : 'Demonstration data', 'warning')}
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-row__title">Supabase</div><div class="setting-row__text">Database, authentication and file storage. The repository layer is ready for a Supabase adapter; no connection is configured.</div></div>
+              ${badge(config.supabase.url ? 'Configured' : 'Not connected', config.supabase.url ? 'success' : '')}
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-row__title">Reset demonstration data</div><div class="setting-row__text">Discard everything you have added or changed in this browser and regenerate the sample portfolio.</div></div>
+              <button class="btn btn--secondary btn--sm" type="button" data-action="reset-data">${icon('refresh', 14)} Reset</button>
+            </div>
+          </article>
+
+          <article class="card" id="settings-about">
+            <div class="card__head"><h2 class="card__title">About</h2></div>
+            <dl class="kv">
+              <dt>Product</dt><dd>${config.appName}</dd>
+              <dt>Version</dt><dd class="num">${config.version}</dd>
+              <dt>Release</dt><dd>${config.phase}</dd>
+              <dt>Built with</dt><dd>HTML, CSS and JavaScript modules. No frameworks.</dd>
+            </dl>
+          </article>
+        </div>
+      </div>`,
+    mount(root) {
+      const cleanup = createCleanup();
+      cleanup.add(delegate(root, 'change', '[data-pref]', (_e, el) => {
+        store.set({ [el.dataset.pref]: el.checked });
+        toast({ title: 'Preference saved', text: 'Stored in this browser.', tone: 'success', duration: 2200 });
+      }));
+      cleanup.add(delegate(root, 'click', '[data-scroll]', (event, el) => {
+        event.preventDefault(); // keep the hash route intact
+        document.getElementById(el.dataset.scroll)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }));
+      cleanup.add(delegate(root, 'click', '[data-action]', async (_e, el) => {
+        if (el.dataset.action === 'reset-data') {
+          const ok = await confirmDialog({ title: 'Reset demonstration data?', text: 'Every property, building, floor, room, payment and request you added or changed in this browser will be discarded. This cannot be undone.', confirmLabel: 'Reset data', tone: 'danger' });
+          if (ok) {
+            await repo.resetDemoData();
+            window.location.reload();
+          }
+        }
+        if (el.dataset.action === 'clear-prefs') {
+          const ok = await confirmDialog({ title: 'Clear saved preferences?', text: 'The page will reload with default interface settings.', confirmLabel: 'Clear and reload' });
+          if (ok) {
+            localStorage.removeItem('estateos.ui.v1');
+            window.location.reload();
+          }
+        }
+      }));
+      return cleanup.run;
+    },
+  };
+}

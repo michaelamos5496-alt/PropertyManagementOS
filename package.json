@@ -1,0 +1,15 @@
+{
+  "name": "estate-os",
+  "version": "0.2.0",
+  "private": true,
+  "description": "EstateOS — property management and operations platform (Phase 1: foundation & design system).",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "dev": "node scripts/serve.mjs",
+    "check": "node --check js/app.js && for f in $(find js scripts -name '*.js' -o -name '*.mjs'); do node --check \"$f\" || exit 1; done && echo 'Syntax OK'"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

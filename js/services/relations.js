@@ -1,0 +1,116 @@
+/**
+ * Relationship helpers shared by the service modules: look up a record's
+ * parents and derive display fields (labels, placement, stats).
+ *
+ * With Supabase these become joins / views; the returned shapes stay the same.
+ */
+
+import { db, byId, isLive } from './demoDatabase.js';
+import { PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, OWNERSHIP_TYPES, FURNISHING } from '../data/catalog.js';
+import { occupancyOf, outstandingOf, monthlyRentOf } from './metrics.js';
+
+export const DIRECT_PLACEMENT = 'Directly under property';
+
+/* ---- Scoped lists (live = not archived) --------------------------------- */
+
+export const activePropertiesOf = (orgId) => db.properties.filter((p) => p.organisationId === orgId && isLive(p));
+export const liveBuildingsOf = (propertyId) => db.buildings.filter((b) => b.propertyId === propertyId && isLive(b));
+export const liveFloorsOf = (buildingId) => db.floors.filter((f) => f.buildingId === buildingId && isLive(f)).sort((a, b) => b.level - a.level);
+export const liveUnitsOf = (propertyId) => db.units.filter((u) => u.propertyId === propertyId && isLive(u));
+export const ofOrg = (list, orgId) => list.filter((item) => item.organisationId === orgId);
+
+/** Live units across an organisation's active properties. */
+export function liveUnitsOfOrg(orgId) {
+  const ids = new Set(activePropertiesOf(orgId).map((p) => p.id));
+  return db.units.filter((u) => ids.has(u.propertyId) && isLive(u));
+}
+
+/* ---- Placement ---------------------------------------------------------- */
+
+export function placementOf(unit) {
+  const building = unit.buildingId ? byId(db.buildings, unit.buildingId) : null;
+  const floor = unit.floorId ? byId(db.floors, unit.floorId) : null;
+  return {
+    buildingName: building?.name || null,
+    floorName: floor?.name || null,
+    placement: building ? `${building.name} · ${floor?.name || 'No floor'}` : DIRECT_PLACEMENT,
+  };
+}
+
+export function unitContext(unitId) {
+  const unit = byId(db.units, unitId);
+  if (!unit) return {};
+  return { unitLabel: unit.label, unitType: unit.type, ...placementOf(unit) };
+}
+
+/** Add property, tenant and unit names to any record carrying those ids. */
+export function enrich(record) {
+  const property = byId(db.properties, record.propertyId);
+  const tenant = record.tenantId ? byId(db.tenants, record.tenantId) : null;
+  return {
+    ...record,
+    propertyName: property?.name,
+    propertyCity: property?.city,
+    tenantName: tenant?.name,
+    ...(record.unitId ? unitContext(record.unitId) : {}),
+  };
+}
+
+/* ---- Units -------------------------------------------------------------- */
+
+export function describeUnit(unit) {
+  const type = UNIT_TYPES[unit.type] || { label: unit.type, category: 'residential' };
+  const frequency = RENT_FREQUENCIES[unit.rentFrequency] || RENT_FREQUENCIES.monthly;
+  return {
+    ...unit,
+    ...placementOf(unit),
+    typeLabel: type.label,
+    category: type.category,
+    frequencyLabel: frequency.label,
+    rentPer: frequency.per,
+    monthlyRent: monthlyRentOf(unit),
+    furnishingLabel: FURNISHING[unit.furnishing] || null,
+    archived: Boolean(unit.archivedAt),
+    tenantName: unit.tenantId ? byId(db.tenants, unit.tenantId)?.name || null : null,
+  };
+}
+
+/* ---- Properties --------------------------------------------------------- */
+
+export function propertyStats(property, now = new Date()) {
+  const units = liveUnitsOf(property.id);
+  const buildings = liveBuildingsOf(property.id);
+  const leases = db.leases.filter((l) => l.propertyId === property.id);
+  const charges = db.charges.filter((c) => c.propertyId === property.id);
+  const occupancy = occupancyOf(units);
+  const { outstanding, overdue } = outstandingOf(charges, now);
+  return {
+    buildings: buildings.length,
+    floors: buildings.reduce((n, b) => n + liveFloorsOf(b.id).length, 0),
+    directUnits: units.filter((u) => !u.buildingId).length,
+    units: occupancy.total,
+    occupied: occupancy.occupied,
+    vacant: occupancy.vacant,
+    reserved: occupancy.reserved,
+    maintenance: occupancy.maintenance,
+    occupancyRate: occupancy.rate,
+    rentRoll: leases.reduce((sum, l) => sum + l.rent, 0),
+    potentialRent: units.reduce((sum, u) => sum + monthlyRentOf(u), 0),
+    outstanding,
+    overdue,
+    openMaintenance: db.maintenance.filter((m) => m.propertyId === property.id && m.status !== 'resolved').length,
+  };
+}
+
+export function describeProperty(property) {
+  const type = PROPERTY_TYPES[property.type] || { label: property.type, category: 'residential' };
+  return {
+    ...property,
+    typeLabel: type.label,
+    category: type.category,
+    location: [property.area, property.city].filter(Boolean).join(', '),
+    ownershipLabel: OWNERSHIP_TYPES[property.ownershipType] || OWNERSHIP_TYPES.company,
+    archived: Boolean(property.archivedAt),
+    stats: propertyStats(property),
+  };
+}

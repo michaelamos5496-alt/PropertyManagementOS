@@ -1,0 +1,835 @@
+/**
+ * Property workspace — everything about one property:
+ * overview, details, structure (buildings → floors → rooms/units, with
+ * create / edit / move / archive), units, tenants, leases, rent & payments,
+ * documents, activity and maintenance.
+ *
+ * Tabs and filters live in the URL query (?tab=structure&archived=1), so the
+ * workspace survives refreshes and data changes without losing its place.
+ */
+
+import { html, mount, $, $$, delegate, createCleanup } from '../utils/dom.js';
+import { money, number, percent, date, dateShort, monthYear, timeAgo, pluralize } from '../utils/format.js';
+import * as repo from '../services/repository.js';
+import { icon } from '../components/icons.js';
+import {
+  avatar, badge, meter, emptyState, cardHead, statusBadge, priorityTag,
+  UNIT_STATUS, LEASE_STATUS, CHARGE_STATUS, MAINTENANCE_STATUS, ACTIVITY_ICONS,
+} from '../components/ui.js';
+import { confirmDialog } from '../components/modal.js';
+import { toast } from '../components/toast.js';
+import { openActionMenu } from '../components/actionMenu.js';
+import {
+  openBuildingForm, openFloorForm, openUnitForm, openDocumentForm, archiveWithConfirm, restoreArchived,
+} from '../components/structureForms.js';
+
+const TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'details', label: 'Details' },
+  { id: 'structure', label: 'Structure' },
+  { id: 'units', label: 'Rooms & units' },
+  { id: 'tenants', label: 'Tenants' },
+  { id: 'leases', label: 'Leases' },
+  { id: 'payments', label: 'Rent & payments' },
+  { id: 'documents', label: 'Documents' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'maintenance', label: 'Maintenance' },
+];
+
+const UNIT_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'occupied', label: 'Occupied' },
+  { id: 'vacant', label: 'Vacant' },
+  { id: 'reserved', label: 'Reserved' },
+  { id: 'maintenance', label: 'Under maintenance' },
+];
+
+const ACTIVITY_FILTERS = [
+  { id: 'all', label: 'All', types: null },
+  { id: 'structure', label: 'Property & structure', types: ['property', 'structure', 'unit', 'archive', 'document'] },
+  { id: 'money', label: 'Rent & leases', types: ['payment', 'lease'] },
+  { id: 'maintenance', label: 'Maintenance', types: ['maintenance', 'resolved', 'inspection'] },
+];
+
+const unitHref = (p, u) => `#/properties/${p.id}/units/${u.id}`;
+const unitSpec = (u) => [
+  u.bedrooms && !['room', 'selfContained'].includes(u.type) ? `${u.bedrooms} bed` : '',
+  u.sizeSqm ? `${u.sizeSqm} m²` : '',
+].filter(Boolean).join(' · ');
+
+const menuButton = (attr, id, label) => html`<button class="icon-btn icon-btn--bare icon-btn--sm" type="button" ${attr}="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="${label}">${icon('more', 18)}</button>`;
+
+/* ---------------------------------------------------------------------- */
+/* Overview & details                                                      */
+/* ---------------------------------------------------------------------- */
+
+function activityItem(a) {
+  const [iconName, tone] = ACTIVITY_ICONS[a.type] || ['info', 'info'];
+  return html`
+    <div class="list-row">
+      <span class="list-row__icon list-row__icon--${tone}">${icon(iconName, 16)}</span>
+      <span class="list-row__body">
+        <span class="list-row__title" style="display:block">${a.title}</span>
+        <span class="list-row__sub" style="display:block">${a.detail}${a.actor ? ` · ${a.actor}` : ''}</span>
+      </span>
+      <span class="list-row__end">
+        ${a.amount ? html`<span class="text-success" style="display:block">+${money(a.amount)}</span>` : ''}
+        <span class="meta" title="${date(a.at)}">${timeAgo(a.at)}</span>
+      </span>
+    </div>`;
+}
+
+function overviewTab(p) {
+  const open = p.maintenance.filter((m) => m.status !== 'resolved');
+  return html`
+    <div class="grid grid--2">
+      <article class="card">
+        ${cardHead('At a glance', html`<button class="btn btn--ghost btn--sm" type="button" data-tab-link="details">All details ${icon('arrowRight', 14)}</button>`)}
+        ${p.description ? html`<p class="muted" style="margin-bottom:16px">${p.description}</p>` : ''}
+        <dl class="kv">
+          <dt>Address</dt><dd>${p.address}, ${p.area}</dd>
+          <dt>City &amp; region</dt><dd>${p.city}, ${p.region} Region</dd>
+          ${p.gps ? html`<dt>Digital address</dt><dd class="num">${p.gps}</dd>` : ''}
+          <dt>Property type</dt><dd>${p.typeLabel}</dd>
+          <dt>Owner</dt><dd>${p.owner}</dd>
+          <dt>Property manager</dt><dd>${p.manager}</dd>
+        </dl>
+      </article>
+
+      <article class="card">
+        ${cardHead('Buildings', html`<button class="btn btn--ghost btn--sm" type="button" data-tab-link="structure">Manage structure ${icon('arrowRight', 14)}</button>`)}
+        ${p.buildings.length || p.directUnits.length ? html`
+          <div class="list">
+            ${p.buildings.map((b) => html`
+              <button class="list-row" type="button" data-tab-link="structure">
+                <span class="building__icon">${icon('building', 18)}</span>
+                <span class="list-row__body">
+                  <span class="list-row__title" style="display:block">${b.name}</span>
+                  <span class="list-row__sub" style="display:block">${pluralize(b.floors.length, 'floor')} · ${pluralize(b.occupancy.total, 'unit')} · ${b.occupancy.vacant} vacant</span>
+                  <span style="display:block;margin-top:8px">${meter(b.occupancy.rate, { label: `${b.name} occupancy` })}</span>
+                </span>
+                <span class="list-row__end num">${percent(b.occupancy.rate, 0)}</span>
+              </button>`)}
+            ${p.directUnits.length ? html`
+              <button class="list-row" type="button" data-tab-link="structure">
+                <span class="building__icon">${icon('door', 18)}</span>
+                <span class="list-row__body">
+                  <span class="list-row__title" style="display:block">Directly under the property</span>
+                  <span class="list-row__sub" style="display:block">${pluralize(p.directUnits.length, 'room or unit', 'rooms or units')} without a building</span>
+                </span>
+              </button>` : ''}
+          </div>` : emptyState({ iconName: 'layers', title: 'No structure yet', text: 'Add a building with floors, or add rooms directly under the property.', action: html`<button class="btn btn--secondary btn--sm" type="button" data-tab-link="structure">Set up structure</button>` })}
+      </article>
+
+      <article class="card">
+        ${cardHead('Open maintenance', p.archived ? '' : html`<button class="btn btn--ghost btn--sm" type="button" data-action="log-maintenance">${icon('plus', 14)} Log issue</button>`)}
+        ${open.length ? html`<div class="list">${open.slice(0, 4).map(maintenanceRow)}</div>`
+          : emptyState({ iconName: 'checkCircle', title: 'Nothing outstanding', text: 'No open maintenance requests for this property.' })}
+      </article>
+
+      <article class="card">
+        ${cardHead('Recent activity', html`<button class="btn btn--ghost btn--sm" type="button" data-tab-link="activity">Full history ${icon('arrowRight', 14)}</button>`)}
+        ${p.activity.length ? html`<div class="list">${p.activity.slice(0, 5).map(activityItem)}</div>` : emptyState({ iconName: 'clock', title: 'No activity yet' })}
+      </article>
+    </div>`;
+}
+
+function detailsTab(p) {
+  const kv = (rows) => html`<dl class="kv">${rows.filter(Boolean).map(([k, v]) => html`<dt>${k}</dt><dd>${v === null || v === undefined || v === '' ? html`<span class="subtle">Not recorded</span>` : v}</dd>`)}</dl>`;
+  const edit = p.archived ? '' : html`<button class="btn btn--ghost btn--sm" type="button" data-action="edit-property">${icon('edit', 14)} Edit</button>`;
+  return html`
+    <div class="grid grid--2" style="align-items:start">
+      <article class="card">
+        ${cardHead('Property', edit)}
+        ${kv([
+          ['Name', p.name],
+          ['Code', html`<span class="num">${p.code}</span>`],
+          ['Type', `${p.typeLabel} · ${p.category}`],
+          ['Description', p.description],
+          ['Added', date(p.createdAt)],
+          p.updatedAt && p.updatedAt !== p.createdAt ? ['Last updated', date(p.updatedAt)] : null,
+        ])}
+      </article>
+      <article class="card">
+        ${cardHead('Location', edit)}
+        ${kv([
+          ['Street address', p.address],
+          ['Area', p.area],
+          ['City / town', p.city],
+          ['Region', `${p.region} Region`],
+          ['Digital address', p.gps ? html`<span class="num">${p.gps}</span>` : ''],
+        ])}
+      </article>
+      <article class="card">
+        ${cardHead('Specifications', edit)}
+        ${kv([
+          ['Year built', p.yearBuilt ? html`<span class="num">${p.yearBuilt}</span>` : ''],
+          ['Land size', p.landSizeAcres ? html`<span class="num">${p.landSizeAcres} acres</span>` : ''],
+          ['Parking spaces', p.parkingSpaces ?? ''],
+          ['Structure', `${pluralize(p.stats.buildings, 'building')} · ${pluralize(p.stats.floors, 'floor')} · ${pluralize(p.stats.units, 'unit')}`],
+          ['Amenities', p.amenities.length ? html`<span class="row gap-2" style="flex-wrap:wrap">${p.amenities.map((a) => badge(a, 'accent'))}</span>` : ''],
+        ])}
+      </article>
+      <article class="card">
+        ${cardHead('Ownership & management', edit)}
+        ${kv([
+          ['Ownership', p.ownershipLabel],
+          ['Owner', p.owner],
+          ['Owner phone', p.ownerPhone ? html`<span class="num">${p.ownerPhone}</span>` : ''],
+          ['Owner email', p.ownerEmail],
+          p.ownershipType !== 'company' ? ['Management fee', p.managementFeePct !== null ? `${p.managementFeePct}% of rent collected` : ''] : null,
+          ['Property manager', p.manager],
+        ])}
+      </article>
+      <article class="card card--danger-zone">
+        ${cardHead(p.archived ? 'Archived' : 'Archive')}
+        <p class="muted" style="margin-bottom:16px">${p.archived
+          ? `Archived on ${date(p.archivedAt)}. It is hidden from the portfolio, dashboards and search. Restore it to manage it again.`
+          : 'Archiving hides the property from the portfolio, dashboards and search. Nothing is deleted and you can restore it later. Properties with let units cannot be archived.'}</p>
+        ${p.archived
+          ? html`<button class="btn btn--primary btn--sm" type="button" data-action="restore-property">${icon('restore', 15)} Restore property</button>`
+          : html`<button class="btn btn--danger btn--sm" type="button" data-action="archive-property">${icon('archive', 15)} Archive property</button>`}
+      </article>
+    </div>`;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Structure                                                               */
+/* ---------------------------------------------------------------------- */
+
+function unitTile(p, u) {
+  return html`
+    <a class="unit-tile unit-tile--${u.status}" href="${unitHref(p, u)}" aria-label="Unit ${u.label}, ${u.typeLabel}, ${UNIT_STATUS[u.status].label}${u.tenantName ? `, ${u.tenantName}` : ''}">
+      <span class="unit-tile__label">${u.label}</span>
+      <span class="unit-tile__meta">${u.tenantName || UNIT_STATUS[u.status].label}</span>
+      <span class="unit-tile__meta num">${money(u.rent, { whole: true })}${u.rentFrequency !== 'monthly' ? ` / ${u.rentPer}` : ''}</span>
+    </a>`;
+}
+
+const addTile = (attrs, label) => html`
+  <button class="unit-tile unit-tile--add" type="button" ${attrs} aria-label="${label}">
+    ${icon('plus', 16)}<span class="unit-tile__meta">Add unit</span>
+  </button>`;
+
+function archivedSection(p) {
+  const { buildings, floors, units } = p.archivedStructure;
+  const total = buildings.length + floors.length + units.length;
+  return html`
+    <article class="card card--archive" id="archived-structure">
+      ${cardHead(`Archived (${total})`, html`<span class="meta">Restore to bring records back with everything archived alongside them.</span>`)}
+      ${total ? html`
+        <div class="list">
+          ${buildings.map((b) => html`
+            <div class="list-row">
+              <span class="list-row__icon">${icon('building', 16)}</span>
+              <span class="list-row__body"><span class="list-row__title" style="display:block">${b.name}</span><span class="list-row__sub" style="display:block">Building · archived ${timeAgo(b.archivedAt)}${b.contents ? ` · with ${pluralize(b.contents, 'floor')}` : ''}</span></span>
+              <button class="btn btn--secondary btn--sm" type="button" data-restore="building" data-id="${b.id}" data-name="${b.name}">${icon('restore', 14)} Restore</button>
+            </div>`)}
+          ${floors.map((f) => html`
+            <div class="list-row">
+              <span class="list-row__icon">${icon('stairs', 16)}</span>
+              <span class="list-row__body"><span class="list-row__title" style="display:block">${f.name}</span><span class="list-row__sub" style="display:block">Floor of ${f.buildingName} · archived ${timeAgo(f.archivedAt)}</span></span>
+              <button class="btn btn--secondary btn--sm" type="button" data-restore="floor" data-id="${f.id}" data-name="${f.name}">${icon('restore', 14)} Restore</button>
+            </div>`)}
+          ${units.map((u) => html`
+            <div class="list-row">
+              <span class="list-row__icon">${icon('door', 16)}</span>
+              <span class="list-row__body"><a class="list-row__title" style="display:block" href="${unitHref(p, u)}">Unit ${u.label}</a><span class="list-row__sub" style="display:block">${u.typeLabel} · ${u.placement} · archived ${timeAgo(u.archivedAt)}</span></span>
+              <button class="btn btn--secondary btn--sm" type="button" data-restore="unit" data-id="${u.id}" data-name="Unit ${u.label}">${icon('restore', 14)} Restore</button>
+            </div>`)}
+        </div>` : emptyState({ iconName: 'archive', title: 'Nothing archived', text: 'Archived buildings, floors and units appear here.' })}
+    </article>`;
+}
+
+function structureTab(p, { showArchived }) {
+  const archivedTotal = p.archivedStructure.buildings.length + p.archivedStructure.floors.length + p.archivedStructure.units.length;
+  const editable = !p.archived;
+  const toolbar = html`
+    <div class="toolbar structure-toolbar">
+      <div class="legend" aria-label="Unit status legend">
+        ${Object.entries(UNIT_STATUS).map(([k, v]) => html`<span class="legend__item"><span class="legend__swatch" style="--swatch:var(--unit-${k})"></span>${v.label}</span>`)}
+      </div>
+      <div class="row gap-2 ml-auto" style="flex-wrap:wrap">
+        ${archivedTotal || showArchived ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="toggle-archived" aria-pressed="${showArchived}">${icon('archive', 14)} ${showArchived ? 'Hide' : 'Show'} archived${archivedTotal ? html` <span class="tab__count">${archivedTotal}</span>` : ''}</button>` : ''}
+        ${editable ? html`
+          <button class="btn btn--secondary btn--sm" type="button" data-action="add-building">${icon('building', 14)} Add building</button>
+          <button class="btn btn--secondary btn--sm" type="button" data-action="add-floor">${icon('stairs', 14)} Add floor</button>
+          <button class="btn btn--primary btn--sm" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>` : ''}
+      </div>
+    </div>`;
+
+  if (!p.buildings.length && !p.directUnits.length) {
+    return html`
+      ${toolbar}
+      <div class="card">${emptyState({
+        iconName: 'layers',
+        title: 'This property has no buildings or rooms yet',
+        text: 'Organise it as buildings with floors, or keep it simple with rooms directly under the property, as for a house let room by room.',
+        action: editable ? html`<div class="row gap-2" style="justify-content:center;flex-wrap:wrap"><button class="btn btn--secondary" type="button" data-action="add-building">${icon('building', 15)} Add a building</button><button class="btn btn--primary" type="button" data-action="add-unit">${icon('door', 15)} Add a room directly</button></div>` : '',
+      })}</div>
+      ${showArchived ? archivedSection(p) : ''}`;
+  }
+
+  return html`
+    ${toolbar}
+    <div class="structure">
+      ${p.buildings.map((b) => html`
+        <article class="card" id="building-${b.id}">
+          <div class="building__head">
+            <div class="building__title">
+              <span class="building__icon">${icon('building', 19)}</span>
+              <div>
+                <h3 class="h3">${b.name} <span class="building__code">${b.code}</span></h3>
+                <p class="meta">${pluralize(b.floors.length, 'floor')} · ${pluralize(b.occupancy.total, 'unit')} · ${b.occupancy.occupied} occupied · ${b.occupancy.vacant} vacant${b.occupancy.maintenance ? ` · ${b.occupancy.maintenance} in works` : ''}</p>
+                ${b.description ? html`<p class="meta" style="margin-top:4px">${b.description}</p>` : ''}
+              </div>
+            </div>
+            <div class="row gap-3 building__tools">
+              ${b.occupancy.total ? html`<div class="row gap-3" style="min-width:160px"><div class="grow">${meter(b.occupancy.rate, { label: `${b.name} occupancy` })}</div><span class="num">${percent(b.occupancy.rate, 0)}</span></div>` : ''}
+              ${editable ? menuButton('data-building-menu', b.id, `Actions for ${b.name}`) : ''}
+            </div>
+          </div>
+          ${b.floors.length ? b.floors.map((f) => html`
+            <div class="floor">
+              <div class="floor__label">
+                <span class="floor__name">${f.name}</span>
+                <small>Level ${f.level} · ${pluralize(f.units.length, 'unit')}</small>
+                ${editable ? html`<span class="floor__menu">${menuButton('data-floor-menu', f.id, `Actions for ${b.name}, ${f.name}`)}</span>` : ''}
+              </div>
+              <div class="unit-tiles">
+                ${f.units.map((u) => unitTile(p, u))}
+                ${editable ? addTile(`data-add-unit-floor="${f.id}" data-building="${b.id}"`, `Add a unit to ${b.name}, ${f.name}`) : ''}
+              </div>
+            </div>`)
+          : html`<div class="floor floor--empty"><p class="meta">No floors yet.</p>${editable ? html`<button class="btn btn--secondary btn--sm" type="button" data-add-floor-building="${b.id}">${icon('plus', 14)} Add a floor</button>` : ''}</div>`}
+        </article>`)}
+
+      ${p.directUnits.length || !p.buildings.length ? html`
+        <article class="card" id="direct-units">
+          <div class="building__head">
+            <div class="building__title">
+              <span class="building__icon">${icon('door', 19)}</span>
+              <div>
+                <h3 class="h3">Directly under the property</h3>
+                <p class="meta">${pluralize(p.directUnits.length, 'room or unit', 'rooms or units')} not in a building</p>
+              </div>
+            </div>
+          </div>
+          <div class="unit-tiles">
+            ${p.directUnits.map((u) => unitTile(p, u))}
+            ${editable ? addTile('data-add-unit-direct', 'Add a room directly under the property') : ''}
+          </div>
+        </article>` : ''}
+    </div>
+    ${showArchived ? archivedSection(p) : ''}`;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Units table                                                             */
+/* ---------------------------------------------------------------------- */
+
+function unitsTable(p, filter, q) {
+  const needle = q.trim().toLowerCase();
+  const rows = p.units
+    .filter((u) => filter === 'all' || u.status === filter)
+    .filter((u) => !needle || `${u.label} ${u.typeLabel} ${u.placement} ${u.tenantName || ''}`.toLowerCase().includes(needle));
+  return html`
+    <div class="toolbar">
+      <label class="input-icon" style="flex:1 1 220px;max-width:300px">
+        ${icon('search', 16)}<span class="sr-only">Search rooms and units</span>
+        <input class="input" type="search" placeholder="Unit, category, tenant" value="${q}" data-unit-search>
+      </label>
+      <div class="segmented" role="group" aria-label="Filter units">
+        ${UNIT_FILTERS.map((f) => {
+          const count = f.id === 'all' ? p.units.length : p.units.filter((u) => u.status === f.id).length;
+          return html`<button class="segmented__option" type="button" data-unit-filter="${f.id}" aria-pressed="${f.id === filter}">${f.label} <span class="tab__count">${count}</span></button>`;
+        })}
+      </div>
+      ${p.archived ? '' : html`<button class="btn btn--primary btn--sm ml-auto" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>`}
+    </div>
+    <div class="card card--flush">
+      ${rows.length ? html`
+        <div class="table-wrap" style="margin:0">
+          <table class="table">
+            <thead><tr><th scope="col">Unit</th><th scope="col">Placement</th><th scope="col">Category</th><th scope="col" class="is-num">Size</th><th scope="col" class="is-num">Rent</th><th scope="col">Status</th><th scope="col">Tenant</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+              ${rows.map((u) => html`
+                <tr data-href="${unitHref(p, u)}">
+                  <td>
+                    <div class="row gap-3">
+                      ${u.images[0] ? html`<img class="table__thumb" src="${u.images[0]}" alt="" loading="lazy" width="56" height="40">` : html`<span class="table__thumb table__thumb--empty">${icon('door', 16)}</span>`}
+                      <a class="table__primary" href="${unitHref(p, u)}">${u.label}</a>
+                    </div>
+                  </td>
+                  <td>${u.placement}</td>
+                  <td>${u.typeLabel}${unitSpec(u) ? html`<span class="table__sub">${unitSpec(u)}</span>` : ''}</td>
+                  <td class="is-num">${u.sizeSqm ? `${u.sizeSqm} m²` : '—'}</td>
+                  <td class="is-num">${money(u.rent, { whole: true })}<span class="table__sub">${u.frequencyLabel.toLowerCase()}</span></td>
+                  <td>${statusBadge(UNIT_STATUS, u.status)}</td>
+                  <td>${u.tenantName || html`<span class="subtle">—</span>`}</td>
+                  <td class="is-actions">${p.archived ? '' : menuButton('data-unit-menu', u.id, `Actions for unit ${u.label}`)}</td>
+                </tr>`)}
+            </tbody>
+          </table>
+        </div>` : p.units.length
+          ? emptyState({ iconName: 'search', title: 'No units in this view', text: 'Try another filter or search.' })
+          : emptyState({ iconName: 'door', title: 'No rooms or units yet', text: 'Add rooms directly, or set up buildings and floors in Structure.', action: p.archived ? '' : html`<button class="btn btn--primary btn--sm" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>` })}
+    </div>`;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Documents & activity                                                    */
+/* ---------------------------------------------------------------------- */
+
+function documentsTab(p) {
+  return html`
+    <article class="card">
+      ${cardHead('Documents', p.archived ? '' : html`<button class="btn btn--secondary btn--sm" type="button" data-action="add-document">${icon('plus', 14)} Record document</button>`)}
+      <div class="notice" style="margin-bottom:16px">${icon('info', 16)}<span>File storage arrives with Supabase Storage in a later phase. For now EstateOS records each document’s details; sample documents have no file behind them.</span></div>
+      ${p.documents.length ? html`
+        <div class="list">
+          ${p.documents.map((d) => html`
+            <div class="list-row">
+              <span class="doc-icon">${icon('file', 17)}</span>
+              <span class="list-row__body">
+                <span class="list-row__title" style="display:block">${d.name}</span>
+                <span class="list-row__sub" style="display:block">${d.category} · ${d.fileType} · ${number(d.sizeKb)} KB · ${d.recordOnly ? 'Recorded' : 'Uploaded'} ${date(d.uploadedAt)} by ${d.uploadedBy}</span>
+              </span>
+              ${d.recordOnly ? badge('Details only', '') : ''}
+              <button class="icon-btn icon-btn--bare icon-btn--sm" type="button" data-action="download" aria-label="Download ${d.name}">${icon('download', 16)}</button>
+              ${p.archived ? '' : html`<button class="icon-btn icon-btn--bare icon-btn--sm" type="button" data-remove-doc="${d.id}" data-name="${d.name}" aria-label="Remove ${d.name}">${icon('trash', 16)}</button>`}
+            </div>`)}
+        </div>` : emptyState({ iconName: 'file', title: 'No documents yet', text: 'Record title deeds, permits, insurance and plans for this property.' })}
+    </article>`;
+}
+
+function activityTab(p, filter) {
+  const types = ACTIVITY_FILTERS.find((f) => f.id === filter)?.types;
+  const items = p.activity.filter((a) => !types || types.includes(a.type));
+  return html`
+    <div class="toolbar">
+      <div class="segmented" role="group" aria-label="Filter activity">
+        ${ACTIVITY_FILTERS.map((f) => html`<button class="segmented__option" type="button" data-activity-filter="${f.id}" aria-pressed="${f.id === filter}">${f.label}</button>`)}
+      </div>
+    </div>
+    <article class="card">
+      ${cardHead('Activity history', html`<span class="meta">${pluralize(items.length, 'event')}</span>`)}
+      ${items.length ? html`<div class="list">${items.slice(0, 60).map(activityItem)}</div>${items.length > 60 ? html`<p class="meta" style="margin-top:12px">Showing the latest 60 events.</p>` : ''}`
+        : emptyState({ iconName: 'clock', title: 'Nothing here yet', text: 'Changes to this property, its rooms, rent and maintenance are recorded here.' })}
+      <p class="meta" style="margin-top:16px">History of changes made in this browser and the demonstration timeline. A full audit trail with user accounts arrives with Supabase.</p>
+    </article>`;
+}
+
+/* ---- Unchanged Phase 1 tabs ---- */
+
+function tenantsTab(p) {
+  if (!p.tenants.length) return html`<div class="card">${emptyState({ iconName: 'users', title: 'No tenants yet', text: 'Tenants appear here once units are let.' })}</div>`;
+  const balanceOf = (tenantId) => p.charges.filter((c) => c.tenantId === tenantId && c.status !== 'paid').reduce((s, c) => s + c.balance, 0);
+  return html`
+    <div class="card card--flush">
+      <div class="table-wrap" style="margin:0">
+        <table class="table">
+          <thead><tr><th scope="col">Tenant</th><th scope="col">Unit</th><th scope="col">Phone</th><th scope="col">Email</th><th scope="col">Moved in</th><th scope="col" class="is-num">Balance</th></tr></thead>
+          <tbody>
+            ${p.tenants.slice().sort((a, b) => a.unitLabel.localeCompare(b.unitLabel)).map((t) => {
+              const bal = balanceOf(t.id);
+              return html`
+                <tr data-unit="${t.unitId}" tabindex="0">
+                  <td><div class="row gap-3">${avatar(t.name, { size: 'sm', square: t.type === 'company' })}<div><span class="table__primary">${t.name}</span>${t.type === 'company' ? html`<span class="table__sub">Contact: ${t.contactName}</span>` : ''}</div></div></td>
+                  <td>${t.unitLabel}</td>
+                  <td class="num">${t.phone}</td>
+                  <td>${t.email}</td>
+                  <td>${date(t.moveInDate)}</td>
+                  <td class="is-num ${bal ? 'text-danger' : ''}">${money(bal)}</td>
+                </tr>`;
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function leasesTab(p) {
+  if (!p.leases.length) return html`<div class="card">${emptyState({ iconName: 'lease', title: 'No leases yet' })}</div>`;
+  return html`
+    <div class="card card--flush">
+      <div class="table-wrap" style="margin:0">
+        <table class="table">
+          <thead><tr><th scope="col">Tenant</th><th scope="col">Unit</th><th scope="col">Start</th><th scope="col">End</th><th scope="col" class="is-num">Term</th><th scope="col" class="is-num">Monthly rent</th><th scope="col" class="is-num">Deposit held</th><th scope="col">Status</th></tr></thead>
+          <tbody>
+            ${p.leases.slice().sort((a, b) => a.daysLeft - b.daysLeft).map((l) => html`
+              <tr data-unit="${l.unitId}" tabindex="0">
+                <td class="table__primary">${l.tenantName}</td>
+                <td>${l.unitLabel}</td>
+                <td>${date(l.startDate)}</td>
+                <td>${date(l.endDate)}<span class="table__sub">${l.daysLeft >= 0 ? `${l.daysLeft} days left` : 'Ended'}</span></td>
+                <td class="is-num">${l.termMonths} mo</td>
+                <td class="is-num">${money(l.rent, { whole: true })}</td>
+                <td class="is-num">${money(l.deposit, { whole: true })}</td>
+                <td>${statusBadge(LEASE_STATUS, l.status)}</td>
+              </tr>`)}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+function paymentsTab(p) {
+  const open = p.charges.filter((c) => c.status !== 'paid');
+  return html`
+    <div class="summary-row" data-swipe="tiles" data-swipe-label="Summary">
+      <div class="card stat-tile"><div class="stat-tile__label">Rent roll / month</div><div class="stat-tile__value figure num">${money(p.stats.rentRoll, { whole: true })}</div></div>
+      <div class="card stat-tile"><div class="stat-tile__label">Outstanding</div><div class="stat-tile__value figure num">${money(p.stats.outstanding, { whole: true })}</div><div class="stat-tile__note">${money(p.stats.overdue, { whole: true })} overdue</div></div>
+      <div class="card stat-tile"><div class="stat-tile__label">Open charges</div><div class="stat-tile__value figure num">${open.length}</div></div>
+      <div class="card stat-tile"><div class="stat-tile__label">Payments recorded</div><div class="stat-tile__value figure num">${p.payments.length}</div><div class="stat-tile__note">last 6 months</div></div>
+    </div>
+    <div class="grid grid--2" style="align-items:start">
+      <article class="card card--flush">
+        ${cardHead('Unpaid rent', html`<span class="meta">${pluralize(open.length, 'charge')}</span>`)}
+        ${open.length ? html`
+          <div class="table-wrap" style="margin:0">
+            <table class="table">
+              <thead><tr><th scope="col">Tenant · unit</th><th scope="col">Period</th><th scope="col" class="is-num">Balance</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+              <tbody>
+                ${open.map((c) => html`
+                  <tr>
+                    <td><span class="table__primary">${c.tenantName}</span><span class="table__sub">Unit ${c.unitLabel}</span></td>
+                    <td>${monthYear(c.dueDate)}</td>
+                    <td class="is-num">${money(c.balance)}</td>
+                    <td>${statusBadge(CHARGE_STATUS, c.status)}</td>
+                    <td><button class="btn btn--secondary btn--sm" type="button" data-record="${c.id}">Record</button></td>
+                  </tr>`)}
+              </tbody>
+            </table>
+          </div>` : emptyState({ iconName: 'checkCircle', title: 'All rent is paid up' })}
+      </article>
+      <article class="card">
+        ${cardHead('Payment history')}
+        ${p.payments.length ? html`
+          <div class="list">
+            ${p.payments.slice(0, 10).map((pay) => html`
+              <div class="list-row">
+                ${avatar(pay.tenantName, { size: 'sm' })}
+                <span class="list-row__body">
+                  <span class="list-row__title" style="display:block">${pay.tenantName}</span>
+                  <span class="list-row__sub" style="display:block">Unit ${pay.unitLabel} · ${pay.method} · ${pay.reference}</span>
+                </span>
+                <span class="list-row__end"><span class="text-success" style="display:block">+${money(pay.amount)}</span><span class="meta">${dateShort(pay.paidAt)}</span></span>
+              </div>`)}
+          </div>` : emptyState({ iconName: 'wallet', title: 'No payments recorded' })}
+      </article>
+    </div>`;
+}
+
+function maintenanceRow(m) {
+  return html`
+    <div class="list-row" style="align-items:flex-start">
+      <span class="list-row__icon list-row__icon--${m.priority === 'urgent' || m.priority === 'high' ? 'danger' : 'warning'}">${icon('wrench', 16)}</span>
+      <span class="list-row__body">
+        <span class="list-row__title" style="display:block;white-space:normal">${m.title}</span>
+        <span class="list-row__sub" style="display:block">${m.unitLabel ? `Unit ${m.unitLabel}` : 'Common area'} · ${m.category} · reported ${timeAgo(m.reportedAt)}${m.vendor ? ` · ${m.vendor}` : ''}</span>
+        <span class="row gap-2" style="margin-top:6px">${priorityTag(m.priority)} ${statusBadge(MAINTENANCE_STATUS, m.status)}</span>
+      </span>
+      ${m.costEstimate ? html`<span class="list-row__end"><span class="meta">Est.</span> ${money(m.actualCost ?? m.costEstimate, { whole: true })}</span>` : ''}
+    </div>`;
+}
+
+function maintenanceTab(p) {
+  return html`
+    <article class="card">
+      ${cardHead('Maintenance requests', html`<button class="btn btn--secondary btn--sm" type="button" data-action="log-maintenance">${icon('plus', 14)} Log issue</button>`)}
+      ${p.maintenance.length ? html`<div class="list">${p.maintenance.map(maintenanceRow)}</div>`
+        : emptyState({ iconName: 'checkCircle', title: 'No maintenance history' })}
+    </article>`;
+}
+
+
+/* ---------------------------------------------------------------------- */
+/* Page                                                                    */
+/* ---------------------------------------------------------------------- */
+
+export default async function propertyDetailPage(ctx) {
+  const { params, query, orgId, actions } = ctx;
+  const p = await repo.getProperty(params.id);
+
+  if (!p || p.organisationId !== orgId) {
+    return {
+      title: 'Property not found',
+      breadcrumbs: [{ label: 'Properties', href: '#/properties' }, { label: 'Not found' }],
+      html: html`
+        <div class="page-head"><div><p class="page-head__meta">Properties</p><h1 class="display">Property not found</h1></div></div>
+        <div class="card">${emptyState({ iconName: 'building', title: 'This property is not in the current organisation', text: 'It may belong to another organisation, or the link may be out of date.', action: html`<a class="btn btn--primary" href="#/properties">Back to properties</a>` })}</div>`,
+    };
+  }
+
+  // Older links (Phase 1 search) opened a unit dialog: send them to the unit workspace.
+  if (query.unit) {
+    setTimeout(() => ctx.navigate(`#/properties/${p.id}/units/${query.unit}`), 0);
+  }
+
+  const state = {
+    tab: TABS.some((t) => t.id === query.tab) ? query.tab : 'overview',
+    unitFilter: UNIT_FILTERS.some((f) => f.id === query.units) ? query.units : 'all',
+    unitQuery: query.uq || '',
+    activityFilter: ACTIVITY_FILTERS.some((f) => f.id === query.activity) ? query.activity : 'all',
+    showArchived: query.archived === '1',
+  };
+  const s = p.stats;
+  const editable = !p.archived;
+
+  const renderTab = () => {
+    switch (state.tab) {
+      case 'details': return detailsTab(p);
+      case 'structure': return structureTab(p, state);
+      case 'units': return unitsTable(p, state.unitFilter, state.unitQuery);
+      case 'tenants': return tenantsTab(p);
+      case 'leases': return leasesTab(p);
+      case 'payments': return paymentsTab(p);
+      case 'documents': return documentsTab(p);
+      case 'activity': return activityTab(p, state.activityFilter);
+      case 'maintenance': return maintenanceTab(p);
+      default: return overviewTab(p);
+    }
+  };
+
+  const tabCount = {
+    structure: s.buildings + (s.directUnits ? 1 : 0) || null,
+    units: p.units.length,
+    tenants: p.tenants.length,
+    leases: p.leases.length,
+    documents: p.documents.length,
+    maintenance: p.maintenance.filter((m) => m.status !== 'resolved').length,
+  };
+
+  const page = html`
+    <section class="property-head">
+      <div>
+        <p class="page-head__meta">${p.code} · ${p.typeLabel} · Demonstration data</p>
+        <h1 class="display page-head__title" style="max-width:none">${p.name}</h1>
+        <p class="page-head__lede row gap-2">${icon('pin', 16)} ${p.address}, ${p.area}, ${p.city} · ${p.region}</p>
+      </div>
+    </section>
+
+    ${p.archived ? html`
+      <div class="notice notice--warning archived-banner" role="status">
+        ${icon('archive', 16)}<span>This property was archived on ${date(p.archivedAt)}. It is read-only and hidden from the portfolio and dashboards.</span>
+        <button class="btn btn--secondary btn--sm" type="button" data-action="restore-property">${icon('restore', 14)} Restore</button>
+      </div>` : ''}
+
+    <section class="property-summary">
+      <div class="property-summary__media"><img src="${p.image}" alt="Photo of ${p.name}" width="840" height="525"></div>
+      <div class="stat-tiles" data-swipe="tiles" data-swipe-label="Statistics">
+        <div class="card stat-tile"><div class="stat-tile__label">${icon('layers', 14)} Buildings · units</div><div class="stat-tile__value figure num">${s.buildings} · ${s.units}</div><div class="stat-tile__note">${pluralize(s.floors, 'floor')}${s.directUnits ? ` · ${s.directUnits} direct` : ''}</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">${icon('key', 14)} Occupied</div><div class="stat-tile__value figure num">${s.occupied}</div><div class="stat-tile__note">${pluralize(p.tenants.length, 'tenant')}</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">${icon('door', 14)} Vacant</div><div class="stat-tile__value figure num ${s.vacant ? 'text-danger' : ''}">${s.vacant}</div><div class="stat-tile__note">${[s.reserved ? `${s.reserved} reserved` : '', s.maintenance ? `${s.maintenance} under maintenance` : ''].filter(Boolean).join(' · ') || 'Available to let'}</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">${icon('chart', 14)} Occupancy</div><div class="stat-tile__value figure num">${percent(s.occupancyRate)}</div><div style="margin-top:10px">${meter(s.occupancyRate)}</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">${icon('wallet', 14)} Rent roll / month</div><div class="stat-tile__value figure num">${money(s.rentRoll, { whole: true })}</div><div class="stat-tile__note">of ${money(s.potentialRent, { whole: true })} if fully let</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">${icon('alert', 14)} Outstanding rent</div><div class="stat-tile__value figure num ${s.overdue ? 'text-danger' : ''}">${money(s.outstanding, { whole: true })}</div><div class="stat-tile__note">${money(s.overdue, { whole: true })} overdue</div></div>
+      </div>
+    </section>
+
+    <div class="workspace-tabs">
+      <div class="tabs" role="tablist" aria-label="Property sections">
+        ${TABS.map((t) => html`
+          <button class="tab" type="button" role="tab" id="tab-${t.id}" data-tab="${t.id}" aria-selected="${t.id === state.tab}" aria-controls="property-panel" tabindex="${t.id === state.tab ? 0 : -1}">
+            ${t.label}${tabCount[t.id] ? html` <span class="tab__count">${tabCount[t.id]}</span>` : ''}
+          </button>`)}
+      </div>
+    </div>
+
+    <div class="tab-panel" id="property-panel" role="tabpanel" aria-labelledby="tab-${state.tab}" data-panel>${renderTab()}</div>`;
+
+  /* ---- Actions ---- */
+  const findBuilding = (id) => p.buildings.find((b) => b.id === id);
+  const findFloor = (id) => p.buildings.flatMap((b) => b.floors.map((f) => ({ ...f, building: b }))).find((f) => f.id === id);
+
+  const run = {
+    'edit-property': () => actions.editProperty(p),
+    'add-building': () => openBuildingForm({ property: p }),
+    'add-floor': () => openFloorForm({ property: p }),
+    'add-unit': () => openUnitForm({ property: p, onSaved: (u) => ctx.navigate(`#/properties/${p.id}/units/${u.id}`) }),
+    'add-document': () => openDocumentForm({ property: p }),
+    'log-maintenance': () => actions.logMaintenance({ propertyId: p.id }),
+    'record-payment': () => actions.recordPayment(p.charges.find((c) => c.balance > 0)?.id),
+    'archive-property': () => archiveWithConfirm('property', p.id, p.name),
+    'restore-property': () => restoreArchived('property', p.id, p.name),
+  };
+
+  function buildingMenu(trigger, id) {
+    const b = findBuilding(id);
+    openActionMenu(trigger, [
+      { id: 'floor', label: 'Add a floor', icon: 'stairs' },
+      { id: 'unit', label: 'Add a unit', icon: 'plus', disabled: !b.floors.length, hint: b.floors.length ? '' : 'Add a floor first' },
+      { id: 'edit', label: 'Edit building', icon: 'edit' },
+      'divider',
+      { id: 'archive', label: 'Archive building', icon: 'archive', danger: true },
+    ], (choice) => {
+      if (choice === 'floor') openFloorForm({ property: p, buildingId: id });
+      if (choice === 'unit') openUnitForm({ property: p, preset: { buildingId: id, floorId: b.floors.at(-1).id } });
+      if (choice === 'edit') openBuildingForm({ property: p, building: b });
+      if (choice === 'archive') archiveWithConfirm('building', id, b.name);
+    }, { label: `${b.name} actions` });
+  }
+
+  function floorMenu(trigger, id) {
+    const f = findFloor(id);
+    openActionMenu(trigger, [
+      { id: 'unit', label: 'Add a unit to this floor', icon: 'plus' },
+      { id: 'edit', label: p.buildings.length > 1 ? 'Edit or move floor' : 'Edit floor', icon: 'edit' },
+      'divider',
+      { id: 'archive', label: 'Archive floor', icon: 'archive', danger: true },
+    ], (choice) => {
+      if (choice === 'unit') openUnitForm({ property: p, preset: { buildingId: f.building.id, floorId: id } });
+      if (choice === 'edit') openFloorForm({ property: p, floor: { ...f, buildingId: f.building.id } });
+      if (choice === 'archive') archiveWithConfirm('floor', id, `${f.building.name} · ${f.name}`);
+    }, { label: `${f.name} actions` });
+  }
+
+  function unitMenu(trigger, id) {
+    const u = p.units.find((x) => x.id === id);
+    const let_ = u.status === 'occupied' || u.leaseId;
+    openActionMenu(trigger, [
+      { id: 'open', label: 'Open unit workspace', icon: 'arrowRight' },
+      { id: 'edit', label: 'Edit unit', icon: 'edit' },
+      { id: 'issue', label: 'Log maintenance issue', icon: 'wrench' },
+      'divider',
+      { id: 'archive', label: 'Archive unit', icon: 'archive', danger: true, disabled: let_, hint: let_ ? 'Let units can’t be archived' : '' },
+    ], (choice) => {
+      if (choice === 'open') ctx.navigate(unitHref(p, u));
+      if (choice === 'edit') openUnitForm({ property: p, unit: u });
+      if (choice === 'issue') actions.logMaintenance({ propertyId: p.id, unitId: id });
+      if (choice === 'archive') archiveWithConfirm('unit', id, `Unit ${u.label}`);
+    }, { label: `Unit ${u.label} actions` });
+  }
+
+  return {
+    title: p.name,
+    hero: 'compact',
+    breadcrumbs: [{ label: 'Properties', href: '#/properties' }, { label: p.name }],
+    actions: editable ? [
+      { id: 'more', label: 'More', icon: 'more' },
+      { id: 'edit-property', label: 'Edit', icon: 'edit' },
+      { id: 'add-unit', label: 'Add room / unit', icon: 'plus', variant: 'primary' },
+    ] : [{ id: 'restore-property', label: 'Restore property', icon: 'restore', variant: 'primary' }],
+    html: page,
+    onAction(id, trigger) {
+      if (id === 'more') {
+        openActionMenu(trigger, [
+          { id: 'add-building', label: 'Add a building', icon: 'building' },
+          { id: 'add-floor', label: 'Add a floor', icon: 'stairs' },
+          { id: 'add-document', label: 'Record a document', icon: 'file' },
+          'divider',
+          { id: 'log-maintenance', label: 'Log a maintenance issue', icon: 'wrench' },
+          { id: 'record-payment', label: 'Record a payment', icon: 'wallet' },
+          'divider',
+          { id: 'archive-property', label: 'Archive property', icon: 'archive', danger: true },
+        ], (choice) => run[choice]?.(), { label: `${p.name} actions` });
+        return;
+      }
+      run[id]?.();
+    },
+    mount(root) {
+      const cleanup = createCleanup();
+      const panel = $('[data-panel]', root);
+      const rerender = () => mount(panel, renderTab());
+
+      const selectTab = (id, { focus = false } = {}) => {
+        state.tab = id;
+        $$('[data-tab]', root).forEach((b) => {
+          const on = b.dataset.tab === id;
+          b.setAttribute('aria-selected', String(on));
+          b.tabIndex = on ? 0 : -1;
+          if (on && focus) b.focus();
+          if (on) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        });
+        panel.setAttribute('aria-labelledby', `tab-${id}`);
+        rerender();
+        panel.classList.remove('tab-panel');
+        void panel.offsetWidth;
+        panel.classList.add('tab-panel');
+        ctx.setQuery({ tab: id === 'overview' ? null : id, units: null, uq: null, activity: null });
+      };
+
+      cleanup.add(delegate(root, 'click', '[data-tab]', (_e, el) => selectTab(el.dataset.tab)));
+      cleanup.add(delegate(root, 'click', '[data-tab-link]', (_e, el) => {
+        selectTab(el.dataset.tabLink);
+        $('.workspace-tabs', root).scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }));
+      // Arrow-key navigation between tabs (WAI-ARIA tabs pattern).
+      cleanup.add(delegate(root, 'keydown', '[data-tab]', (event, el) => {
+        const ids = TABS.map((t) => t.id);
+        const i = ids.indexOf(el.dataset.tab);
+        const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ids.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        selectTab(ids[(next + ids.length) % ids.length], { focus: true });
+      }));
+
+      cleanup.add(delegate(root, 'click', '[data-unit-filter]', (_e, el) => {
+        state.unitFilter = el.dataset.unitFilter;
+        rerender();
+        ctx.setQuery({ units: state.unitFilter === 'all' ? null : state.unitFilter });
+      }));
+      cleanup.add(delegate(root, 'input', '[data-unit-search]', (_e, el) => {
+        state.unitQuery = el.value;
+        const pos = el.selectionStart;
+        rerender();
+        const input = $('[data-unit-search]', panel);
+        input.focus();
+        input.setSelectionRange(pos, pos);
+        ctx.setQuery({ uq: state.unitQuery || null });
+      }));
+      cleanup.add(delegate(root, 'click', '[data-activity-filter]', (_e, el) => {
+        state.activityFilter = el.dataset.activityFilter;
+        rerender();
+        ctx.setQuery({ activity: state.activityFilter === 'all' ? null : state.activityFilter });
+      }));
+
+      cleanup.add(delegate(root, 'click', '[data-record]', (_e, el) => actions.recordPayment(el.dataset.record)));
+      cleanup.add(delegate(root, 'click', '[data-building-menu]', (_e, el) => buildingMenu(el, el.dataset.buildingMenu)));
+      cleanup.add(delegate(root, 'click', '[data-floor-menu]', (_e, el) => floorMenu(el, el.dataset.floorMenu)));
+      cleanup.add(delegate(root, 'click', '[data-unit-menu]', (event, el) => { event.stopPropagation(); unitMenu(el, el.dataset.unitMenu); }));
+      cleanup.add(delegate(root, 'click', '[data-add-unit-floor]', (_e, el) => openUnitForm({ property: p, preset: { buildingId: el.dataset.building, floorId: el.dataset.addUnitFloor } })));
+      cleanup.add(delegate(root, 'click', '[data-add-unit-direct]', () => openUnitForm({ property: p })));
+      cleanup.add(delegate(root, 'click', '[data-add-floor-building]', (_e, el) => openFloorForm({ property: p, buildingId: el.dataset.addFloorBuilding })));
+      cleanup.add(delegate(root, 'click', '[data-restore]', (_e, el) => restoreArchived(el.dataset.restore, el.dataset.id, el.dataset.name)));
+      cleanup.add(delegate(root, 'click', 'tr[data-href]', (event, row) => {
+        if (!event.target.closest('a, button')) ctx.navigate(row.dataset.href);
+      }));
+      cleanup.add(delegate(root, 'keydown', 'tr[data-unit]', (event, el) => {
+        if (event.key === 'Enter') ctx.navigate(`#/properties/${p.id}/units/${el.dataset.unit}`);
+      }));
+      cleanup.add(delegate(root, 'click', 'tr[data-unit]', (event, el) => {
+        if (!event.target.closest('a, button')) ctx.navigate(`#/properties/${p.id}/units/${el.dataset.unit}`);
+      }));
+      cleanup.add(delegate(root, 'click', '[data-remove-doc]', async (_e, el) => {
+        const ok = await confirmDialog({ title: `Remove “${el.dataset.name}”?`, text: 'The document record is removed from this property. This cannot be undone.', confirmLabel: 'Remove record', tone: 'danger' });
+        if (!ok) return;
+        try {
+          await repo.removeDocumentRecord(el.dataset.removeDoc);
+          toast({ title: 'Document record removed', text: el.dataset.name, tone: 'success' });
+        } catch (error) {
+          toast({ title: 'Not removed', text: error.message, tone: 'warning' });
+        }
+      }));
+
+      cleanup.add(delegate(root, 'click', '[data-action]', (_e, el) => {
+        const a = el.dataset.action;
+        if (a === 'toggle-archived') {
+          state.showArchived = !state.showArchived;
+          rerender();
+          ctx.setQuery({ archived: state.showArchived ? '1' : null });
+          if (state.showArchived) $('#archived-structure', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          return;
+        }
+        if (a === 'download') {
+          toast({ title: 'No file stored', text: 'Document files arrive with Supabase Storage in a later phase. This entry holds the document’s details only.', tone: 'info' });
+          return;
+        }
+        run[a]?.();
+      }));
+
+      return cleanup.run;
+    },
+  };
+}

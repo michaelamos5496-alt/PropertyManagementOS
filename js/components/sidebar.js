@@ -1,0 +1,75 @@
+/**
+ * Sidebar — brand, primary navigation, demo-data notice and collapse control.
+ */
+
+import { html, mount, $$ } from '../utils/dom.js';
+import { store } from '../utils/store.js';
+import { NAV_SECTIONS } from '../navigation.js';
+import { icon } from './icons.js';
+
+export function createSidebar(el, { onToggle } = {}) {
+  let counts = {};
+
+  function render() {
+    const collapsed = document.getElementById('app')?.dataset.sidebar === 'collapsed';
+    const refocus = document.activeElement?.closest?.('[data-action="toggle-sidebar"]') && el.contains(document.activeElement);
+    queueMicrotask(() => { if (refocus) el.querySelector('[data-action="toggle-sidebar"]')?.focus(); });
+    mount(el, html`
+      <div class="sidebar__brand">
+        <span class="brand-mark">${icon('logo', 19, { strokeWidth: 1.8 })}</span>
+        <span class="brand-name" data-collapsible>Estate<span>OS</span></span>
+      </div>
+
+      <nav class="sidebar__nav" aria-label="Main navigation">
+        ${NAV_SECTIONS.map((section) => html`
+          <div class="sidebar__section-label eyebrow" data-collapsible>${section.label}</div>
+          ${section.items.map((item) => {
+            const count = counts[item.id];
+            return html`
+              <a class="nav-link" href="${item.href}" data-nav="${item.id}" title="${item.label}">
+                ${icon(item.icon, 19)}
+                <span class="nav-link__label" data-collapsible>${item.label}</span>
+                ${count?.value ? html`<span class="nav-link__count ${count.alert ? 'nav-link__count--alert' : ''}" aria-label="${count.value} ${count.hint || ''}">${count.value}</span>` : ''}
+              </a>`;
+          })}
+        `)}
+      </nav>
+
+      <div class="sidebar__footer">
+        <div class="demo-flag" title="All records are fictional demonstration data. Changes last for this browser session only.">
+          ${icon('info', 15)}
+          <span>Demonstration data, saved in this browser only.</span>
+        </div>
+        <button class="sidebar__collapse" type="button" data-action="toggle-sidebar" aria-pressed="${collapsed}" aria-label="${collapsed ? 'Expand sidebar' : 'Collapse sidebar'}">
+          ${icon('chevronLeft', 18)}
+          <span data-collapsible>Collapse</span>
+        </button>
+      </div>
+    `);
+    setActive(currentId);
+  }
+
+  let currentId = null;
+  function setActive(id) {
+    currentId = id;
+    $$('[data-nav]', el).forEach((link) => {
+      if (link.dataset.nav === id) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+  }
+
+  function setCounts(next) {
+    counts = next;
+    render();
+  }
+
+  el.addEventListener('click', (event) => {
+    if (event.target.closest('[data-action="toggle-sidebar"]')) {
+      onToggle?.();
+    }
+    if (event.target.closest('.nav-link')) store.set({ navOpen: false });
+  });
+
+  render();
+  return { render, setActive, setCounts };
+}

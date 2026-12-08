@@ -1,0 +1,547 @@
+/**
+ * DEMONSTRATION DATA GENERATOR
+ *
+ * Expands the compact specs in this folder into a relational dataset that
+ * mirrors the planned Supabase schema (see database/schema.sql):
+ *
+ *   organisations → properties → buildings → floors → units
+ *   units → tenants → leases → rent charges → payments
+ *   properties → maintenance_requests, documents, activity, notifications
+ *
+ * Generation is deterministic (seeded per property), so the portfolio is
+ * stable between reloads. Dates are relative to "today", so lease expiries
+ * and payment activity always look current.
+ */
+
+import { organisations, currentUser } from './organisations.js';
+import { propertySpecs, UNIT_TYPES } from './properties.js';
+import { firstNames, lastNames, companyNames, paymentMethods, phonePrefixes } from './people.js';
+import { maintenanceSpecs } from './maintenance.js';
+import { documentTemplates } from './documents.js';
+import { extraActivitySpecs } from './activities.js';
+import { DEFAULT_UNIT_PHOTOS, UNIT_AMENITIES, unitPhoto } from './catalog.js';
+
+/* ---------------------------------------------------------------------- */
+/* Seeded randomness                                                       */
+/* ---------------------------------------------------------------------- */
+
+function hashString(input) {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function mulberry32(seed) {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const between = (rng, min, max) => min + rng() * (max - min);
+const intBetween = (rng, min, max) => Math.floor(between(rng, min, max + 1));
+const pick = (rng, list) => list[Math.floor(rng() * list.length)];
+const roundTo = (value, step) => Math.round(value / step) * step;
+
+function shuffle(rng, list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Date helpers                                                            */
+/* ---------------------------------------------------------------------- */
+
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
+
+function atMidnight(d) {
+  const out = new Date(d);
+  out.setHours(0, 0, 0, 0);
+  return out;
+}
+
+function addDays(d, n) {
+  const out = new Date(d);
+  out.setDate(out.getDate() + n);
+  return out;
+}
+
+function addMonths(d, n) {
+  const out = new Date(d);
+  const day = out.getDate();
+  out.setDate(1);
+  out.setMonth(out.getMonth() + n);
+  const lastDay = new Date(out.getFullYear(), out.getMonth() + 1, 0).getDate();
+  out.setDate(Math.min(day, lastDay));
+  return out;
+}
+
+const firstOfMonth = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
+const iso = (d) => d.toISOString();
+
+/* ---------------------------------------------------------------------- */
+/* Labels                                                                  */
+/* ---------------------------------------------------------------------- */
+
+const FLOOR_NAMES = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor'];
+
+function floorName(level, floorCount) {
+  if (floorCount === 1) return 'Ground level';
+  return FLOOR_NAMES[level] || `Level ${level}`;
+}
+
+function unitLabel(building, floor, index) {
+  const pad = String(index + 1).padStart(2, '0');
+  if (floor.labels?.[index]) return floor.labels[index];
+  if (building.floors.length === 1 && floor.unitType === 'house') return `${building.code}-${pad}`;
+  return `${building.code}-${floor.level === 0 ? 'G' : floor.level}${pad}`;
+}
+
+const slug = (s) => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '');
+
+/* ---------------------------------------------------------------------- */
+/* Unit attributes                                                         */
+/* ---------------------------------------------------------------------- */
+
+function unitAttributes(rng, type, spec) {
+  switch (type) {
+    case 'apartment': {
+      const bedrooms = intBetween(rng, 1, 3);
+      return { bedrooms, bathrooms: Math.max(1, bedrooms - (rng() > 0.5 ? 1 : 0)), sizeSqm: roundTo(45 + bedrooms * 28 + between(rng, -6, 10), 1) };
+    }
+    case 'house':
+      return spec.type === 'house'
+        ? { bedrooms: 5, bathrooms: 5, sizeSqm: 420 }
+        : { bedrooms: intBetween(rng, 3, 4), bathrooms: 3, sizeSqm: roundTo(between(rng, 160, 220), 1) };
+    case 'room':
+      return { bedrooms: 1, bathrooms: rng() > 0.6 ? 1 : 0, sizeSqm: roundTo(between(rng, 13, 20), 1) };
+    case 'office':
+      return { bedrooms: null, bathrooms: 1, sizeSqm: roundTo(between(rng, 45, 120), 1) };
+    case 'shop':
+      return { bedrooms: null, bathrooms: 0, sizeSqm: roundTo(between(rng, 24, 60), 1) };
+    default:
+      return { bedrooms: null, bathrooms: null, sizeSqm: null };
+  }
+}
+
+/**
+ * Phase 2 descriptive fields (furnishing, amenities, photos). Derived from a
+ * hash of the unit id, not from the property's random stream, so adding them
+ * leaves every generated tenant, lease and payment unchanged.
+ */
+function unitDetails(unitId, type) {
+  const h = hashString(`details:${unitId}`);
+  const commercial = UNIT_TYPES[type]?.category === 'commercial';
+  const furnishing = commercial ? 'unfurnished' : ['unfurnished', 'semi', 'furnished'][h % 3];
+  const pool = commercial
+    ? ['Air conditioning', 'Prepaid meter', 'Dedicated parking', 'Wi-Fi ready', 'Store room']
+    : UNIT_AMENITIES.filter((a) => a !== 'Store room');
+  const amenities = pool.filter((_a, i) => ((h >>> (i + 2)) & 1) === 1).slice(0, 5);
+  const images = (DEFAULT_UNIT_PHOTOS[type] || []).map(unitPhoto).filter(Boolean);
+  return { rentFrequency: 'monthly', furnishing, amenities, images, description: '', archivedAt: null, archivedWith: null };
+}
+
+/* ---------------------------------------------------------------------- */
+/* Generator                                                               */
+/* ---------------------------------------------------------------------- */
+
+export function generateDemoDatabase(now = new Date()) {
+  const today = atMidnight(now);
+
+  const db = {
+    organisations: organisations.map((o) => ({ ...o })),
+    user: { ...currentUser },
+    properties: [],
+    buildings: [],
+    floors: [],
+    units: [],
+    tenants: [],
+    leases: [],
+    charges: [],
+    payments: [],
+    maintenance: [],
+    documents: [],
+    activities: [],
+    notifications: [],
+  };
+
+  const usedNames = new Set();
+  let tenantSeq = 1001;
+  let leaseSeq = 5001;
+  let chargeSeq = 1;
+  let paymentSeq = 88001;
+
+  for (const spec of propertySpecs) {
+    const rng = mulberry32(hashString(spec.id));
+    const isCommercialType = (t) => UNIT_TYPES[t]?.category === 'commercial';
+
+    db.properties.push({
+      id: spec.id,
+      organisationId: spec.organisationId,
+      code: spec.code,
+      name: spec.name,
+      type: spec.type,
+      address: spec.address,
+      area: spec.area,
+      city: spec.city,
+      region: spec.region,
+      gps: spec.gps,
+      image: spec.image,
+      yearBuilt: spec.yearBuilt,
+      owner: spec.owner,
+      manager: spec.manager,
+      landSizeAcres: spec.landSizeAcres,
+      amenities: [...spec.amenities],
+      createdAt: iso(addDays(today, -intBetween(rng, 400, 1400))),
+      description: spec.description || '',
+      ownershipType: spec.ownershipType || 'company',
+      ownerPhone: spec.ownerPhone || '',
+      ownerEmail: spec.ownerEmail || '',
+      managementFeePct: spec.managementFeePct ?? null,
+      parkingSpaces: spec.parkingSpaces ?? null,
+      archivedAt: null,
+    });
+
+    /* ---- Physical hierarchy ---- */
+    const propertyUnits = [];
+    for (const b of spec.buildings) {
+      const buildingId = `bld-${spec.code}-${b.code}`.toLowerCase();
+      db.buildings.push({ id: buildingId, organisationId: spec.organisationId, propertyId: spec.id, code: b.code, name: b.name, description: '', archivedAt: null, archivedWith: null });
+
+      for (const f of b.floors) {
+        const floorId = `${buildingId}-l${f.level}`;
+        db.floors.push({ id: floorId, organisationId: spec.organisationId, buildingId, propertyId: spec.id, level: f.level, name: floorName(f.level, b.floors.length), archivedAt: null, archivedWith: null });
+
+        for (let i = 0; i < f.count; i += 1) {
+          const label = unitLabel(b, f, i);
+          const [min, max] = spec.rentRange[f.unitType];
+          const unitId = `unit-${spec.code}-${label}`.toLowerCase();
+          const unit = {
+            id: unitId,
+            organisationId: spec.organisationId,
+            propertyId: spec.id,
+            buildingId,
+            floorId,
+            label,
+            type: f.unitType,
+            ...unitAttributes(rng, f.unitType, spec),
+            rent: roundTo(between(rng, min, max), 50),
+            status: 'vacant',
+            tenantId: null,
+            leaseId: null,
+            ...unitDetails(unitId, f.unitType),
+          };
+          propertyUnits.push(unit);
+          db.units.push(unit);
+        }
+      }
+    }
+
+    /* ---- Occupancy ---- */
+    const tickets = maintenanceSpecs.filter((m) => m.propertyId === spec.id && m.unitLabel);
+    const blocked = new Set(tickets.filter((t) => t.blocksOccupancy && t.status !== 'resolved').map((t) => t.unitLabel));
+    const mustOccupy = new Set(tickets.filter((t) => !t.blocksOccupancy).map((t) => t.unitLabel));
+
+    propertyUnits.forEach((u) => { if (blocked.has(u.label)) u.status = 'maintenance'; });
+
+    const lettable = propertyUnits.filter((u) => u.status !== 'maintenance');
+    const target = Math.min(lettable.length, Math.round(propertyUnits.length * spec.occupancyTarget));
+    const ordered = [
+      ...lettable.filter((u) => mustOccupy.has(u.label)),
+      ...shuffle(rng, lettable.filter((u) => !mustOccupy.has(u.label))),
+    ];
+    const occupied = ordered.slice(0, target);
+
+    /* ---- Tenants, leases, charges, payments ---- */
+    for (const unit of occupied) {
+      const commercial = isCommercialType(unit.type);
+
+      let name;
+      let contactName;
+      do {
+        contactName = `${pick(rng, firstNames)} ${pick(rng, lastNames)}`;
+        name = commercial ? pick(rng, companyNames) : contactName;
+      } while (usedNames.has(name) && usedNames.size < 400);
+      usedNames.add(name);
+
+      const tenantId = `ten-${tenantSeq++}`;
+      const leaseId = `lse-${leaseSeq++}`;
+
+      const termMonths = unit.type === 'room' ? 12
+        : commercial ? pick(rng, [24, 36])
+          : pick(rng, [12, 12, 24]);
+      const endOffsetDays = intBetween(rng, 6, termMonths * 30 - 12);
+      const endDate = addDays(today, endOffsetDays);
+      const startDate = addDays(addMonths(endDate, -termMonths), 1);
+
+      const emailLocal = commercial
+        ? `accounts.${slug(name).slice(0, 18)}`
+        : `${slug(contactName.split(' ')[0])}.${slug(contactName.split(' ')[1])}`;
+
+      db.tenants.push({
+        id: tenantId,
+        organisationId: spec.organisationId,
+        propertyId: spec.id,
+        unitId: unit.id,
+        type: commercial ? 'company' : 'individual',
+        name,
+        contactName,
+        email: `${emailLocal}@example.com`,
+        phone: `+233 ${pick(rng, phonePrefixes)} ${intBetween(rng, 100, 999)} ${intBetween(rng, 1000, 9999)}`,
+        moveInDate: iso(startDate),
+        status: 'active',
+      });
+
+      db.leases.push({
+        id: leaseId,
+        organisationId: spec.organisationId,
+        propertyId: spec.id,
+        unitId: unit.id,
+        tenantId,
+        startDate: iso(startDate),
+        endDate: iso(endDate),
+        termMonths,
+        rent: unit.rent,
+        deposit: unit.rent * (commercial ? 3 : 2),
+        paymentFrequency: 'monthly',
+        status: 'active',
+      });
+
+      unit.status = 'occupied';
+      unit.tenantId = tenantId;
+      unit.leaseId = leaseId;
+
+      // Payment behaviour profile.
+      const r = mulberry32(hashString(`profile:${leaseId}`))();
+      const profile = r < 0.03 ? 'chronic' : r < 0.1 ? 'late' : 'good';
+      const method = pick(rng, paymentMethods);
+
+      for (let m = -5; m <= 0; m += 1) {
+        const dueDate = firstOfMonth(addMonths(today, m));
+        if (dueDate < firstOfMonth(startDate)) continue;
+
+        let paidRatio = 1;
+        if (profile === 'late' && m === -1) paidRatio = 0.6;
+        if (profile === 'chronic' && m === -2) paidRatio = 0.4;
+        if (profile === 'chronic' && m >= -1) paidRatio = 0;
+
+        let paidAt = addDays(dueDate, rng() < 0.8 ? intBetween(rng, -3, 3) : intBetween(rng, 4, 9));
+        paidAt = new Date(paidAt.getTime() + intBetween(rng, 8, 18) * HOUR + intBetween(rng, 0, 59) * 60000);
+        if (paidAt > now) paidRatio = 0; // not paid yet this month
+
+        const amountPaid = roundTo(unit.rent * paidRatio, 1);
+        const chargeId = `chg-${chargeSeq++}`;
+
+        db.charges.push({
+          id: chargeId,
+          organisationId: spec.organisationId,
+          propertyId: spec.id,
+          unitId: unit.id,
+          tenantId,
+          leaseId,
+          period: iso(dueDate),
+          dueDate: iso(dueDate),
+          amountDue: unit.rent,
+          amountPaid,
+        });
+
+        if (amountPaid > 0) {
+          const viaMomo = method.includes('Money') || method.includes('Cash');
+          db.payments.push({
+            id: `pay-${paymentSeq}`,
+            organisationId: spec.organisationId,
+            propertyId: spec.id,
+            unitId: unit.id,
+            tenantId,
+            leaseId,
+            chargeId,
+            amount: amountPaid,
+            paidAt: iso(paidAt),
+            method,
+            reference: `${viaMomo ? 'MM' : method === 'Cheque' ? 'CHQ' : 'TRF'}-${paymentSeq}`,
+            recordedBy: spec.manager,
+          });
+          paymentSeq += 1;
+        }
+      }
+    }
+
+    /* ---- Documents ---- */
+    for (const tpl of documentTemplates) {
+      const created = addDays(today, -intBetween(rng, tpl.ageDays[0], tpl.ageDays[1]));
+      db.documents.push({
+        id: `doc-${spec.code}-${tpl.key}`.toLowerCase(),
+        propertyId: spec.id,
+        organisationId: spec.organisationId,
+        name: tpl.name,
+        category: tpl.category,
+        fileType: tpl.ext,
+        sizeKb: intBetween(rng, tpl.sizeKb[0], tpl.sizeKb[1]),
+        uploadedAt: iso(created),
+        uploadedBy: spec.manager,
+      });
+    }
+  }
+
+  /* ---- Maintenance ---- */
+  for (const m of maintenanceSpecs) {
+    const property = db.properties.find((p) => p.id === m.propertyId);
+    const unit = m.unitLabel ? db.units.find((u) => u.propertyId === m.propertyId && u.label === m.unitLabel) : null;
+    db.maintenance.push({
+      id: m.id,
+      organisationId: property.organisationId,
+      propertyId: m.propertyId,
+      unitId: unit?.id || null,
+      title: m.title,
+      description: m.description,
+      category: m.category,
+      priority: m.priority,
+      status: m.status,
+      vendor: m.vendor,
+      costEstimate: m.costEstimate,
+      actualCost: m.actualCost ?? null,
+      reportedAt: iso(new Date(now.getTime() - m.hoursAgo * HOUR)),
+      scheduledFor: m.scheduledInDays ? iso(addDays(today, m.scheduledInDays)) : null,
+      resolvedAt: m.resolvedHoursAgo ? iso(new Date(now.getTime() - m.resolvedHoursAgo * HOUR)) : null,
+      blocksOccupancy: Boolean(m.blocksOccupancy),
+    });
+  }
+
+  buildActivity(db, now);
+  buildNotifications(db, now);
+
+  return db;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Derived feeds                                                           */
+/* ---------------------------------------------------------------------- */
+
+function buildActivity(db, now) {
+  const unitLabelOf = (id) => db.units.find((u) => u.id === id)?.label;
+  const tenantOf = (id) => db.tenants.find((t) => t.id === id);
+  const horizon = now.getTime() - 21 * DAY;
+
+  for (const p of db.payments) {
+    if (new Date(p.paidAt).getTime() < horizon) continue;
+    db.activities.push({
+      id: `act-${p.id}`, type: 'payment', organisationId: p.organisationId, propertyId: p.propertyId,
+      at: p.paidAt, title: `Payment received from ${tenantOf(p.tenantId)?.name}`,
+      detail: `Unit ${unitLabelOf(p.unitId)} · ${p.method}`, amount: p.amount,
+    });
+  }
+
+  for (const l of db.leases) {
+    const start = new Date(l.startDate).getTime();
+    if (start < now.getTime() - 60 * DAY || start > now.getTime()) continue;
+    db.activities.push({
+      id: `act-${l.id}`, type: 'lease', organisationId: l.organisationId, propertyId: l.propertyId,
+      at: new Date(start - 3 * DAY + 10 * HOUR).toISOString(),
+      title: 'New lease signed', detail: `${tenantOf(l.tenantId)?.name} · Unit ${unitLabelOf(l.unitId)} · ${l.termMonths}-month term`,
+    });
+  }
+
+  for (const m of db.maintenance) {
+    db.activities.push({
+      id: `act-${m.id}-open`, type: 'maintenance', organisationId: m.organisationId, propertyId: m.propertyId,
+      at: m.reportedAt, title: 'Maintenance request logged',
+      detail: `${m.title}${m.unitId ? ` · Unit ${unitLabelOf(m.unitId)}` : ''}`,
+    });
+    if (m.resolvedAt) {
+      db.activities.push({
+        id: `act-${m.id}-done`, type: 'resolved', organisationId: m.organisationId, propertyId: m.propertyId,
+        at: m.resolvedAt, title: 'Maintenance completed', detail: m.title,
+      });
+    }
+  }
+
+  for (const a of extraActivitySpecs) {
+    const property = db.properties.find((p) => p.id === a.propertyId);
+    db.activities.push({
+      id: a.id, type: a.type, organisationId: property.organisationId, propertyId: a.propertyId,
+      at: new Date(now.getTime() - a.hoursAgo * HOUR).toISOString(), title: a.title, detail: a.detail,
+    });
+  }
+
+  db.activities.sort((a, b) => new Date(b.at) - new Date(a.at));
+}
+
+function buildNotifications(db, now) {
+  const today = atMidnight(now);
+  const nameOf = (id) => db.properties.find((p) => p.id === id)?.name;
+  const unitLabelOf = (id) => db.units.find((u) => u.id === id)?.label;
+  const tenantOf = (id) => db.tenants.find((t) => t.id === id);
+  const push = (n) => db.notifications.push(n);
+
+  for (const m of db.maintenance) {
+    if (m.status === 'resolved' || !['urgent', 'high'].includes(m.priority)) continue;
+    push({
+      id: `ntf-mnt-${m.id}`, organisationId: m.organisationId, kind: m.priority === 'urgent' ? 'danger' : 'warning',
+      icon: 'wrench', at: m.reportedAt,
+      title: `${m.priority === 'urgent' ? 'Urgent' : 'High-priority'} maintenance: ${m.title}`,
+      text: `${nameOf(m.propertyId)}${m.unitId ? ` · Unit ${unitLabelOf(m.unitId)}` : ''}`,
+      href: '#/maintenance',
+    });
+  }
+
+  for (const org of db.organisations) {
+    const expiring = db.leases
+      .filter((l) => l.organisationId === org.id)
+      .filter((l) => (new Date(l.endDate) - today) / DAY <= 30)
+      .sort((a, b) => new Date(a.endDate) - new Date(b.endDate))
+      .slice(0, 3);
+    for (const l of expiring) {
+      const days = Math.round((new Date(l.endDate) - today) / DAY);
+      push({
+        id: `ntf-lse-${l.id}`, organisationId: org.id, kind: 'info', icon: 'calendar',
+        at: new Date(now.getTime() - (2 + days) * HOUR).toISOString(),
+        title: `Lease ends in ${days} days`,
+        text: `${tenantOf(l.tenantId)?.name} · ${nameOf(l.propertyId)} ${unitLabelOf(l.unitId)}`,
+        href: '#/leases?filter=expiring',
+      });
+    }
+
+    const arrears = new Map();
+    db.charges
+      .filter((c) => c.organisationId === org.id && c.amountPaid < c.amountDue && (today - new Date(c.dueDate)) / DAY > 5)
+      .forEach((c) => arrears.set(c.leaseId, (arrears.get(c.leaseId) || 0) + (c.amountDue - c.amountPaid)));
+    [...arrears.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .forEach(([leaseId, amount], i) => {
+        const lease = db.leases.find((l) => l.id === leaseId);
+        push({
+          id: `ntf-arr-${leaseId}`, organisationId: org.id, kind: 'danger', icon: 'alert',
+          at: new Date(now.getTime() - (9 + i * 20) * HOUR).toISOString(),
+          title: 'Rent arrears need follow-up', amount,
+          text: `${tenantOf(lease.tenantId)?.name} · ${nameOf(lease.propertyId)} ${unitLabelOf(lease.unitId)}`,
+          href: '#/payments?status=overdue',
+        });
+      });
+
+    const largest = db.payments
+      .filter((p) => p.organisationId === org.id && now - new Date(p.paidAt) < 4 * DAY)
+      .sort((a, b) => b.amount - a.amount)[0];
+    if (largest) {
+      push({
+        id: `ntf-pay-${largest.id}`, organisationId: org.id, kind: 'success', icon: 'check',
+        at: largest.paidAt, title: 'Payment received', amount: largest.amount,
+        text: `${tenantOf(largest.tenantId)?.name} · ${largest.method}`,
+        href: '#/payments',
+      });
+    }
+  }
+
+  db.notifications.sort((a, b) => new Date(b.at) - new Date(a.at));
+}
