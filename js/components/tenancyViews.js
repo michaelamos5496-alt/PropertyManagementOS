@@ -8,7 +8,7 @@ import { html, delegate } from '../utils/dom.js';
 import { money, date, pluralize } from '../utils/format.js';
 import { icon } from './icons.js';
 import { meter, statusBadge, LEASE_STATUS } from './ui.js';
-import { openRenewLeaseForm, openTerminateLeaseForm } from './tenancyForms.js';
+import { openRenewLeaseForm, openTerminateLeaseForm, openLeaseStatusDialog } from './tenancyForms.js';
 
 /** The tenancy card for one current or upcoming lease. */
 export function tenancyCard(l, { showTenant = false, editable = true } = {}) {
@@ -37,7 +37,7 @@ export function tenancyCard(l, { showTenant = false, editable = true } = {}) {
         <div class="row gap-2" style="margin-top:16px;flex-wrap:wrap">
           <a class="btn btn--secondary btn--sm" href="#/leases/${l.id}">${icon('lease', 14)} Open lease</a>
           ${l.canRenew ? html`<button class="btn btn--secondary btn--sm" type="button" data-renew="${l.id}">${icon('refresh', 14)} Renew</button>` : ''}
-          ${l.canTerminate ? html`<button class="btn btn--ghost btn--sm" type="button" data-terminate="${l.id}">${upcoming ? 'Cancel lease' : 'End early'}</button>` : ''}
+          <button class="btn btn--ghost btn--sm" type="button" data-lease-status="${l.id}">${icon('sliders', 14)} Change status</button>
         </div>` : ''}
     </div>`;
 }
@@ -71,6 +71,7 @@ export function leaseHistoryTable(leases, { showTenant = false, showUnit = true 
 export function bindLeaseActions(root, cleanup, findLease, { rows = true } = {}) {
   cleanup.add(delegate(root, 'click', '[data-renew]', (_e, el) => { const l = findLease(el.dataset.renew); if (l) openRenewLeaseForm({ lease: l }); }));
   cleanup.add(delegate(root, 'click', '[data-terminate]', (_e, el) => { const l = findLease(el.dataset.terminate); if (l) openTerminateLeaseForm({ lease: l }); }));
+  cleanup.add(delegate(root, 'click', '[data-lease-status]', (_e, el) => { const l = findLease(el.dataset.leaseStatus); if (l) openLeaseStatusDialog({ lease: l }); }));
   if (!rows) return;
   cleanup.add(delegate(root, 'click', 'tr[data-href]', (event, row) => { if (!event.target.closest('a, button')) window.location.hash = row.dataset.href; }));
   cleanup.add(delegate(root, 'keydown', 'tr[data-href]', (event, row) => { if (event.key === 'Enter') window.location.hash = row.dataset.href; }));

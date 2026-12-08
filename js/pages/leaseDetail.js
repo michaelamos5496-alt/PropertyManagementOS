@@ -11,7 +11,7 @@ import { money, date, monthYear, timeAgo, pluralize } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, meter, emptyState, cardHead, statusBadge, LEASE_STATUS, CHARGE_STATUS, TENANT_STATUS, ACTIVITY_ICONS } from '../components/ui.js';
-import { openRenewLeaseForm, openTerminateLeaseForm, openLeaseTermsForm } from '../components/tenancyForms.js';
+import { openRenewLeaseForm, openLeaseStatusDialog, openTerminateLeaseForm, openLeaseTermsForm } from '../components/tenancyForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { DEPOSIT_STATUS, PAYMENT_STATUS, statusOf } from '../components/financeViews.js';
 import { openGenerateChargesForm, openChargeForm, openDepositTxnForm } from '../components/financeForms.js';
@@ -196,6 +196,7 @@ export default async function leaseDetailPage(ctx) {
   const run = {
     renew: () => openRenewLeaseForm({ lease: l, onSaved: (r) => ctx.navigate(`#/leases/${r.id}`) }),
     terminate: () => openTerminateLeaseForm({ lease: l }),
+    status: () => openLeaseStatusDialog({ lease: l, onSaved: (r) => { if (r.id !== l.id) ctx.navigate(`#/leases/${r.id}`); } }),
     edit: () => openLeaseTermsForm({ lease: l }),
     generate: () => openGenerateChargesForm({ orgId, lease: l }),
     'add-charge': () => openChargeForm({ orgId, lease: l }),
@@ -203,7 +204,7 @@ export default async function leaseDetailPage(ctx) {
     delete: () => deleteWithConfirm('lease', l.id, `${l.tenantName}’s lease of Unit ${l.unitLabel}`, { confirmText: l.tenantName, onDone: () => ctx.navigate('#/leases') }),
   };
   const pageActions = [{ id: 'delete', label: 'Delete', icon: 'trash' }];
-  if (l.canTerminate) pageActions.push({ id: 'terminate', label: l.status === 'upcoming' ? 'Cancel lease' : 'End early', icon: 'close' });
+  pageActions.push({ id: 'status', label: 'Change status', icon: 'sliders', variant: l.canRenew ? undefined : 'primary' });
   if (open) pageActions.push({ id: 'edit', label: 'Edit', icon: 'edit' });
   if (l.canRenew) pageActions.push({ id: 'renew', label: 'Renew', icon: 'refresh', variant: 'primary' });
 

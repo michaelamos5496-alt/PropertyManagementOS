@@ -55,7 +55,7 @@ export default async function settingsPage(ctx) {
               ${org?.email ? html`<dt>Email</dt><dd>${org.email}</dd>` : ''}
               ${org?.website ? html`<dt>Website</dt><dd><a href="${org.website}" target="_blank" rel="noopener noreferrer">${org.website.replace(/^https?:\/\//, '')}</a></dd>` : ''}
               <dt>Currency</dt><dd>${currency().name} (${currency().code}, ${currency().symbol})</dd>
-              <dt>Data</dt><dd>${org?.client ? 'Client portfolio from its published listings; units, tenants and payments are demonstration data' : 'Fictional sample organisation'}</dd>
+              <dt>Data</dt><dd>${org?.client ? 'Client portfolio from its published listings; units, tenants and payments are demonstration data' : 'Demonstration data'}</dd>
               <dt>Your role</dt><dd>${org?.role}</dd>
               <dt>Signed in as</dt><dd>${session.user.name} · ${session.user.email}</dd>
             </dl>

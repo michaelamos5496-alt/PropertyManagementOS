@@ -18,6 +18,7 @@ import { createTopbar } from './components/topbar.js';
 import { createDock } from './components/dock.js';
 import { createMobileActions } from './components/mobileActions.js';
 import { createMobileNav } from './components/mobileNav.js';
+import { isSignedIn, showSignIn, hideSplash, signOut } from './components/signIn.js';
 import { watchSwipers } from './components/swipe.js';
 import { openCommandPalette } from './components/commandPalette.js';
 import { openMaintenanceModal } from './components/forms.js';
@@ -126,6 +127,7 @@ const topbar = createTopbar($('#topbar'), {
   onPageAction: (id, trigger) => current?.page?.onAction?.(id, trigger),
   onSwitchOrganisation: switchOrganisation,
   getSession: () => session,
+  onSignOut: signOut,
   getNotifications: () => notifications,
 });
 
@@ -176,7 +178,7 @@ function switchOrganisation(orgId) {
   const org = applyOrganisation(orgId);
   toast({
     title: `Switched to ${org.name}`,
-    text: org.client ? `Portfolio from ${org.shortName}’s listings, in ${org.currency}. Units, tenants and payments are demonstration data.` : 'Showing this sample organisation’s demonstration portfolio.',
+    text: org.client ? `Portfolio from ${org.shortName}’s listings, in ${org.currency}. Units, tenants and payments are demonstration data.` : 'Showing this organisation’s portfolio.',
     tone: 'success',
   });
   refreshChrome();
@@ -341,6 +343,13 @@ mqMobile.addEventListener('change', () => {
 
 async function boot() {
   session = await repo.getSession();
+  if (!isSignedIn()) {
+    // Demonstration sign-in (no real authentication; see signIn.js).
+    window.__fieBooted = true; // the app loaded; waiting for the user is not a failure
+    const signedIn = showSignIn(session.user);
+    await hideSplash();
+    await signedIn;
+  }
   const saved = store.get().organisationId;
   // Open the first client (G29) when the data is new, e.g. after an upgrade.
   const fresh = (await repo.getDataStatus()).generated;
@@ -350,9 +359,11 @@ async function boot() {
   await refreshChrome();
   router.start();
   window.__fieBooted = true;
+  hideSplash();
 }
 
 boot().catch((error) => {
   console.error('[FIE] failed to start', error);
+  hideSplash({ min: 0 });
   mount(view, errorPage(error).html);
 });

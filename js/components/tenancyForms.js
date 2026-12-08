@@ -15,6 +15,7 @@ import {
   field, section, options, readForm, bindValidation, applyServerError, formErrorBanner, setBusy, demoNotice, rules,
 } from './formKit.js';
 import * as repo from '../services/repository.js';
+import { statusBadge, LEASE_STATUS } from './ui.js';
 
 const { RENT_FREQUENCIES, TENANT_ID_TYPES, TERMINATION_REASONS, UNIT_TYPES } = repo.catalog;
 
@@ -496,6 +497,227 @@ export function openLeaseTermsForm({ lease, onSaved }) {
     event.preventDefault();
     if (!validate()) return;
     save(form, submit, () => repo.updateLease(lease.id, readForm(form)), { dialog, onSaved, success: () => ({ title: 'Lease details saved' }) });
+  });
+  return dialog;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Change lease status                                                     */
+/* ---------------------------------------------------------------------- */
+
+/**
+ * Every lease status can be moved on from here. Statuses come from the
+ * dates, so each choice changes the dates (with a reason kept in the
+ * history): extend, renew, give notice / end now, withdraw notice,
+ * reinstate, change dates / move in now, cancel.
+ */
+export function openLeaseStatusDialog({ lease, onSaved }) {
+  const l = lease;
+  const today = ymd();
+  const opt = (id, iconName, title, text, tone = '') => ({ id, iconName, title, text, tone });
+  const choices = [];
+  if (l.canReschedule) {
+    choices.push(opt('reschedule', 'calendar', 'Change dates or move in now', `Starts ${date(l.startDate)}. Move the start (today makes it active straight away) or the end date.`));
+  }
+  if (l.canReinstate) {
+    choices.push(l.status === 'notice'
+      ? opt('reinstate', 'refresh', 'Withdraw notice', `Keep the lease running to its agreed end, ${date(l.endDate)}. Rent for the remaining periods is owed again.`)
+      : opt('reinstate', 'restore', l.status === 'cancelled' ? 'Reinstate (undo cancellation)' : 'Reinstate (undo the ending)', `Back to running until ${date(l.endDate)}${l.endDate < today ? ' (already past, so it shows as expired; extend it next)' : ''}. Cancelled rent is restored.`));
+  }
+  if (l.status === 'notice') choices.push(opt('terminate', 'calendar', 'Change the last day', `Currently ${date(l.lastDay)}. Today or earlier ends the lease now.`));
+  if (l.canExtend) choices.push(opt('extend', 'calendar', l.status === 'expired' ? 'Extend (reactivate)' : 'Extend the end date', `Currently ends ${date(l.endDate)}. Same lease and rent; the extra periods are charged.`));
+  if (l.canRenew) choices.push(opt('renew', 'refresh', 'Renew', 'A new lease after this one, with new rent or term. This lease is kept as history.'));
+  if (['active', 'expiring'].includes(l.status)) {
+    choices.push(opt('terminate', 'close', 'Give notice or end now', 'Choose the last day: a future date puts it on notice, today or earlier ends it and frees the unit.', 'danger'));
+  }
+  if (l.status === 'notice') choices.push(opt('end-now', 'close', 'End now', 'The tenant has left: end the lease today and free the unit.', 'danger'));
+  if (l.status === 'upcoming') choices.push(opt('terminate', 'close', 'Cancel the lease', 'It never starts; kept in the history as cancelled.', 'danger'));
+
+  const explain = {
+    upcoming: 'This lease hasn’t started yet. It becomes active automatically on its start date.',
+    active: 'Running. It turns “expiring soon” 60 days before the end, then “expired” after it.',
+    expiring: `Ends ${date(l.endDate)}. Renew or extend it, or let it expire.`,
+    notice: `Ending early: the last day is ${date(l.lastDay)}, then the unit is free.`,
+    expired: `Ended on ${date(l.endDate)} with no renewal. The unit is free unless it is extended or renewed.`,
+    renewed: 'Ended and continued by a renewal. To change what happens next, open the renewal.',
+    terminated: `Ended early on ${date(l.lastDay)}${l.terminationReason ? ` (${l.terminationReason})` : ''}.`,
+    cancelled: 'Cancelled before it started.',
+  }[l.status];
+
+  const dialog = openModal({
+    title: 'Change lease status',
+    subtitle: `${l.tenantName} · Unit ${l.unitLabel} · ${l.propertyName}`,
+    className: 'modal--form',
+    body: html`
+      <div class="status-now">
+        <span class="meta">Now</span> ${statusBadge(LEASE_STATUS, l.status)}
+        <p class="meta" style="margin:8px 0 0">${explain}</p>
+      </div>
+      ${choices.length ? html`
+        <div class="status-choices" role="list">
+          ${choices.map((c) => html`
+            <button class="status-choice ${c.tone ? `status-choice--${c.tone}` : ''}" type="button" role="listitem" data-choice="${c.id}">
+              <span class="status-choice__icon">${icon(c.iconName, 18)}</span>
+              <span><span class="status-choice__title">${c.title}</span><span class="status-choice__text">${c.text}</span></span>
+              ${icon('arrowRight', 15)}
+            </button>`)}
+        </div>` : html`
+        <div class="notice" style="margin-top:16px">${icon('info', 16)}<span>${l.status === 'renewed' && l.renewalId
+          ? html`This lease continues as its renewal. <a href="#/leases/${l.renewalId}" data-modal-close>Open the renewal</a> to change it; cancelling the renewal reopens this lease.`
+          : 'No changes are possible from this status.'}</span></div>`}
+      <p class="meta" style="margin-top:16px">Statuses follow the dates. Every change is kept in the lease history with your reason.</p>`,
+    footer: html`<button class="btn btn--ghost" type="button" data-modal-close>Close</button>`,
+  });
+
+  const open = {
+    reschedule: () => openRescheduleLeaseForm({ lease: l, onSaved }),
+    reinstate: () => openReinstateLeaseForm({ lease: l, onSaved }),
+    extend: () => openExtendLeaseForm({ lease: l, onSaved }),
+    renew: () => openRenewLeaseForm({ lease: l, onSaved }),
+    terminate: () => openTerminateLeaseForm({ lease: l, onSaved }),
+    'end-now': () => openTerminateLeaseForm({ lease: { ...l, status: 'active', lastDay: today }, onSaved }),
+  };
+  dialog.element.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-choice]');
+    if (!btn) return;
+    dialog.close();
+    open[btn.dataset.choice]?.();
+  });
+  return dialog;
+}
+
+const reasonField = (placeholder) => field({ name: 'reason', label: 'Reason', full: true, hint: 'Kept in the lease history.', control: html`<input class="input" name="reason" maxlength="200" placeholder="${placeholder}">` });
+
+/** Withdraw notice, or undo a termination / cancellation. */
+export function openReinstateLeaseForm({ lease, onSaved }) {
+  const notice = lease.status === 'notice';
+  const dialog = openModal({
+    title: notice ? 'Withdraw notice' : 'Reinstate lease',
+    subtitle: `${lease.tenantName} · Unit ${lease.unitLabel}`,
+    className: 'modal--form',
+    body: html`
+      <form class="form" id="reinstate-form" novalidate>
+        ${formErrorBanner()}
+        <div class="notice">${icon('info', 16)}<span>The lease runs to its agreed end, ${date(lease.endDate)}, and Unit ${lease.unitLabel} is ${lease.startDate > ymd() ? 'booked again' : 'occupied again'}. Rent cancelled by the early end is owed again; money that became credit stays as credit to apply.${lease.depositReturned ? ` The deposit refund recorded when it ended stays on the deposit; reverse it there if it wasn’t paid.` : ''}</span></div>
+        <div class="form-grid">${reasonField(notice ? 'e.g. Tenant decided to stay' : 'e.g. Ended by mistake')}</div>
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="reinstate-form" data-submit>${notice ? 'Withdraw notice' : 'Reinstate'}</button>`,
+  });
+  const form = $('#reinstate-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  const validate = bindValidation(form, { reason: (v) => (v.trim().length < 3 ? 'Give a short reason.' : '') });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    save(form, submit, () => repo.reinstateLease(lease.id, readForm(form)), {
+      dialog, onSaved,
+      success: (l) => ({ title: notice ? 'Notice withdrawn' : 'Lease reinstated', text: `${l.tenantName} · Unit ${l.unitLabel} · ${LEASE_STATUS[l.status]?.label || l.status} to ${date(l.endDate)}` }),
+    });
+  });
+  return dialog;
+}
+
+/** Move the end date later (an expired lease becomes current again). */
+export function openExtendLeaseForm({ lease, onSaved }) {
+  const base = lease.endDate < ymd() ? ymd() : lease.endDate;
+  const presets = [3, 6, 12].map((m) => [m, endOfTerm(addDays(lease.endDate, 1), m)]);
+  const dialog = openModal({
+    title: lease.status === 'expired' ? 'Extend and reactivate lease' : 'Extend lease',
+    subtitle: `${lease.tenantName} · Unit ${lease.unitLabel} · ends ${date(lease.endDate)}`,
+    className: 'modal--form',
+    body: html`
+      <form class="form" id="extend-form" novalidate>
+        ${formErrorBanner()}
+        <div class="row gap-2" style="flex-wrap:wrap;margin-bottom:12px">
+          ${presets.map(([m, d]) => html`<button class="btn btn--secondary btn--sm" type="button" data-preset="${d}">+${m} months</button>`)}
+        </div>
+        <div class="form-grid">
+          ${field({ name: 'endDate', label: 'New end date', control: html`<input class="input num" name="endDate" type="date" min="${addDays(base, 1)}" value="${presets[2][1]}">` })}
+          ${reasonField('e.g. Tenant staying six more months')}
+        </div>
+        <p class="meta">Same rent (${money(lease.rent)} ${lease.frequencyLabel.toLowerCase()}) and terms. The added periods are charged on the usual schedule. To change the rent, renew instead.</p>
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="extend-form" data-submit>Extend</button>`,
+  });
+  const form = $('#extend-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  dialog.element.addEventListener('click', (event) => {
+    const b = event.target.closest('[data-preset]');
+    if (b) form.elements.endDate.value = b.dataset.preset;
+  });
+  const validate = bindValidation(form, {
+    endDate: (v) => (!isDay(v) ? 'Choose the new end date.' : v <= lease.endDate ? `Choose a date after ${date(lease.endDate)}.` : ''),
+    reason: (v) => (v.trim().length < 3 ? 'Give a short reason.' : ''),
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    save(form, submit, () => repo.extendLease(lease.id, readForm(form)), {
+      dialog, onSaved,
+      success: (l) => ({ title: 'Lease extended', text: `${l.tenantName} · Unit ${l.unitLabel} · now ends ${date(l.endDate)}` }),
+    });
+  });
+  return dialog;
+}
+
+/** Change an upcoming lease's dates, or move the tenant in today. */
+export function openRescheduleLeaseForm({ lease, onSaved }) {
+  const today = ymd();
+  const dialog = openModal({
+    title: 'Change lease dates',
+    subtitle: `${lease.tenantName} · Unit ${lease.unitLabel} · starts ${date(lease.startDate)}`,
+    className: 'modal--form',
+    body: html`
+      <form class="form" id="reschedule-form" novalidate>
+        ${formErrorBanner()}
+        <button class="btn btn--secondary btn--sm" type="button" data-move-in style="margin-bottom:12px">${icon('key', 14)} Move in today</button>
+        <div class="form-grid">
+          ${field({ name: 'startDate', label: 'Start date', control: html`<input class="input num" name="startDate" type="date" min="${today}" value="${lease.startDate}">` })}
+          ${field({ name: 'endDate', label: 'End date', control: html`<input class="input num" name="endDate" type="date" value="${lease.endDate}">` })}
+          ${reasonField('e.g. Tenant moving in earlier')}
+        </div>
+        <p class="meta" data-effect aria-live="polite"></p>
+        <p class="meta">Only while nothing has been paid against this lease. Its scheduled rent is rebuilt from the new dates; the old schedule is kept as superseded.</p>
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="reschedule-form" data-submit>Save dates</button>`,
+  });
+  const form = $('#reschedule-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  const months = lease.termMonths;
+  const effect = () => {
+    const s = form.elements.startDate.value;
+    $('[data-effect]', form).textContent = isDay(s) ? (s <= today ? `Active from today; Unit ${lease.unitLabel} becomes occupied.` : `Starts ${date(s)}.`) : '';
+  };
+  // Moving the start keeps the term length.
+  form.elements.startDate.addEventListener('change', () => {
+    if (isDay(form.elements.startDate.value)) form.elements.endDate.value = endOfTerm(form.elements.startDate.value, months);
+    effect();
+  });
+  $('[data-move-in]', form).addEventListener('click', () => {
+    form.elements.startDate.value = today;
+    form.elements.endDate.value = endOfTerm(today, months);
+    if (!form.elements.reason.value) form.elements.reason.value = 'Tenant moved in early';
+    effect();
+  });
+  effect();
+  const validate = bindValidation(form, {
+    startDate: (v) => (!isDay(v) ? 'Choose the start date.' : v < today ? 'The start can’t be in the past.' : ''),
+    endDate: (v) => (!isDay(v) ? 'Choose the end date.' : v < form.elements.startDate.value ? 'The end must be after the start.' : ''),
+    reason: (v) => (v.trim().length < 3 ? 'Give a short reason.' : ''),
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    save(form, submit, () => repo.rescheduleLease(lease.id, readForm(form)), {
+      dialog, onSaved,
+      success: (l) => ({ title: l.status === 'upcoming' ? 'Lease dates changed' : 'Tenant moved in', text: `${l.tenantName} · Unit ${l.unitLabel} · ${date(l.startDate)} – ${date(l.endDate)}` }),
+    });
   });
   return dialog;
 }

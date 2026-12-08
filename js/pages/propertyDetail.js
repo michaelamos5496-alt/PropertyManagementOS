@@ -102,7 +102,7 @@ function listingCard(p) {
   ].filter(([, v]) => v);
   const host = (() => { try { return new URL(l.url).host; } catch { return 'website'; } })();
   return html`
-    <article class="card listing-card">
+    <article class="card listing-card" style="grid-column:1 / -1">
       ${cardHead('Website listing', html`<a class="btn btn--ghost btn--sm" href="${l.url}" target="_blank" rel="noopener noreferrer">View on ${host} ${icon('arrowUpRight', 14)}</a>`)}
       <div class="chip-row" style="margin-bottom:16px">
         ${badge(l.status || (forSale ? 'For Sale' : 'For Rent'), forSale ? 'info' : 'accent')}
@@ -114,12 +114,15 @@ function listingCard(p) {
         <div class="listing-gallery" tabindex="0" aria-label="${p.name} listing photos (${p.gallery.length})">
           ${p.gallery.map((src, i) => html`<img src="${src}" alt="${p.name}, photo ${i + 1} of ${p.gallery.length}" loading="lazy" decoding="async">`)}
         </div>` : l.galleryIsStock ? html`<p class="meta" style="margin-bottom:16px">The website shows stock images for this listing; no photos of the property have been supplied yet.</p>` : ''}
-      <dl class="kv listing-card__facts">
-        ${facts.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}
-      </dl>
-      ${l.amenities.length ? html`
-        <h3 class="listing-card__sub">Amenities on the listing <span class="subtle num">${l.amenities.length}</span></h3>
-        <div class="chip-row">${l.amenities.map((a) => badge(a, 'plain'))}</div>` : ''}
+      <div class="slide-more" data-slide-more>
+        <dl class="kv listing-card__facts">
+          ${facts.map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}
+        </dl>
+        ${l.amenities.length ? html`
+          <h3 class="listing-card__sub">Amenities on the listing <span class="subtle num">${l.amenities.length}</span></h3>
+          <div class="chip-row listing-card__amenities">${l.amenities.map((a) => badge(a, 'plain'))}</div>` : ''}
+        ${facts.length > 4 || l.amenities.length > 6 ? html`<button class="link-btn slide-more__toggle" type="button" data-slide-more-toggle aria-expanded="false">Show all ${facts.length} details and ${pluralize(l.amenities.length, 'amenity', 'amenities')}</button>` : ''}
+      </div>
       <p class="meta" style="margin-top:16px">Imported from the client's website listing. Change it there and re-run the import to update it here.</p>
     </article>`;
 }
@@ -127,11 +130,15 @@ function listingCard(p) {
 function overviewTab(p) {
   const open = p.maintenance.filter((m) => m.status !== 'resolved');
   return html`
-    ${p.listing ? html`<div style="margin-bottom:var(--space-5, 20px)">${listingCard(p)}</div>` : ''}
-    <div class="grid grid--2">
+    <!-- On phones these cards become slides (data-swipe); the row takes the height of the card in view. -->
+    <div class="grid grid--2 property-overview" data-swipe data-swipe-fit data-swipe-label="Property overview">
+      ${p.listing ? listingCard(p) : ''}
       <article class="card">
         ${cardHead('At a glance', html`<button class="btn btn--ghost btn--sm" type="button" data-tab-link="details">All details ${icon('arrowRight', 14)}</button>`)}
-        ${p.description ? html`<div class="prose-stack" style="margin-bottom:16px">${paragraphs(p.description)}</div>` : ''}
+        ${p.description ? html`<div class="slide-more" data-slide-more style="margin-bottom:16px">
+          <div class="prose-stack glance-text">${paragraphs(p.description)}</div>
+          <button class="link-btn slide-more__toggle" type="button" data-slide-more-toggle aria-expanded="false">Read more</button>
+        </div>` : ''}
         <dl class="kv">
           <dt>Address</dt><dd>${[p.address, p.area].filter(Boolean).join(', ')}</dd>
           ${!p.stats.priceRange && p.listing?.priceLabel ? html`<dt>${p.listing.purpose.includes('Rent') ? 'Price' : 'Sale price'}</dt><dd>${p.listing.priceLabel}</dd>` : ''}
@@ -932,6 +939,15 @@ export default async function propertyDetailPage(ctx) {
       const cleanup = createCleanup();
       const panel = $('[data-panel]', root);
       bindIssueCard(root, cleanup);
+      // Phones: long slide content is trimmed with a "Show all / Read more" toggle.
+      cleanup.add(delegate(root, 'click', '[data-slide-more-toggle]', (_e, btn) => {
+        const box = btn.closest('[data-slide-more]');
+        const open = !box.classList.contains('is-open');
+        box.classList.toggle('is-open', open);
+        btn.setAttribute('aria-expanded', String(open));
+        btn.dataset.label ||= btn.textContent;
+        btn.textContent = open ? 'Show less' : btn.dataset.label;
+      }));
       const rerender = () => mount(panel, renderTab());
 
       const selectTab = (id, { focus = false } = {}) => {

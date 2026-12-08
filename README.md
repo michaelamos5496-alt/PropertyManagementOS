@@ -25,8 +25,8 @@ node scripts/import-g29.mjs "/path/to/G29 website repo"
 then bump `SCHEMA_VERSION` in `js/services/demoDatabase.js` so browsers
 reload the data. (The import is one-way: EstateOS does not update the
 website.) Units, occupancy, tenants, leases, payments and maintenance for G29
-are **demonstration data**, as are the two sample organisations (Meridian
-and Coastline, in GHS) that you can switch to from the account menu. No backend is
+are **demonstration data**. G29 is the only organisation (the earlier sample
+organisations, Meridian and Coastline, were removed). No backend is
 connected yet: what you add or change is saved in **this browser's local
 storage** so it survives a refresh, but it stays on this device and is not
 backed up, shared or secured. Settings → *Reset demonstration data* starts over.
@@ -91,6 +91,8 @@ every payment is marked *manually recorded* (`verification: manual`).
 | **Leases & readiness** | Ending a lease with today (or an earlier day) as the last day frees the room straight away; a future day puts it on notice. A maintenance request can take its room **off the market until it is fixed** (a tick box when logging it, or on the issue): the room shows *Under maintenance* and can't be let, and becomes vacant again when the request is resolved or unticked. A let room stays occupied. |
 | **Maintenance issues** | Clicking a request (Maintenance page, property tab, unit page) opens its room with the issue in full at the top: description, tenant, vendor, cost, dates, the room's availability, a status selector and the off-the-market tick box. Common-area requests open the property's Maintenance tab. |
 | **Search** | `⌘K` or `/` finds tenants by name, phone (with or without spaces), email, ID, or the unit and property they rent; units and rooms by number ("A-101", "unit A-101", "room 9") or current tenant. Selecting a tenant or unit shows everything about it beside the results (contact, ID, work, emergency contact, tenancy, rent, balance, open issues) with links to the profile, payments, lease and unit. |
+| **Change lease status** | *Change status* on every lease (lease page and tenancy cards) lists what can happen from its current status, each with a reason kept in the history. Upcoming: change dates or move in today, cancel. Active / expiring: extend, renew, give notice or end now. On notice: withdraw notice, change the last day, end now. Expired: extend (reactivates) or renew. Terminated / cancelled: reinstate, which restores the rent the early end cancelled. Renewed: open the renewal. |
+| **Splash & sign-in** | A splash screen (FIE mark on the hero artwork) shows while the app loads. A **demonstration** sign-in screen comes first: the demo account (ama.owusu@example.com) signs in with any password of 4+ characters, *Keep me signed in* remembers it in this browser, and *Sign out* in the profile menu returns to it. There is no real authentication until Supabase Auth. |
 | **Controls** | Integer amounts only; every financial write is audited (who, when, before/after); reversal instead of deletion; duplicate references refused; balances recomputed from allocations, never stored. Deleting a whole property, lease or tenant (typed confirmation) is the only path that removes payments, and it is audited. |
 
 **Simulated in this phase:** all data (localStorage), the signed-in user, the
@@ -195,6 +197,7 @@ fie/
 │   ├── portfolio.css          Phase 2: forms, image picker, portfolio, structure, unit workspace
 │   ├── tenancy.css            Phase 3: tenancy cards, availability notices
 │   ├── finance.css            Phase 4: KPIs, ledger, wizard, A4 documents, print
+│   ├── auth.css               Splash screen and demo sign-in
 │   ├── responsive.css         Breakpoints: 1360 / 1180 / 900 / 600
 │   └── mobile.css             Swipeable card rows, bottom action bar, touch sizing
 ├── js/

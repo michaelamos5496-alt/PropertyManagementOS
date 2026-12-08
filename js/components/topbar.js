@@ -14,7 +14,7 @@ import { toast } from './toast.js';
 
 const NOTIFICATION_ICONS = { danger: 'alert', warning: 'wrench', info: 'calendar', success: 'checkCircle' };
 
-export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation, getSession, getNotifications }) {
+export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation, getSession, getNotifications, onSignOut }) {
   let breadcrumbs = [];
   let actions = [];
 
@@ -142,7 +142,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
       <div class="popover__section">
         <div class="popover__label eyebrow">Organisation</div>
         ${session.organisations.map((o) => html`
-          <button class="menu-item" type="button" data-org="${o.id}" aria-pressed="${o.id === currentOrg}">
+          <button class="menu-item" type="button" data-org="${o.id}" aria-pressed="${o.id === currentOrg}" ${session.organisations.length === 1 ? 'disabled style="opacity:1;cursor:default"' : ''}>
             ${o.logo
               ? html`<span class="avatar avatar--sm avatar--square avatar--logo" style="--avatar-bg:${o.avatarBg}" aria-hidden="true"><img src="${o.logo}" alt=""></span>`
               : html`<span class="avatar avatar--sm avatar--square" style="--avatar-bg:${o.avatarBg}" aria-hidden="true">${o.shortName.slice(0, 1)}</span>`}
@@ -150,7 +150,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
               <span style="display:block">${o.name}</span>
               <span class="meta">${o.client ? 'Client' : 'Sample data'} · ${o.role} · ${o.currency}</span>
             </span>
-            ${o.id === currentOrg ? html`<span class="menu-item__end">${icon('check', 16)}</span>` : ''}
+            ${o.id === currentOrg && session.organisations.length > 1 ? html`<span class="menu-item__end">${icon('check', 16)}</span>` : ''}
           </button>`)}
       </div>
       <div class="popover__section">
@@ -180,12 +180,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
           }
           if (action?.dataset.profileAction === 'signout') {
             api.close({ restoreFocus: false });
-            toast({
-              title: 'Sign-in is not enabled yet',
-              text: 'Authentication will be provided by Supabase Auth in a later phase. This demo has no session to end.',
-              tone: 'info',
-              duration: 6000,
-            });
+            onSignOut?.();
           }
         });
       },

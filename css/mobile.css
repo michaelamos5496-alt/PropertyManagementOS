@@ -323,3 +323,24 @@
   .mobile-nav__tab--home[aria-current="page"] { color: var(--color-accent-strong); }
   .mobile-nav__tab--home:active .mobile-nav__icon { transform: scale(0.94); }
 }
+
+/* ---- Property overview cards: slides on phones ------------------------------- */
+.property-overview { align-items: start; }
+@media (max-width: 600px) {
+  .property-overview[data-swipe] { align-items: start; }
+  .property-overview[data-swipe] > .card { --swipe-item: 88%; }
+  /* The listing's photo strip scrolls inside its slide without fighting the row. */
+  .property-overview .listing-gallery { overscroll-behavior-x: contain; }
+}
+
+/* Trim long slide content on phones; "Show all / Read more" expands it. */
+.slide-more__toggle { display: none; }
+@media (max-width: 600px) {
+  .slide-more__toggle { display: inline-block; margin-top: 12px; font-weight: var(--weight-medium); color: var(--color-accent-strong); }
+  .slide-more:not(.is-open) .listing-card__facts > :nth-child(n+9) { display: none; } /* first 4 facts (dt+dd) */
+  .slide-more:not(.is-open) .listing-card__amenities > :nth-child(n+7) { display: none; }
+  .slide-more:not(.is-open) .glance-text {
+    display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .slide-more:not(.is-open) .glance-text > * + * { display: none; }
+}

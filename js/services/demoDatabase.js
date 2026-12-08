@@ -16,7 +16,7 @@ import { generateDemoDatabase } from '../data/generate.js';
 // Kept as 'estateos.*' through the rename to FIE so saved demo data is not orphaned.
 const STORAGE_KEY = 'estateos.demo-db';
 /** Bump when the shape of generated data changes, to discard old snapshots. */
-const SCHEMA_VERSION = 9; // 4: unit variants, G29 client portfolio; 5: G29 website listings; 6: tenant profiles, lease lifecycle, real dates; 7–8: financial ledger (minor units, allocations, deposits, expenses, audit); 8 drops snapshots saved by in-progress Phase 4 builds; 9 rent periods follow the lease start date
+const SCHEMA_VERSION = 10; // 10: G29 only (sample organisations removed); 4: unit variants, G29 client portfolio; 5: G29 website listings; 6: tenant profiles, lease lifecycle, real dates; 7–8: financial ledger (minor units, allocations, deposits, expenses, audit); 8 drops snapshots saved by in-progress Phase 4 builds; 9 rent periods follow the lease start date
 
 function readSnapshot() {
   if (typeof localStorage === 'undefined') return null;

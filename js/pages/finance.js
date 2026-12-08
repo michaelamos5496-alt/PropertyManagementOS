@@ -28,7 +28,8 @@ export default async function financePage(ctx) {
   const nav = queryNav(ctx);
   const o = await repo.getFinanceOverview(orgId, period);
   const k = o.kpis;
-  const range = `from=${period.from}&to=${period.to}`;
+  // Links carry the same dates to the page they open (as a custom period, so they are honoured).
+  const range = `p=custom&from=${period.from}&to=${period.to}`;
 
   const txAmount = (t) => {
     if (t.direction === 'in') return t.reversed ? html`<span class="text-muted-strike">${money(t.amount)}</span>` : html`<span class="text-success">+${money(t.amount)}</span>`;
@@ -48,7 +49,7 @@ export default async function financePage(ctx) {
     })}
     <div class="toolbar finance-period">${periodPicker(period)}</div>
 
-    <div class="kpi-grid" data-swipe="tiles" data-swipe-label="Financial summary">
+    <div class="kpi-grid kpi-grid--finance">
       ${kpi({ label: 'Rent charged', iconName: 'file', value: money(k.rentCharged, { whole: true }), note: 'Charges falling due in the period', href: `#/charges?status=all&${range}` })}
       ${kpi({ label: 'Cash received', iconName: 'wallet', value: money(k.rentCollected, { whole: true }), note: `${pluralize(k.paymentsCount, 'payment')} received in the period`, tone: 'success', href: `#/payments?${range}` })}
       ${kpi({ label: 'Outstanding', iconName: 'clock', value: money(k.outstanding, { whole: true }), note: `${pluralize(k.tenantsInArrears, 'tenant')} with a balance due`, href: '#/arrears' })}
@@ -82,24 +83,35 @@ export default async function financePage(ctx) {
 
     <div class="finance-grid">
       <section class="card card--flush">
-        ${cardHead('Property performance')}
+        ${cardHead('Property performance', html`<a class="btn btn--ghost btn--sm" href="#/reports?kind=property_income&${range}">Full report</a>`)}
         ${o.properties.length ? html`
-          <div class="table-wrap table-wrap--flat">
-            <table class="table table--compact">
-              <thead><tr><th scope="col">Property</th><th scope="col" class="is-num">Rent charged</th><th scope="col" class="is-num">Cash received</th><th scope="col" class="is-num">Collection</th><th scope="col" class="is-num">Outstanding</th><th scope="col" class="is-num">Expenses</th><th scope="col" class="is-num">Net</th></tr></thead>
-              <tbody>
-                ${o.properties.map((p) => html`
-                  <tr>
-                    <td><a href="#/properties/${p.id}">${p.name}</a></td>
-                    <td class="is-num num">${money(p.charged, { whole: true })}</td>
-                    <td class="is-num num">${money(p.collected, { whole: true })}</td>
-                    <td class="is-num num">${p.rate === null ? '—' : percent(p.rate)}</td>
-                    <td class="is-num num ${p.outstanding ? 'text-danger' : ''}">${money(p.outstanding, { whole: true })}</td>
-                    <td class="is-num num">${money(p.expenses, { whole: true })}</td>
-                    <td class="is-num num ${p.net < 0 ? 'text-danger' : ''}">${money(p.net, { whole: true })}</td>
-                  </tr>`)}
-              </tbody>
-            </table>
+          <ul class="perf-list">
+            ${o.properties.map((p) => {
+              const facts = [
+                p.charged ? html`<span>Due <b class="num">${money(p.charged, { whole: true })}</b></span>` : '',
+                p.collected ? html`<span>Received <b class="num">${money(p.collected, { whole: true })}</b></span>` : '',
+                p.outstanding ? html`<span class="text-danger">Owed <b class="num">${money(p.outstanding, { whole: true })}</b></span>` : '',
+                p.expenses ? html`<span>Spent <b class="num">${money(p.expenses, { whole: true })}</b></span>` : '',
+              ].filter(Boolean);
+              return html`
+                <li class="perf-row">
+                  <div class="perf-row__top">
+                    <a class="perf-row__name" href="#/properties/${p.id}?tab=payments">${p.name}</a>
+                    <span class="perf-row__net num ${p.net < 0 ? 'text-danger' : ''}" title="Received minus expenses">${money(p.net, { whole: true })}<small>net</small></span>
+                  </div>
+                  ${p.rate === null
+                    ? html`<p class="perf-row__none">No rent fell due in this period</p>`
+                    : html`<div class="perf-row__meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p.rate * 100)}" aria-label="${p.name}: ${percent(p.rate)} of rent due in the period paid">
+                        <span class="perf-bar"><span class="perf-bar__fill" style="width:${(p.rate * 100).toFixed(1)}%"></span></span>
+                        <span class="num">${percent(p.rate)} of rent due paid</span>
+                      </div>`}
+                  <div class="perf-row__facts">${facts}</div>
+                </li>`;
+            })}
+          </ul>
+          <div class="perf-total">
+            <span>${pluralize(o.properties.length, 'property', 'properties')} with activity</span>
+            <span class="num">Received <b>${money(o.properties.reduce((t, p) => t + p.collected, 0), { whole: true })}</b> · Net <b>${money(o.properties.reduce((t, p) => t + p.net, 0), { whole: true })}</b></span>
           </div>` : html`<div style="padding:0 24px 24px">${emptyState({ iconName: 'building', title: 'No activity in this period' })}</div>`}
       </section>
       <section class="card">
@@ -118,7 +130,7 @@ export default async function financePage(ctx) {
 
   return {
     title: 'Financial overview',
-    breadcrumbs: [{ label: 'Finance' }, { label: 'Overview' }],
+    breadcrumbs: [{ label: 'Finance' }, { label: 'Financial overview' }],
     actions: [
       { id: 'expense', label: 'Record expense', icon: 'receipt' },
       { id: 'record', label: 'Record payment', icon: 'plus', variant: 'primary' },

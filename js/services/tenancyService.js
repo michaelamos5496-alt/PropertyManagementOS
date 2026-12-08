@@ -28,6 +28,7 @@ import {
 import { chargeView, paymentView, outstandingOfCharges, nextReference } from './ledger.js';
 import {
   ensureLeaseSchedule, ensureLeaseDeposit, carryDepositToRenewal, syncDepositExpected, cancelChargesAfter, settleDepositOnExit, audit,
+  restoreLeaseCharges, supersedeLeaseSchedule,
 } from './financeService.js';
 import { ValidationError } from './errors.js';
 import { ymd, toDay, addDays, addMonths, endOfTerm, isDay, daysBetweenDays } from '../utils/dates.js';
@@ -97,6 +98,11 @@ export function unitsOutOfService() {
 /* Read models                                                             */
 /* ---------------------------------------------------------------------- */
 
+const hasLiveRenewal = (lease) => {
+  const r = lease.renewedToId ? byId(db.leases, lease.renewedToId) : null;
+  return Boolean(r && leaseStatus(r) !== 'cancelled');
+};
+
 export function describeLease(lease, now = new Date()) {
   const status = leaseStatus(lease, now);
   const tenant = byId(db.tenants, lease.tenantId);
@@ -120,6 +126,11 @@ export function describeLease(lease, now = new Date()) {
     monthlyRent: monthlyLeaseRent(lease),
     canRenew: !lease.renewedToId && ['active', 'expiring', 'expired'].includes(status),
     canTerminate: ['active', 'expiring', 'notice', 'upcoming'].includes(status),
+    // Further status changes (see changeLeaseStatus dialog):
+    canReinstate: ['notice', 'terminated', 'cancelled'].includes(status),
+    canExtend: ['active', 'expiring', 'expired', 'upcoming'].includes(status) && !hasLiveRenewal(lease),
+    canReschedule: status === 'upcoming',
+    renewalId: lease.renewedToId || null,
   };
 }
 
@@ -553,7 +564,10 @@ export async function terminateLease(leaseId, input) {
     fail(`Deposit returned must be from 0 to ${lease.deposit}.`, 'depositReturned');
   }
 
+  const previousLastDay = lease.terminatedOn;
   Object.assign(lease, { terminatedOn: lastDay, terminationReason: reason, terminationNotes: text(input.notes, 1000), depositReturned });
+  // On notice and the last day moved later: rent for the extra periods is owed again.
+  if (previousLastDay && lastDay > previousLastDay) restoreLeaseCharges(lease, lastDay, `Last day moved from ${previousLastDay} to ${lastDay}`);
   // Rent periods after the last day are no longer owed; anything already paid on them becomes credit.
   cancelChargesAfter(lease, lastDay, status === 'upcoming' ? 'Lease cancelled before it started' : `Lease ended early on ${lastDay}`);
   if (depositReturned !== null && depositReturned > 0) settleDepositOnExit(lease, depositReturned, lastDay < ymd() ? lastDay : ymd());
@@ -571,6 +585,155 @@ export async function terminateLease(leaseId, input) {
   });
   syncTenancies();
   commit({ type: 'lease:terminated', id: lease.id });
+  return clone(describeLease(lease));
+}
+
+/* ---------------------------------------------------------------------- */
+/* Status changes beyond sign / renew / end                                */
+/* ---------------------------------------------------------------------- */
+
+const requireReason = (input) => {
+  const reason = text(input.reason, 200);
+  if (reason.length < 3) fail('Give a short reason; it is kept in the history.', 'reason');
+  return reason;
+};
+
+/**
+ * Undo an early end: a lease on notice, terminated or cancelled goes back to
+ * running to its agreed end date (or upcoming, if it has not started).
+ * The rent charges the early end cancelled are restored. A deposit refund
+ * already recorded stays on the deposit; reverse it there if needed.
+ * input: { reason }
+ */
+export async function reinstateLease(leaseId, input = {}) {
+  await latency(220);
+  const lease = byId(db.leases, leaseId);
+  if (!lease) fail('Lease not found.');
+  const status = leaseStatus(lease);
+  if (!['notice', 'terminated', 'cancelled'].includes(status)) fail('Only a lease that is on notice, terminated or cancelled can be reinstated.');
+  const reason = requireReason(input);
+  const tenant = byId(db.tenants, lease.tenantId);
+  const unit = byId(db.units, lease.unitId);
+  if (!tenant || tenant.archivedAt) fail('The tenant is archived. Restore them first.');
+  if (!unit || !isLive(unit)) fail('The unit is archived. Restore it first.');
+  if (lease.renewedToId) {
+    const renewal = byId(db.leases, lease.renewedToId);
+    if (renewal && leaseStatus(renewal) !== 'cancelled') fail('This lease already has a renewal.');
+  }
+  const prev = lease.renewedFromId ? byId(db.leases, lease.renewedFromId) : null;
+  if (prev && prev.renewedToId && prev.renewedToId !== lease.id) {
+    const other = byId(db.leases, prev.renewedToId);
+    if (other && leaseStatus(other) !== 'cancelled') fail(`The earlier lease has since been renewed again (${other.reference || 'another renewal'}). Cancel that renewal first.`);
+  }
+  const conflict = conflictOn(unit.id, lease.startDate, lease.endDate, lease.id);
+  if (conflict) fail(`${describeConflict(conflict)} Reinstating would overlap it.`);
+
+  const before = { status, terminatedOn: lease.terminatedOn, terminationReason: lease.terminationReason };
+  Object.assign(lease, { terminatedOn: null, terminationReason: '', terminationNotes: '', depositReturned: null });
+  if (prev && !prev.renewedToId) prev.renewedToId = lease.id;
+  const restored = restoreLeaseCharges(lease, null, `Lease reinstated: ${reason}`);
+  const schedule = ensureLeaseSchedule(lease);
+  const now = leaseStatus(lease);
+  audit({
+    organisationId: lease.organisationId, action: 'lease.reinstated', entity: 'lease', entityId: lease.id, reference: lease.reference, reason,
+    summary: `Reinstated from ${status} to ${now}; runs to ${lease.endDate}. ${restored + schedule.created.length} rent ${restored + schedule.created.length === 1 ? 'charge' : 'charges'} owed again`,
+    changes: { before, after: { status: now, terminatedOn: null } },
+  });
+  logActivity({
+    organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: unit.id, tenantId: tenant.id, leaseId: lease.id, type: 'lease',
+    title: status === 'notice' ? 'Notice withdrawn' : 'Lease reinstated', detail: `${tenant.name} · Unit ${unit.label} · runs to ${fmtDate(lease.endDate)} · ${reason}`,
+  });
+  syncTenancies();
+  commit({ type: 'lease:reinstated', id: lease.id });
+  return clone(describeLease(lease));
+}
+
+/**
+ * Extend a running or expired lease to a later end date (an expired lease
+ * becomes current again). Rent for the added periods is scheduled.
+ * input: { endDate, reason }
+ */
+export async function extendLease(leaseId, input = {}) {
+  await latency(220);
+  const lease = byId(db.leases, leaseId);
+  if (!lease) fail('Lease not found.');
+  const status = leaseStatus(lease);
+  if (!['active', 'expiring', 'expired', 'upcoming'].includes(status)) fail(status === 'notice' ? 'This lease is on notice. Withdraw the notice first, or change its last day.' : 'Only an upcoming, running or expired lease can be extended.');
+  if (lease.renewedToId) {
+    const renewal = byId(db.leases, lease.renewedToId);
+    if (renewal && leaseStatus(renewal) !== 'cancelled') fail('This lease has a renewal. Change or cancel the renewal instead.');
+    lease.renewedToId = null; // the cancelled renewal no longer follows it
+  }
+  const reason = requireReason(input);
+  const endDate = text(input.endDate, 10);
+  if (!isDay(endDate)) fail('Choose the new end date.', 'endDate');
+  if (endDate <= lease.endDate) fail(`Choose a date after the current end, ${fmtDate(lease.endDate)}. To end sooner, end the lease early.`, 'endDate');
+  if (endDate > endOfTerm(lease.startDate, MAX_TERM_MONTHS)) fail(`Leases can run for up to ${MAX_TERM_MONTHS / 12} years. Renew instead.`, 'endDate');
+  if (status === 'expired' && endDate < ymd()) fail('The new end date is still in the past. Choose today or later.', 'endDate');
+  const unit = byId(db.units, lease.unitId);
+  const conflict = conflictOn(unit.id, addDays(lease.endDate, 1), endDate, lease.id);
+  if (conflict) fail(describeConflict(conflict), 'endDate');
+
+  const before = { status, endDate: lease.endDate };
+  lease.endDate = endDate;
+  lease.termMonths = Math.max(1, Math.round((daysBetweenDays(lease.startDate, endDate) + 1) / 30.44));
+  const schedule = ensureLeaseSchedule(lease);
+  const now = leaseStatus(lease);
+  audit({
+    organisationId: lease.organisationId, action: 'lease.extended', entity: 'lease', entityId: lease.id, reference: lease.reference, reason,
+    summary: `Extended from ${before.endDate} to ${endDate} (${status} → ${now}); ${schedule.created.length} rent ${schedule.created.length === 1 ? 'charge' : 'charges'} scheduled`,
+    changes: { before, after: { status: now, endDate } },
+  });
+  logActivity({
+    organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: lease.tenantId, leaseId: lease.id, type: 'lease',
+    title: 'Lease extended', detail: `${byId(db.tenants, lease.tenantId)?.name} · Unit ${unit?.label} · now ends ${fmtDate(endDate)} · ${reason}`,
+  });
+  syncTenancies();
+  commit({ type: 'lease:extended', id: lease.id });
+  return clone(describeLease(lease));
+}
+
+/**
+ * Change the dates of a lease that has not started (including moving the
+ * tenant in today). Only while nothing has been paid against it: its
+ * scheduled charges are superseded and rebuilt from the new dates.
+ * input: { startDate, endDate, reason }
+ */
+export async function rescheduleLease(leaseId, input = {}) {
+  await latency(220);
+  const lease = byId(db.leases, leaseId);
+  if (!lease) fail('Lease not found.');
+  if (leaseStatus(lease) !== 'upcoming') fail('Only a lease that has not started can have its dates changed. Extend it, or end it early, instead.');
+  const reason = requireReason(input);
+  const startDate = text(input.startDate, 10);
+  if (!isDay(startDate)) fail('Choose the start date.', 'startDate');
+  if (startDate < ymd()) fail('The start date can’t be in the past. Choose today or later.', 'startDate');
+  const term = termFields({ endDate: input.endDate }, { startDate });
+  const paid = db.charges.some((c) => c.leaseId === lease.id && db.allocations.some((a) => a.chargeId === c.id && !a.releasedAt));
+  if (paid) fail('Payments have been recorded against this lease. Reverse them first, or cancel the lease and sign a new one.');
+  if (lease.renewedFromId) {
+    const prev = byId(db.leases, lease.renewedFromId);
+    if (prev && startDate <= leaseLastDay(prev)) fail(`This is a renewal: it must start after the previous lease ends (${fmtDate(leaseLastDay(prev))}).`, 'startDate');
+  }
+  const conflict = conflictOn(lease.unitId, startDate, term.endDate, lease.id);
+  if (conflict) fail(describeConflict(conflict), 'startDate');
+
+  const before = { startDate: lease.startDate, endDate: lease.endDate };
+  supersedeLeaseSchedule(lease, `Lease dates changed: ${reason}`);
+  Object.assign(lease, { startDate, endDate: term.endDate, termMonths: term.termMonths, billingFrom: startDate });
+  const schedule = ensureLeaseSchedule(lease);
+  const now = leaseStatus(lease);
+  audit({
+    organisationId: lease.organisationId, action: 'lease.rescheduled', entity: 'lease', entityId: lease.id, reference: lease.reference, reason,
+    summary: `Dates changed from ${before.startDate} – ${before.endDate} to ${startDate} – ${term.endDate} (now ${now}); ${schedule.created.length} rent charges rescheduled`,
+    changes: { before, after: { startDate, endDate: term.endDate } },
+  });
+  logActivity({
+    organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: lease.tenantId, leaseId: lease.id, type: 'lease',
+    title: now === 'upcoming' ? 'Lease dates changed' : 'Tenant moved in', detail: `${byId(db.tenants, lease.tenantId)?.name} · Unit ${byId(db.units, lease.unitId)?.label} · ${fmtDate(startDate)} – ${fmtDate(term.endDate)} · ${reason}`,
+  });
+  syncTenancies();
+  commit({ type: 'lease:rescheduled', id: lease.id });
   return clone(describeLease(lease));
 }
 

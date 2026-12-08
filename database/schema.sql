@@ -322,16 +322,21 @@ create table rent_charges (
   cancelled_at     timestamptz,
   cancel_reason    text,
   cancelled_by     uuid references auth.users(id),
+  cancelled_with_lease boolean not null default false,             -- cancelled by an early end; restored if the lease is reinstated
+  restored_at      timestamptz,
+  superseded_at    timestamptz,                                    -- upcoming lease re-dated: replaced by a new schedule
   created_by       uuid references auth.users(id),
   created_at       timestamptz not null default now(),
   updated_by       uuid references auth.users(id),
   updated_at       timestamptz,
   unique (organisation_id, reference),
-  check (cancelled_at is null or cancel_reason is not null)
+  check (cancelled_at is null or cancel_reason is not null),
+  check (superseded_at is null or cancelled_at is not null)
 );
 -- One rent charge per lease and period, cancelled ones included, so a
--- cancelled period is never silently re-created by the schedule.
-create unique index rent_charges_one_per_period on rent_charges (lease_id, period_start) where kind = 'rent';
+-- cancelled period is never silently re-created by the schedule. Charges
+-- superseded when an unstarted lease's dates change are kept but excluded.
+create unique index rent_charges_one_per_period on rent_charges (lease_id, period_start) where kind = 'rent' and superseded_at is null;
 
 -- Approved changes to a charge's amount. The charge itself is never edited
 -- once anything is paid or adjusted.
@@ -502,6 +507,7 @@ create table audit_log (
 -- RPC functions to implement (SECURITY DEFINER, set search_path = public,
 -- role check via has_org_role, one transaction each):
 --   generate_lease_charges(lease_id, from, to)      idempotent
+--   reinstate_lease(lease_id, reason) / extend_lease(lease_id, end_date, reason) / reschedule_lease(lease_id, start, end, reason)
 --   create_charge / update_charge (unpaid, unadjusted only) / adjust_charge / cancel_charge
 --   record_payment(org, tenant, lease, amount_minor, paid_on, method, ref, momo…, allocations jsonb, accept_credit)
 --   reverse_payment(payment_id, reason)             releases allocations

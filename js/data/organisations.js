@@ -2,8 +2,8 @@
  * Organisations and the signed-in user.
  *
  * G29 Property Consults Limited is the first client. Its company details
- * come from its public website (g29.vercel.app). The other two
- * organisations are FICTIONAL sample companies kept for demonstration.
+ * come from its public website (g29.vercel.app). It is the only
+ * organisation; its units, tenants and money are demonstration data.
  * The user is a demonstration account.
  *
  * Replaced by Supabase `organisations`, `organisation_members` and auth user.
@@ -27,26 +27,6 @@ export const organisations = [
     logo: 'assets/images/clients/g29/g29-icon.png',
     avatarBg: 'linear-gradient(145deg, #2F3A33, #11161A)',
   },
-  {
-    id: 'org-meridian',
-    name: 'Meridian Estates Ltd',
-    shortName: 'Meridian Estates',
-    plan: 'Business',
-    city: 'Accra',
-    currency: 'GHS',
-    sample: true,
-    avatarBg: 'linear-gradient(145deg, #7E9C8A, #3F5E4A)',
-  },
-  {
-    id: 'org-coastline',
-    name: 'Coastline Homes & Hostels',
-    shortName: 'Coastline Homes',
-    plan: 'Starter',
-    city: 'Cape Coast',
-    currency: 'GHS',
-    sample: true,
-    avatarBg: 'linear-gradient(145deg, #C9A27A, #8C6440)',
-  },
 ];
 
 export const currentUser = {
@@ -56,7 +36,5 @@ export const currentUser = {
   email: 'ama.owusu@example.com',
   memberships: [
     { organisationId: 'org-g29', role: 'Manager' },
-    { organisationId: 'org-meridian', role: 'Owner' },
-    { organisationId: 'org-coastline', role: 'Manager' },
   ],
 };

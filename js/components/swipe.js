@@ -78,6 +78,8 @@ function setup(track) {
 
   const build = () => {
     slides = slidesOf(track);
+    // Watch each slide too, so a slide that grows (e.g. "Show all") resizes a fitted row.
+    if (track.hasAttribute('data-swipe-fit')) slides.forEach((s) => { if (!s.__swipeObserved) { s.__swipeObserved = true; slideResize.observe(s); } });
     const overflowing = track.scrollWidth > track.clientWidth + 2;
     const show = enabled() && overflowing && slides.length > 1 && slides.length <= 24;
     dots.hidden = !show;
@@ -120,6 +122,7 @@ function setup(track) {
     }
   });
 
+  const slideResize = new ResizeObserver(() => { if (active >= 0) fit(active); });
   const resize = new ResizeObserver(() => build());
   resize.observe(track);
   const mutations = new MutationObserver(() => build());

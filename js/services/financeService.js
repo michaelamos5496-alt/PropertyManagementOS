@@ -133,7 +133,9 @@ function chargeRecord(lease, { kind = 'rent', description, amountMinor, periodSt
  */
 export function ensureLeaseSchedule(lease, { from = null, to = null } = {}) {
   if (leaseStatus(lease) === 'cancelled') return { created: [], skipped: 0 };
-  const existing = new Set(db.charges.filter((c) => c.leaseId === lease.id && c.kind === 'rent').map((c) => c.periodStart));
+  // A cancelled charge still holds its period (no duplicates after an early end), unless it
+  // was superseded because the lease's dates were changed before it started.
+  const existing = new Set(db.charges.filter((c) => c.leaseId === lease.id && c.kind === 'rent' && !c.supersededAt).map((c) => c.periodStart));
   const created = [];
   let skipped = 0;
   for (const period of rentPeriods(lease, { currency: currencyOf(lease.organisationId), from, to })) {
@@ -210,12 +212,53 @@ function releaseAllocations(allocations, reason) {
  * after the last day are cancelled. Money already paid on them becomes
  * unapplied credit on the tenant's account, visible and reusable.
  */
+/**
+ * Reinstating a lease (or moving its last day later): restore the rent
+ * charges its early end cancelled, for periods starting on or before
+ * `upTo` (default: all). Money released from them stays as tenant credit,
+ * to apply again. Returns the number restored.
+ */
+export function restoreLeaseCharges(lease, upTo = null, note = 'Lease reinstated') {
+  const ended = /^Lease (ended early|cancelled before it started)/;
+  let count = 0;
+  for (const c of db.charges) {
+    if (c.leaseId !== lease.id || c.kind !== 'rent' || !c.cancelledAt || c.supersededAt) continue;
+    if (!(c.cancelledWithLease || ended.test(c.cancelReason || ''))) continue;
+    if (upTo && c.periodStart > upTo) continue;
+    Object.assign(c, { cancelledAt: null, cancelReason: '', cancelNotes: '', cancelledBy: null, cancelledWithLease: false, restoredAt: nowIso(), restoredBy: actor(), restoreReason: note });
+    count += 1;
+  }
+  if (count) {
+    touch();
+    audit({ organisationId: lease.organisationId, action: 'charges.restored', entity: 'lease', entityId: lease.id, reference: lease.reference, summary: `${count} rent ${count === 1 ? 'charge' : 'charges'} restored: ${note}` });
+  }
+  return count;
+}
+
+/**
+ * An upcoming lease's dates changed: its scheduled rent charges (none paid)
+ * are superseded (kept, cancelled, out of the schedule) and the schedule is
+ * rebuilt from the new dates.
+ */
+export function supersedeLeaseSchedule(lease, reason) {
+  let count = 0;
+  for (const c of db.charges) {
+    if (c.leaseId !== lease.id || c.kind !== 'rent' || c.supersededAt) continue;
+    if (!c.cancelledAt) cancelChargeRecord(c, reason);
+    c.supersededAt = nowIso();
+    count += 1;
+  }
+  if (count) touch();
+  return count;
+}
+
 export function cancelChargesAfter(lease, lastDay, reason) {
   let count = 0;
   let released = 0;
   for (const c of db.charges) {
     if (c.leaseId !== lease.id || c.kind !== 'rent' || c.cancelledAt || c.periodStart <= lastDay) continue;
     released += cancelChargeRecord(c, reason);
+    c.cancelledWithLease = true; // so reinstating the lease can restore exactly these
     count += 1;
   }
   if (count) {

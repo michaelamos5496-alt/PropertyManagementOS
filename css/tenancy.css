@@ -36,3 +36,26 @@
   .tenancy__dates > span:last-child { text-align: right; }
   .tenancy__bar { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* ---- Change lease status dialog --------------------------------------------- */
+.status-now { padding: 12px 14px; border-radius: var(--radius-lg); background: var(--color-surface-2, rgba(0,0,0,0.03)); }
+.status-choices { display: grid; gap: 8px; margin-top: 16px; }
+.status-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-line);
+  background: var(--color-surface, #fff);
+  text-align: left;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+.status-choice:hover, .status-choice:focus-visible { border-color: var(--color-accent); background: var(--color-accent-soft); }
+.status-choice > svg { color: var(--color-ink-3); }
+.status-choice__icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: var(--color-accent-strong); background: var(--color-accent-soft); }
+.status-choice--danger .status-choice__icon { color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 10%, transparent); }
+.status-choice__title { display: block; font-weight: var(--weight-medium); }
+.status-choice__text { display: block; margin-top: 2px; font-size: 13px; color: var(--color-ink-3); }
