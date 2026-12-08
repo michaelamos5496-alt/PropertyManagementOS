@@ -19,6 +19,8 @@ import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { toast } from '../components/toast.js';
 import { openActionMenu } from '../components/actionMenu.js';
 import { openTenantForm, openLeaseForm } from '../components/tenancyForms.js';
+import { PAYMENT_STATUS, DEPOSIT_STATUS, statusOf } from '../components/financeViews.js';
+import { openApplyCreditForm, openFollowUpForm } from '../components/financeForms.js';
 
 const notFound = () => ({
   title: 'Tenant not found',
@@ -34,12 +36,12 @@ export default async function tenantDetailPage(ctx) {
   const { params, orgId } = ctx;
   const t = await repo.getTenant(params.id);
   if (!t || t.organisationId !== orgId) return notFound();
+  const tab = ctx.query.tab === 'financial' ? 'financial' : 'profile';
+  const fin = tab === 'financial' ? await repo.getTenantFinance(t.id) : null;
 
   const active = t.leases.filter((l) => l.current || l.status === 'upcoming');
   const editable = !t.archived;
   const company = t.type === 'company';
-  const unpaid = t.charges.filter((c) => c.balance > 0);
-  const paidTotal = t.payments.reduce((s, p) => s + p.amount, 0);
 
   const newLease = () => openLeaseForm({ orgId, preset: { tenantId: t.id } });
   const archive = async () => {
@@ -76,6 +78,13 @@ export default async function tenantDetailPage(ctx) {
         <button class="btn btn--secondary btn--sm" type="button" data-action="restore">${icon('restore', 14)} Restore</button>
       </div>` : ''}
 
+    <div class="workspace-tabs">
+      <div class="tabs" role="tablist" aria-label="Tenant sections">
+        ${[['profile', 'Profile & tenancy'], ['financial', 'Financial']].map(([id, label]) => html`<button class="tab" type="button" role="tab" data-tab="${id}" aria-selected="${id === tab}">${label}${id === 'financial' && t.balance > 0 ? html` <span class="tab__count">${money(t.balance, { whole: true })}</span>` : ''}</button>`)}
+      </div>
+    </div>
+
+    ${tab === 'financial' ? financialTab(t, fin, editable) : html`
     <div class="grid grid--2" style="align-items:start">
       <article class="card">
         ${cardHead(active.length > 1 ? `Tenancies (${active.length})` : 'Tenancy', editable ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="new-lease">${icon('plus', 14)} New lease</button>` : '')}
@@ -117,42 +126,6 @@ export default async function tenantDetailPage(ctx) {
       ${t.leases.length ? leaseHistoryTable(t.leases) : html`<div style="padding:0 var(--space-5) var(--space-5)">${emptyState({ iconName: 'lease', title: 'No leases yet' })}</div>`}
     </article>
 
-    <div class="grid grid--2" style="align-items:start;margin-top:var(--space-5)">
-      <article class="card card--flush">
-        ${cardHead('Rent charges', html`<span class="meta">${money(t.balance)} outstanding</span>`)}
-        ${t.charges.length ? html`
-          <div class="table-wrap" style="margin:0">
-            <table class="table">
-              <thead><tr><th scope="col">Period</th><th scope="col" class="is-num">Amount</th><th scope="col" class="is-num">Balance</th><th scope="col">Status</th></tr></thead>
-              <tbody>
-                ${t.charges.slice(0, 12).map((c) => html`
-                  <tr>
-                    <td>${monthYear(c.period)}<span class="table__sub">Unit ${c.unitLabel}</span></td>
-                    <td class="is-num">${money(c.amountDue)}</td>
-                    <td class="is-num ${c.balance ? 'text-danger' : ''}">${money(c.balance)}</td>
-                    <td>${statusBadge(CHARGE_STATUS, c.status)}${c.balance && editable ? html`<button class="link-btn table__sub" type="button" data-record="${c.id}">Record payment</button>` : ''}</td>
-                  </tr>`)}
-              </tbody>
-            </table>
-          </div>
-          ${t.charges.length > 12 ? html`<p class="meta" style="padding:12px var(--space-5)">Showing the latest 12 of ${t.charges.length}.</p>` : ''}`
-          : html`<div style="padding:0 var(--space-5) var(--space-5)">${emptyState({ iconName: 'receipt', title: 'No rent charged yet', text: 'Charges start on a lease’s start date.' })}</div>`}
-      </article>
-      <article class="card">
-        ${cardHead('Payments', html`<span class="meta">${money(paidTotal)} received</span>`)}
-        ${t.payments.length ? html`
-          <div class="list">
-            ${t.payments.slice(0, 8).map((p) => html`
-              <div class="list-row">
-                <span class="building__icon">${icon('wallet', 16)}</span>
-                <span class="list-row__body"><span class="list-row__title" style="display:block">${money(p.amount)}</span><span class="list-row__sub" style="display:block">${date(p.paidAt)} · ${p.method} · Unit ${p.unitLabel}</span></span>
-                <span class="list-row__end meta num">${p.reference}</span>
-              </div>`)}
-          </div>` : emptyState({ iconName: 'wallet', title: 'No payments yet' })}
-        ${unpaid.length ? html`<p class="meta" style="margin-top:12px">${pluralize(unpaid.length, 'charge')} unpaid · ${percent(t.charges.length ? (t.charges.length - unpaid.length) / t.charges.length : 1, 0)} of charges settled</p>` : ''}
-      </article>
-    </div>
-
     <article class="card" style="margin-top:var(--space-5)">
       ${cardHead('Activity')}
       ${t.activity.length ? html`<div class="list">${t.activity.map((a) => html`
@@ -161,7 +134,7 @@ export default async function tenantDetailPage(ctx) {
           <span class="list-row__body"><span class="list-row__title" style="display:block">${a.title}</span><span class="list-row__sub" style="display:block">${a.detail || ''}</span></span>
           <span class="list-row__end meta">${timeAgo(a.at)}</span>
         </div>`)}</div>` : emptyState({ iconName: 'clock', title: 'No activity yet' })}
-    </article>`;
+    </article>`}`;
 
   return {
     title: t.name,
@@ -195,10 +168,105 @@ export default async function tenantDetailPage(ctx) {
     mount(root) {
       const cleanup = createCleanup();
       cleanup.add(delegate(root, 'click', '[data-action]', (_e, el) => this.onAction(el.dataset.action)));
-      cleanup.add(delegate(root, 'click', '[data-record]', (_e, el) => ctx.actions.recordPayment(el.dataset.record)));
+      cleanup.add(delegate(root, 'click', '[data-record]', (_e, el) => ctx.actions.recordPayment(el.dataset.record ? el.dataset.record : { tenantId: t.id })));
+      cleanup.add(delegate(root, 'click', '[data-tab]', (_e, el) => { ctx.setQuery({ tab: el.dataset.tab === 'profile' ? null : el.dataset.tab }); ctx.reload(); }));
+      cleanup.add(delegate(root, 'click', '[data-apply-credit]', () => openApplyCreditForm({ tenantId: t.id, tenantName: t.name, credit: fin.totals.credit })));
+      cleanup.add(delegate(root, 'click', '[data-follow-up]', () => openFollowUpForm({ orgId, tenantId: t.id, tenantName: t.name })));
       bindLeaseActions(root, cleanup, (id) => t.leases.find((l) => l.id === id));
       return cleanup.run;
     },
   };
 }
 
+
+
+/* ---- Financial tab ------------------------------------------------------ */
+
+function financialTab(t, fin, editable) {
+  const T = fin.totals;
+  const tile = (label, value, tone = '') => html`<div class="fin-totals__item"><div class="fin-totals__label">${label}</div><div class="fin-totals__value num ${tone ? `text-${tone}` : ''}">${money(value)}</div></div>`;
+  const charges = fin.charges.filter((c) => c.status !== 'upcoming' || c.dueDate <= new Date(Date.now() + 120 * 86400000).toISOString().slice(0, 10));
+  return html`
+    <div class="fin-totals" style="margin-bottom:var(--space-5)">
+      ${tile('Charged to date', T.charged)}
+      ${tile('Paid on charges', T.paid, 'success')}
+      ${tile('Outstanding', T.outstanding, T.outstanding ? 'danger' : '')}
+      ${tile('Of which overdue', T.overdue, T.overdue ? 'danger' : '')}
+      ${tile('Unapplied credit', T.credit)}
+      ${tile('Upcoming (not yet due)', T.upcoming)}
+      ${tile('Money received', T.received)}
+      ${tile('Deposits held (not income)', T.depositsHeld)}
+    </div>
+    <div class="toolbar">
+      ${editable ? html`<button class="btn btn--primary btn--sm" type="button" data-record="">${icon('wallet', 14)} Record payment</button>` : ''}
+      ${fin.canApplyCredit ? html`<button class="btn btn--secondary btn--sm" type="button" data-apply-credit>${icon('coins', 14)} Apply ${money(T.credit)} credit</button>` : ''}
+      <button class="btn btn--secondary btn--sm" type="button" data-follow-up>${icon('phone', 14)} Add follow-up</button>
+      <a class="btn btn--ghost btn--sm" href="#/reports?kind=tenant_statement&tenant=${t.id}">${icon('file', 14)} Statement</a>
+    </div>
+
+    <article class="card card--flush">
+      ${cardHead('Charges', html`<a class="btn btn--ghost btn--sm" href="#/charges?tenant=${t.id}&status=all">All charges</a>`)}
+      ${charges.length ? html`
+        <div class="table-wrap table-wrap--flat">
+          <table class="table table--compact">
+            <thead><tr><th scope="col">Charge</th><th scope="col">Unit</th><th scope="col">Due</th><th scope="col" class="is-num">Amount</th><th scope="col" class="is-num">Paid</th><th scope="col" class="is-num">Outstanding</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+            <tbody>
+              ${charges.slice(0, 30).map((c) => html`
+                <tr class="${c.status === 'cancelled' ? 'is-muted' : ''}">
+                  <td><a href="#/charges/${c.id}">${c.description}</a><span class="table__sub">${c.reference}</span></td>
+                  <td>${c.unitLabel}<span class="table__sub">${c.leaseReference || ''}</span></td>
+                  <td class="num nowrap">${date(c.dueDate)}</td>
+                  <td class="is-num num">${money(c.amountDue)}</td>
+                  <td class="is-num num">${money(c.amountPaid)}</td>
+                  <td class="is-num num ${c.status === 'overdue' ? 'text-danger' : ''}">${money(c.balance)}</td>
+                  <td>${statusBadge(CHARGE_STATUS, c.status)}</td>
+                  <td>${c.balance > 0 && editable ? html`<button class="btn btn--secondary btn--sm" type="button" data-record="${c.id}">Record</button>` : ''}</td>
+                </tr>`)}
+            </tbody>
+          </table>
+        </div>
+        ${charges.length > 30 ? html`<p class="table-footer">Latest 30 of ${charges.length}. <a href="#/charges?tenant=${t.id}&status=all">See all</a></p>` : ''}`
+        : html`<div style="padding:0 24px 24px">${emptyState({ iconName: 'file', title: 'No charges yet' })}</div>`}
+    </article>
+
+    <div class="grid grid--2" style="align-items:start;margin-top:var(--space-5)">
+      <article class="card card--flush">
+        ${cardHead('Payments & receipts', html`<a class="btn btn--ghost btn--sm" href="#/payments?tenant=${t.id}">All payments</a>`)}
+        ${fin.payments.length ? html`
+          <div class="table-wrap table-wrap--flat">
+            <table class="table table--compact">
+              <thead><tr><th scope="col">Received</th><th scope="col">Payment · receipt</th><th scope="col">Method</th><th scope="col" class="is-num">Amount</th><th scope="col">Status</th></tr></thead>
+              <tbody>
+                ${fin.payments.slice(0, 20).map((p) => html`
+                  <tr class="${p.reversed ? 'is-muted' : ''}">
+                    <td class="num nowrap">${date(p.paidOn)}</td>
+                    <td class="num"><a href="#/payments/${p.id}">${p.reference}</a><span class="table__sub"><a href="#/receipts/${p.id}">${p.receiptNumber}</a></span></td>
+                    <td>${p.method}${p.unapplied ? html`<span class="table__sub">${money(p.unapplied)} credit</span>` : ''}</td>
+                    <td class="is-num num ${p.reversed ? 'text-muted-strike' : ''}">${money(p.amount)}</td>
+                    <td>${statusOf(PAYMENT_STATUS, p.status)}</td>
+                  </tr>`)}
+              </tbody>
+            </table>
+          </div>` : html`<div style="padding:0 24px 24px">${emptyState({ iconName: 'wallet', title: 'No payments yet' })}</div>`}
+      </article>
+      <div class="finance-stack">
+        <article class="card card--flush">
+          ${cardHead('Security deposits')}
+          ${fin.deposits.length ? html`
+            <div class="table-wrap table-wrap--flat">
+              <table class="table table--compact">
+                <thead><tr><th scope="col">Deposit</th><th scope="col" class="is-num">Expected</th><th scope="col" class="is-num">Held</th><th scope="col">Status</th></tr></thead>
+                <tbody>
+                  ${fin.deposits.map((d) => html`<tr><td class="num"><a href="#/deposits/${d.id}">${d.reference}</a><span class="table__sub">Unit ${d.unitLabel}</span></td><td class="is-num num">${money(d.expected)}</td><td class="is-num num">${money(d.held)}</td><td>${statusOf(DEPOSIT_STATUS, d.status)}</td></tr>`)}
+                </tbody>
+              </table>
+            </div>` : html`<p class="meta" style="padding:0 24px 24px">No deposit on record.</p>`}
+        </article>
+        <article class="card">
+          ${cardHead('Follow-ups')}
+          ${fin.followUps.length ? html`<div class="audit-list">${fin.followUps.slice(0, 10).map((f) => html`<div class="audit-item"><div><div class="audit-item__text"><strong>${f.typeLabel}</strong> · ${f.text}</div><div class="audit-item__meta">${f.createdBy} · ${date(f.createdAt.slice(0, 10))}${f.followUpOn ? ` · follow up ${date(f.followUpOn)}` : ''}</div></div></div>`)}</div>`
+            : html`<p class="meta">No notes recorded.</p>`}
+        </article>
+      </div>
+    </div>`;
+}

@@ -1,6 +1,7 @@
 /**
  * Maintenance — requests across the portfolio, by priority. Status can be
- * advanced inline (open → in progress → resolved).
+ * advanced inline (open → in progress → resolved). Clicking a request opens
+ * its room (or the property, for common areas) with the issue in full.
  */
 
 import { html, mount, $, delegate, createCleanup } from '../utils/dom.js';
@@ -10,6 +11,7 @@ import { icon } from '../components/icons.js';
 import { emptyState, statusBadge, priorityTag, MAINTENANCE_STATUS } from '../components/ui.js';
 import { toast } from '../components/toast.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
+import { issueHref } from '../components/maintenanceViews.js';
 
 const FILTERS = [
   { id: 'active', label: 'Active' },
@@ -45,15 +47,15 @@ export default async function maintenancePage(ctx) {
           ${rows.map((m) => {
             const next = NEXT_STEP[m.status];
             return html`
-              <div class="list-row" style="align-items:flex-start;padding:16px 0">
+              <div class="list-row list-row--link" data-href="${issueHref(m)}" style="align-items:flex-start;padding:16px 0;cursor:pointer">
                 <span class="list-row__icon list-row__icon--${m.status === 'resolved' ? 'success' : m.priority === 'urgent' || m.priority === 'high' ? 'danger' : 'warning'}">${icon(m.status === 'resolved' ? 'checkCircle' : 'wrench', 16)}</span>
                 <span class="list-row__body">
                   <span class="row gap-2" style="flex-wrap:wrap">
-                    <span class="h3">${m.title}</span>
+                    <a class="h3" href="${issueHref(m)}" style="color:inherit">${m.title}</a>
                     ${statusBadge(MAINTENANCE_STATUS, m.status)}
                   </span>
                   <span class="list-row__sub" style="display:block;margin-top:2px">
-                    <a href="#/properties/${m.propertyId}?tab=maintenance">${m.propertyName}</a> · ${m.unitLabel ? `Unit ${m.unitLabel}` : 'Common area'} · ${m.category} · ${m.id.toUpperCase()}
+                    ${m.propertyName} · ${m.unitLabel ? `Unit ${m.unitLabel}` : 'Common area'} · ${m.category} · ${m.id.toUpperCase()}
                   </span>
                   ${m.description ? html`<span class="muted" style="display:block;margin-top:6px;font-size:var(--text-sm);max-width:80ch">${m.description}</span>` : ''}
                   <span class="row gap-4" style="margin-top:10px;flex-wrap:wrap;font-size:var(--text-xs)">
@@ -62,6 +64,7 @@ export default async function maintenancePage(ctx) {
                     ${m.vendor ? html`<span class="subtle">${icon('user', 13)} ${m.vendor}</span>` : html`<span class="text-warning">No vendor assigned</span>`}
                     ${m.scheduledFor ? html`<span class="subtle">Scheduled ${date(m.scheduledFor)}</span>` : ''}
                     ${m.resolvedAt ? html`<span class="subtle">Resolved ${timeAgo(m.resolvedAt)}</span>` : ''}
+                    ${m.blocksOccupancy && m.status !== 'resolved' ? html`<span class="text-warning">${icon('alert', 13)} Unit off the market</span>` : ''}
                   </span>
                 </span>
                 <span class="list-row__end" style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
@@ -112,11 +115,15 @@ export default async function maintenancePage(ctx) {
         ctx.setQuery({ status: filter === 'active' ? null : filter });
         mount($('[data-results]', root), list());
       }));
+      cleanup.add(delegate(root, 'click', '[data-href]', (event, row) => {
+        if (!event.target.closest('a, button, input, select')) ctx.navigate(row.dataset.href);
+      }));
       cleanup.add(delegate(root, 'click', '[data-delete-request]', (_e, el) => deleteWithConfirm('maintenance', el.dataset.deleteRequest, el.dataset.name)));
       cleanup.add(delegate(root, 'click', '[data-advance]', async (_e, el) => {
         el.disabled = true;
         const record = await repo.updateMaintenanceStatus(el.dataset.advance, el.dataset.next);
-        toast({ title: `${MAINTENANCE_STATUS[record.status].label}: ${record.title}`, text: 'Updated for this session only.', tone: 'success' });
+        const readiness = record.blocksOccupancy && record.unitId ? (record.status === 'resolved' ? ` Unit ${record.unitLabel} is available to let again.` : ` Unit ${record.unitLabel} stays off the market.`) : '';
+        toast({ title: `${MAINTENANCE_STATUS[record.status].label}: ${record.title}`, text: `Saved in this browser.${readiness}`, tone: 'success' });
       }));
       return cleanup.run;
     },

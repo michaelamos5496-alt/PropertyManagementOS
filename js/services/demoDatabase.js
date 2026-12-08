@@ -16,7 +16,7 @@ import { generateDemoDatabase } from '../data/generate.js';
 // Kept as 'estateos.*' through the rename to FIE so saved demo data is not orphaned.
 const STORAGE_KEY = 'estateos.demo-db';
 /** Bump when the shape of generated data changes, to discard old snapshots. */
-const SCHEMA_VERSION = 7; // 4: unit variants, G29 client portfolio; 5: G29 website listings; 6: tenant profiles, lease lifecycle, real dates; 7: financial ledger (minor units, allocations, deposits, expenses, audit)
+const SCHEMA_VERSION = 9; // 4: unit variants, G29 client portfolio; 5: G29 website listings; 6: tenant profiles, lease lifecycle, real dates; 7–8: financial ledger (minor units, allocations, deposits, expenses, audit); 8 drops snapshots saved by in-progress Phase 4 builds; 9 rent periods follow the lease start date
 
 function readSnapshot() {
   if (typeof localStorage === 'undefined') return null;
@@ -25,6 +25,11 @@ function readSnapshot() {
     if (!raw) return null;
     const snap = JSON.parse(raw);
     if (snap?.version !== SCHEMA_VERSION || !snap.db?.properties) return null;
+    // A snapshot missing the ledger collections is unusable: start afresh.
+    const d = snap.db;
+    const ledgerOk = ['charges', 'payments', 'allocations', 'deposits', 'expenses', 'auditLog'].every((k) => Array.isArray(d[k]))
+      && d.finance?.ledgerOpenedOn && (d.charges.length === 0 || typeof d.charges[0].amountMinor === 'number');
+    if (!ledgerOk) return null;
     // Dates are kept as recorded (Phase 3): leases expire and rent falls due
     // as real time passes. "Reset demonstration data" starts a fresh timeline.
     return { db: snap.db };

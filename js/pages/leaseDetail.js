@@ -13,6 +13,8 @@ import { icon } from '../components/icons.js';
 import { avatar, meter, emptyState, cardHead, statusBadge, LEASE_STATUS, CHARGE_STATUS, TENANT_STATUS, ACTIVITY_ICONS } from '../components/ui.js';
 import { openRenewLeaseForm, openTerminateLeaseForm, openLeaseTermsForm } from '../components/tenancyForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
+import { DEPOSIT_STATUS, PAYMENT_STATUS, statusOf } from '../components/financeViews.js';
+import { openGenerateChargesForm, openChargeForm, openDepositTxnForm } from '../components/financeForms.js';
 
 const notFound = () => ({
   title: 'Lease not found',
@@ -40,6 +42,7 @@ export default async function leaseDetailPage(ctx) {
   const { params, orgId } = ctx;
   const l = await repo.getLease(params.id);
   if (!l || l.organisationId !== orgId) return notFound();
+  const fin = await repo.getLeaseFinance(l.id);
   const t = l.tenant;
   const open = !l.ended;
 
@@ -59,7 +62,7 @@ export default async function leaseDetailPage(ctx) {
   const page = html`
     <section class="property-head unit-head">
       <div>
-        <p class="page-head__meta"><a class="unit-head__crumb" href="#/properties/${l.propertyId}">${l.propertyName}</a> · Unit ${l.unitLabel}</p>
+        <p class="page-head__meta">${l.reference ? html`${l.reference} · ` : ''}<a class="unit-head__crumb" href="#/properties/${l.propertyId}">${l.propertyName}</a> · Unit ${l.unitLabel}</p>
         <h1 class="display page-head__title" style="max-width:none">Lease · ${l.tenantName}</h1>
         <p class="page-head__lede">${date(l.startDate)} – ${date(l.status === 'cancelled' ? l.endDate : l.lastDay)} · ${money(l.rent)} ${l.frequencyLabel.toLowerCase()}</p>
         <div class="property-head__tags">
@@ -122,34 +125,65 @@ export default async function leaseDetailPage(ctx) {
       </div>
     </div>
 
+    <article class="card card--flush" style="margin-top:var(--space-5)">
+      ${cardHead('Rent schedule', html`
+        ${open || l.status === 'upcoming' ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="add-charge">${icon('plus', 14)} Add charge</button>` : ''}
+        ${fin.missingPeriods ? html`<button class="btn btn--secondary btn--sm" type="button" data-action="generate">${icon('refresh', 14)} Generate ${pluralize(fin.missingPeriods, 'missing charge')}</button>` : ''}`)}
+      <div style="padding:0 var(--space-6) var(--space-4)">
+        <dl class="figure-row">
+          <div class="figure-row__item"><dt>Scheduled</dt><dd class="num">${money(fin.totals.scheduled)}</dd></div>
+          <div class="figure-row__item"><dt>Paid</dt><dd class="num text-success">${money(fin.totals.paid)}</dd></div>
+          <div class="figure-row__item"><dt>Outstanding (due)</dt><dd class="num ${fin.totals.outstanding ? 'text-danger' : ''}">${money(fin.totals.outstanding)}</dd></div>
+          <div class="figure-row__item"><dt>Future charges</dt><dd class="num">${money(fin.totals.future)}</dd></div>
+        </dl>
+        <p class="meta" style="margin-top:8px">${l.frequencyLabel} rent from ${date(fin.billingFrom)}${fin.billingFrom > l.startDate ? ' (earlier rent was settled before FIE)' : ''}. Charges are issued 14 days before they fall due. ${fin.missingPeriods ? `${pluralize(fin.missingPeriods, 'period')} of the lease term ${fin.missingPeriods === 1 ? 'has' : 'have'} no charge yet.` : 'Every period of the term has its charge.'}</p>
+      </div>
+      ${fin.charges.length ? html`
+        <div class="table-wrap table-wrap--flat">
+          <table class="table table--compact">
+            <thead><tr><th scope="col">Charge</th><th scope="col">Period</th><th scope="col">Due</th><th scope="col" class="is-num">Amount</th><th scope="col" class="is-num">Paid</th><th scope="col" class="is-num">Outstanding</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+            <tbody>
+              ${fin.charges.map((c) => html`
+                <tr class="${c.status === 'cancelled' ? 'is-muted' : ''}">
+                  <td><a href="#/charges/${c.id}">${c.description}</a><span class="table__sub">${c.reference}</span></td>
+                  <td class="num nowrap">${c.periodStart === c.periodEnd ? date(c.periodStart) : `${date(c.periodStart)} – ${date(c.periodEnd)}`}</td>
+                  <td class="num nowrap">${date(c.dueDate)}</td>
+                  <td class="is-num num">${money(c.amountDue)}</td>
+                  <td class="is-num num">${money(c.amountPaid)}</td>
+                  <td class="is-num num ${c.status === 'overdue' ? 'text-danger' : ''}">${money(c.balance)}</td>
+                  <td>${statusBadge(CHARGE_STATUS, c.status)}</td>
+                  <td>${c.balance > 0 ? html`<button class="btn btn--secondary btn--sm" type="button" data-record="${c.id}">Record</button>` : ''}</td>
+                </tr>`)}
+            </tbody>
+          </table>
+        </div>`
+        : html`<div style="padding:0 var(--space-5) var(--space-5)">${emptyState({ iconName: 'receipt', title: 'No charges yet', text: fin.missingPeriods ? 'Generate the schedule from the lease terms.' : '' })}</div>`}
+    </article>
+
     <div class="grid grid--2" style="align-items:start;margin-top:var(--space-5)">
-      <article class="card card--flush">
-        ${cardHead('Rent charges', html`<span class="meta">${money(l.balance)} outstanding</span>`)}
-        ${l.charges.length ? html`
-          <div class="table-wrap" style="margin:0">
-            <table class="table">
-              <thead><tr><th scope="col">Period</th><th scope="col" class="is-num">Amount</th><th scope="col" class="is-num">Balance</th><th scope="col">Status</th></tr></thead>
-              <tbody>
-                ${l.charges.map((c) => html`
-                  <tr>
-                    <td>${monthYear(c.period)}<span class="table__sub">due ${date(c.dueDate)}</span></td>
-                    <td class="is-num">${money(c.amountDue)}</td>
-                    <td class="is-num ${c.balance ? 'text-danger' : ''}">${money(c.balance)}</td>
-                    <td>${statusBadge(CHARGE_STATUS, c.status)}${c.balance ? html`<button class="link-btn table__sub" type="button" data-record="${c.id}">Record payment</button>` : ''}</td>
-                  </tr>`)}
-              </tbody>
-            </table>
-          </div>`
-          : html`<div style="padding:0 var(--space-5) var(--space-5)">${emptyState({ iconName: 'receipt', title: l.status === 'upcoming' ? 'Rent starts with the lease' : 'No rent charged', text: l.status === 'upcoming' ? `The first charge falls due on ${date(l.startDate)}.` : '' })}</div>`}
+      <article class="card">
+        ${cardHead('Security deposit', fin.deposit ? html`<a class="btn btn--ghost btn--sm" href="#/deposits/${fin.deposit.id}">Open ${icon('arrowRight', 14)}</a>` : '')}
+        ${fin.deposit ? html`
+          <dl class="kv">
+            <dt>Reference</dt><dd class="num">${fin.deposit.reference}</dd>
+            <dt>Status</dt><dd>${statusOf(DEPOSIT_STATUS, fin.deposit.status)}</dd>
+            <dt>Expected</dt><dd class="num">${money(fin.deposit.expected)}</dd>
+            <dt>Received</dt><dd class="num">${money(fin.deposit.received)}${fin.deposit.receivedOn ? html` <span class="subtle">on ${date(fin.deposit.receivedOn)}</span>` : ''}</dd>
+            <dt>Held now</dt><dd class="num"><strong>${money(fin.deposit.held)}</strong></dd>
+            ${fin.deposit.deducted + fin.deposit.forfeited ? html`<dt>Deducted</dt><dd class="num">${money(fin.deposit.deducted + fin.deposit.forfeited)}</dd>` : ''}
+            ${fin.deposit.refunded ? html`<dt>Refunded</dt><dd class="num">${money(fin.deposit.refunded)}</dd>` : ''}
+          </dl>
+          ${fin.deposit.outstandingMinor > 0 ? html`<button class="btn btn--secondary btn--sm" style="margin-top:12px" type="button" data-action="deposit-receipt">${icon('plus', 14)} Record deposit received</button>` : ''}
+          <p class="meta" style="margin-top:12px">Held for the tenant; not rental income.</p>` : html`<p class="meta">No deposit in the lease terms.</p>`}
       </article>
       <article class="card">
         ${cardHead('Payments & activity')}
         ${l.payments.length ? html`<div class="list">${l.payments.slice(0, 6).map((p) => html`
-          <div class="list-row">
+          <a class="list-row" href="#/payments/${p.id}">
             <span class="building__icon">${icon('wallet', 16)}</span>
-            <span class="list-row__body"><span class="list-row__title" style="display:block">${money(p.amount)}</span><span class="list-row__sub" style="display:block">${date(p.paidAt)} · ${p.method}</span></span>
-            <span class="list-row__end meta num">${p.reference}</span>
-          </div>`)}</div>` : html`<p class="meta" style="margin-bottom:12px">No payments against this lease yet.</p>`}
+            <span class="list-row__body"><span class="list-row__title" style="display:block">${money(p.amount)}</span><span class="list-row__sub" style="display:block">${date(p.paidOn)} · ${p.method} · ${p.receiptNumber}</span></span>
+            <span class="list-row__end">${statusOf(PAYMENT_STATUS, p.status)}</span>
+          </a>`)}</div>` : html`<p class="meta" style="margin-bottom:12px">No payments against this lease yet.</p>`}
         ${l.activity.length ? html`<div class="list" style="margin-top:8px">${l.activity.map((a) => html`
           <div class="list-row">
             <span class="building__icon">${icon((ACTIVITY_ICONS[a.type] || ['clock'])[0], 16)}</span>
@@ -163,6 +197,9 @@ export default async function leaseDetailPage(ctx) {
     renew: () => openRenewLeaseForm({ lease: l, onSaved: (r) => ctx.navigate(`#/leases/${r.id}`) }),
     terminate: () => openTerminateLeaseForm({ lease: l }),
     edit: () => openLeaseTermsForm({ lease: l }),
+    generate: () => openGenerateChargesForm({ orgId, lease: l }),
+    'add-charge': () => openChargeForm({ orgId, lease: l }),
+    'deposit-receipt': () => openDepositTxnForm({ deposit: fin.deposit, type: 'receipt' }),
     delete: () => deleteWithConfirm('lease', l.id, `${l.tenantName}’s lease of Unit ${l.unitLabel}`, { confirmText: l.tenantName, onDone: () => ctx.navigate('#/leases') }),
   };
   const pageActions = [{ id: 'delete', label: 'Delete', icon: 'trash' }];

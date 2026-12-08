@@ -827,6 +827,10 @@ function unitFields(property, input, existing = null) {
   let { status } = input;
   if (existing?.leaseId || existing?.status === 'occupied') status = existing.status; // set by the lease
   else if (!SETTABLE_UNIT_STATUSES.includes(status)) fail('Choose an availability status.', 'status');
+  if (existing && status !== 'maintenance') {
+    const issue = db.maintenance.find((m) => m.unitId === existing.id && m.blocksOccupancy && m.status !== 'resolved');
+    if (issue) fail(`This unit is out of service until “${issue.title}” is resolved. Resolve the issue, or mark it as not affecting readiness, first.`, 'status');
+  }
 
   const variantId = text(input.variantId) || null;
   if (variantId) {

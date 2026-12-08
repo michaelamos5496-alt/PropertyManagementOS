@@ -1,6 +1,10 @@
 /**
  * Command palette (⌘K) — search properties, units and tenants, jump to
  * pages and run quick actions. Fully keyboard-driven.
+ *
+ * Tenants and units show a preview of everything about the selected result
+ * (contact, tenancy, rent, balance, open issues) with direct links; choosing
+ * the result opens its full page.
  */
 
 import { html, escapeHTML, raw } from '../utils/dom.js';
@@ -8,6 +12,70 @@ import { icon } from './icons.js';
 import { openModal } from './modal.js';
 import { NAV_ITEMS } from '../navigation.js';
 import * as repo from '../services/repository.js';
+import { money, date } from '../utils/format.js';
+
+const FREQ = { daily: 'day', monthly: 'month', quarterly: 'quarter', biannual: 'half-year', annual: 'year' };
+const tel = (phone) => `tel:${phone.replace(/\s/g, '')}`;
+const kv = (rows) => html`<dl class="palette__kv">${rows.filter(([, v]) => v).map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
+
+function tenantPreview(t) {
+  return html`
+    <p class="eyebrow">${t.typeLabel} · ${t.statusLabel}</p>
+    <h3 class="palette__preview-title">${t.name}</h3>
+    ${kv([
+      ['Contact', t.contactName],
+      ['Phone', t.phone ? html`<a href="${tel(t.phone)}">${t.phone}</a>` : null],
+      ['Other phone', t.otherPhone],
+      ['Email', t.email ? html`<a href="mailto:${t.email}">${t.email}</a>` : null],
+      ['ID', t.idLabel],
+      ['Work', [t.occupation, t.employer].filter(Boolean).join(' · ')],
+      ['Emergency', t.emergency],
+    ])}
+    <p class="eyebrow palette__preview-section">Tenancy</p>
+    ${t.unitId ? kv([
+      ['Lives in', html`<a href="#/properties/${t.propertyId}/units/${t.unitId}">Unit ${t.unitLabel}</a> · <a href="#/properties/${t.propertyId}">${t.propertyName}</a>`],
+      ['Lease', html`<a href="#/leases/${t.leaseId}">${date(t.leaseStart)} – ${date(t.leaseEnd)}</a> · ${t.leaseStatus}`],
+      ['Rent', t.rent ? `${money(t.rent)} a month` : null],
+      ['Tenant since', t.moveInDate ? date(t.moveInDate) : null],
+      ['Leases held', String(t.leaseCount)],
+      ['Open issues', t.openIssues ? String(t.openIssues) : null],
+    ]) : html`<p class="meta">No lease yet.</p>`}
+    <p class="eyebrow palette__preview-section">Account</p>
+    ${kv([
+      ['Balance due', html`<span class="${t.balance ? 'text-danger' : 'text-success'}">${t.balance ? money(t.balance) : 'Paid up'}</span>`],
+      ['Overdue', t.overdue ? html`<span class="text-danger">${money(t.overdue)}</span>` : null],
+    ])}
+    <div class="palette__preview-links">
+      <a class="btn btn--primary btn--sm" href="#/tenants/${t.id}">Full profile</a>
+      <a class="btn btn--secondary btn--sm" href="#/tenants/${t.id}?tab=financial">Payments &amp; balance</a>
+      ${t.leaseId ? html`<a class="btn btn--ghost btn--sm" href="#/leases/${t.leaseId}">Lease</a>` : ''}
+    </div>`;
+}
+
+function unitPreview(u) {
+  return html`
+    <p class="eyebrow">${u.typeLabel} · ${u.statusLabel}</p>
+    <h3 class="palette__preview-title">Unit ${u.label}</h3>
+    ${kv([
+      ['Property', html`<a href="#/properties/${u.propertyId}">${u.propertyName}</a>`],
+      ['Placement', u.placement],
+      ['Rooms', [u.bedrooms != null ? `${u.bedrooms} bed` : '', u.bathrooms != null ? `${u.bathrooms} bath` : '', u.sizeSqm ? `${u.sizeSqm} m²` : ''].filter(Boolean).join(' · ')],
+      ['Rent', u.rent ? `${money(u.rent)} a ${FREQ[u.rentFrequency] || 'month'}` : null],
+    ])}
+    <p class="eyebrow palette__preview-section">Tenant</p>
+    ${u.tenantId ? kv([
+      ['Name', html`<a href="#/tenants/${u.tenantId}">${u.tenantName}</a>`],
+      ['Phone', u.tenantPhone ? html`<a href="${tel(u.tenantPhone)}">${u.tenantPhone}</a>` : null],
+      ['Lease', u.leaseId ? html`<a href="#/leases/${u.leaseId}">${date(u.leaseStart)} – ${date(u.leaseEnd)}</a>` : null],
+      ['Balance due', html`<span class="${u.balance ? 'text-danger' : 'text-success'}">${u.balance ? money(u.balance) : 'Paid up'}</span>`],
+    ]) : html`<p class="meta">${u.status === 'maintenance' ? 'Off the market for maintenance.' : 'No current tenant.'}</p>`}
+    <p class="eyebrow palette__preview-section">Maintenance</p>
+    ${u.issues.length ? html`<ul class="palette__issues">${u.issues.map((m) => html`<li><a href="#/properties/${u.propertyId}/units/${u.id}?issue=${m.id}">${m.title}</a> <span class="meta">${m.status.replace('_', ' ')}${m.blocks ? ' · off the market' : ''}</span></li>`)}</ul>` : html`<p class="meta">No open issues.</p>`}
+    <div class="palette__preview-links">
+      <a class="btn btn--primary btn--sm" href="#/properties/${u.propertyId}/units/${u.id}">Open unit</a>
+      ${u.tenantId ? html`<a class="btn btn--secondary btn--sm" href="#/tenants/${u.tenantId}">Tenant profile</a>` : ''}
+    </div>`;
+}
 
 function highlight(text, query) {
   const safe = escapeHTML(text);
@@ -30,10 +98,13 @@ export function openCommandPalette({ orgId, initialQuery = '', actions = [], nav
     body: html`
       <div class="palette__input-row">
         ${icon('search', 20)}
-        <input class="palette__input" type="search" placeholder="Search properties, units, tenants or pages…" aria-label="Search" autocomplete="off" spellcheck="false" autofocus value="${initialQuery}" role="combobox" aria-expanded="true" aria-controls="palette-results" aria-autocomplete="list">
+        <input class="palette__input" type="search" placeholder="Search tenants, phone numbers, units, rooms or properties…" aria-label="Search" autocomplete="off" spellcheck="false" autofocus value="${initialQuery}" role="combobox" aria-expanded="true" aria-controls="palette-results" aria-autocomplete="list">
         <button class="icon-btn icon-btn--bare icon-btn--sm" type="button" data-modal-close aria-label="Close search">${icon('close', 16)}</button>
       </div>
-      <div class="palette__results" id="palette-results" role="listbox" aria-label="Results"></div>
+      <div class="palette__body">
+        <div class="palette__results" id="palette-results" role="listbox" aria-label="Results"></div>
+        <aside class="palette__preview" aria-label="Preview" aria-live="polite" hidden></aside>
+      </div>
       <div class="palette__foot">
         <span><span class="kbd">↑</span> <span class="kbd">↓</span> to navigate</span>
         <span><span class="kbd">↵</span> to open</span>
@@ -46,6 +117,27 @@ export function openCommandPalette({ orgId, initialQuery = '', actions = [], nav
 
   const input = dialog.element.querySelector('.palette__input');
   const results = dialog.element.querySelector('.palette__results');
+  const preview = dialog.element.querySelector('.palette__preview');
+  const shell = dialog.element.classList.contains('palette') ? dialog.element : dialog.element.querySelector('.palette') || dialog.element;
+
+  function showPreview() {
+    const item = items[selected];
+    const has = items.some((i) => i.preview);
+    shell.classList.toggle('palette--wide', has);
+    preview.hidden = !has;
+    if (!has) return;
+    preview.innerHTML = item?.preview
+      ? String(item.preview.kind === 'tenant' ? tenantPreview(item.preview) : unitPreview(item.preview))
+      : String(html`<p class="meta" style="padding:var(--space-4)">Select a tenant or unit to see everything about it here.</p>`);
+  }
+  // Links in the preview navigate by hash; close the palette as they do.
+  preview.addEventListener('click', (event) => {
+    const link = event.target.closest('a[href^="#/"]');
+    if (!link) return;
+    event.preventDefault();
+    dialog.close();
+    navigate(link.getAttribute('href'));
+  });
 
   function renderResults(groups, query) {
     items = groups.flatMap((g) => g.items);
@@ -68,6 +160,7 @@ export function openCommandPalette({ orgId, initialQuery = '', actions = [], nav
           })}`)}`)
       : String(html`<div class="empty"><div class="empty__title">No results for “${query}”</div><p class="empty__text">Try a property name, unit number such as A-302, a tenant name or a phone number.</p></div>`);
     input.setAttribute('aria-activedescendant', items.length ? `palette-opt-${selected}` : '');
+    showPreview();
   }
 
   async function update() {
@@ -92,9 +185,9 @@ export function openCommandPalette({ orgId, initialQuery = '', actions = [], nav
     if (id !== requestId) return; // a newer keystroke superseded this one
 
     renderResults([
-      { label: 'Properties', items: found.properties.map((r) => ({ ...r, icon: 'building' })) },
-      { label: 'Units', items: found.units.map((r) => ({ ...r, icon: 'door' })) },
       { label: 'Tenants', items: found.tenants.map((r) => ({ ...r, icon: 'user' })) },
+      { label: 'Units & rooms', items: found.units.map((r) => ({ ...r, icon: 'door' })) },
+      { label: 'Properties', items: found.properties.map((r) => ({ ...r, icon: 'building' })) },
       { label: 'Pages', items: pages },
       { label: 'Quick actions', items: quick },
     ], query);
@@ -117,6 +210,7 @@ export function openCommandPalette({ orgId, initialQuery = '', actions = [], nav
       if (on) el.scrollIntoView({ block: 'nearest' });
     });
     input.setAttribute('aria-activedescendant', `palette-opt-${selected}`);
+    showPreview();
   }
 
   input.addEventListener('input', () => {

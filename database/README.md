@@ -1,4 +1,4 @@
-# EstateOS — Database (Supabase)
+# FIE — Database (Supabase)
 
 **Status: planned.** No database is connected. All data in the app is
 fictional demonstration data generated in the browser (`js/data/`), kept in
@@ -19,16 +19,16 @@ organisations ─┬─ organisation_members (user ↔ organisation, role)
                                                      │
                          tenants ── leases ──────────┘
                                       │
-                                rent_charges ── payments
+                rent_charges ── payment_allocations ── payments ── (receipt)
+                     └ charge_adjustments          security_deposits ── deposit_transactions
+               expenses, arrears_follow_ups, audit_log, reference_sequences
                properties ─ maintenance_requests, documents, activity_log
 ```
 
 - **Every business table carries `organisation_id`.** That is the multi-tenant
   boundary, and every Row Level Security policy keys off it.
-- **Rent is modelled as charges and payments.** A monthly `rent_charge` is the
-  amount owed; `payments` settle charges, possibly in part. "Outstanding" means
-  unpaid balances on charges that have fallen due. "Overdue" means balances
-  past the grace period (5 days, `js/config.js`).
+- **Rent is a ledger** (Phase 4, see below): charges are what is owed,
+  payments are money received, and allocations connect the two.
 - **`units.status`** is one of `occupied`, `vacant`, `maintenance` or
   `reserved`. Occupancy figures are always derived from it, never stored as
   totals. Only a lease sets `occupied`: a unit is occupied exactly when a
@@ -63,17 +63,65 @@ organisations ─┬─ organisation_members (user ↔ organisation, role)
   database with an exclusion constraint (`btree_gist`) on
   `(unit_id, occupied daterange)`, so a race between two managers cannot
   double-let a unit.
-- **Nothing is deleted.** Tenants are archived (only when they have no
-  current or upcoming lease). Ended and cancelled leases, their charges and
-  their payments stay as history.
-- **Billing run.** Each billing period starts on the 1st of the month. The
-  first charge falls due on the lease's start date. There is no proration.
-  `billed_through` records the last period charged. In the demo this runs in
-  the browser (`billLease`). In Supabase it should be a scheduled database
-  function, so that charges exist even when nobody opens the app.
-- **Currency.** Amounts are stored in the organisation's `currency`
+- **Nothing financial is deleted.** Tenants are archived. Payments are
+  reversed, charges cancelled, expenses voided and deposit entries reversed,
+  each with a reason. Deleting a whole property, lease or tenant (typed
+  confirmation in the demo) is the only path that removes ledger rows and it
+  is audited; in Supabase it should be an owner-only RPC, or disabled.
+- **Currency.** Amounts are stored as **integer minor units** (`amount_minor`,
+  pesewas or cents) in the organisation's `currency`
   (GHS by default; the first client, G29, uses USD). The UI formats amounts with
   the currency of whichever organisation is open.
+
+## Phase 4 ledger
+
+- **Charges** (`rent_charges`): one per lease and period, enforced by a
+  partial unique index on `(lease_id, period_start)` for rent. Periods are
+  anchored to the lease start; a lease starting on the 1st falls due on its
+  payment day, otherwise on the period start. A final period cut short by the
+  end date is prorated by days. Charges are issued 14 days before they fall
+  due. `leases.billing_from` excludes earlier periods. Status (upcoming,
+  unpaid, partial, paid, overdue, cancelled) is **derived**, never stored;
+  grace is 0 days. Changes go through `charge_adjustments` with a reason.
+- **Payments** settle charges through **`payment_allocations`**. A payment
+  can cover several charges, part of one, or be held as tenant credit; credit
+  exists only when the manager explicitly accepts it. Balances are summed from
+  live allocations, never stored. `reference` and `receipt_number` are unique
+  per organisation; bank, MoMo, cheque and card payments need a transaction
+  reference, unique among live payments.
+- **Reversal, not deletion.** Reversing a payment sets `reversed_at/by/reason`,
+  releases its allocations (`released_at`) and voids its receipt.
+- **Security deposits** (`security_deposits`, `deposit_transactions`:
+  receipt, deduction, refund, forfeiture) are a liability, never income.
+- **Expenses** are voided with a reason, never deleted, and excluded from
+  totals once void.
+- **`audit_log`** is append-only: actor, action, entity, before/after JSON.
+- **`payment_verification`** has a single value, `manual`. Online collection
+  is not part of Phase 4.
+
+### Writing to the ledger in Supabase
+
+Finance tables have RLS with a **select-only** policy for organisation
+members. There are no insert, update or delete policies: every write goes
+through a `SECURITY DEFINER` RPC (`record_payment`, `reverse_payment`,
+`generate_lease_charges`, `adjust_charge`, `cancel_charge`,
+`record_deposit_transaction`, `create_expense`, `void_expense`, …; listed in
+`schema.sql`) that checks the caller's role, validates amounts and balances,
+allocates numbers from `reference_sequences` and writes the audit row in the
+same transaction. The browser's own checks are for convenience only.
+
+### Online payments (future)
+
+If Paystack, Hubtel or Mobile Money collection is added later:
+
+- the browser never marks a payment as received. A success message or
+  redirect from the payment page is **not** proof of payment;
+- a server-side webhook (Supabase Edge Function) verifies the provider's
+  signature and re-queries the transaction before recording it, with
+  `verification` set to the provider;
+- no receipt is issued until that verification succeeds;
+- provider secret keys and the Supabase `service_role` key live only in
+  server-side environment variables.
 
 ## Moving from demo data to Supabase
 
@@ -88,6 +136,8 @@ organisations ─┬─ organisation_members (user ↔ organisation, role)
 
 ## Security rules
 
+- Privileged financial operations run only in server-side RPCs or Edge
+  Functions, never by direct table writes from the browser.
 - Only the **public anon key** may ever appear in frontend code. Never commit
   or ship a `service_role` key.
 - Keep RLS enabled on every table. Test policies with a non-member account.

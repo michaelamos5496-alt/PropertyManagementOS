@@ -934,6 +934,26 @@ textarea.input { height: auto; min-height: 88px; padding: var(--space-3); resize
 
 .palette__foot .kbd { opacity: 0.8; height: 18px; padding: 0 5px; border-color: var(--color-line-strong); }
 
+/* Palette preview: everything about the selected tenant or unit. */
+.palette--wide { --modal-w: 920px; }
+.palette__body { display: grid; grid-template-columns: minmax(0, 1fr); }
+.palette--wide .palette__body { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+.palette__preview { max-height: min(56vh, 480px); overflow-y: auto; padding: var(--space-4) var(--space-5); border-left: 1px solid var(--color-line); font-size: var(--text-sm); }
+.palette__preview[hidden] { display: none; }
+.palette__preview-title { font-size: var(--text-lg); font-weight: var(--weight-semibold); margin: 2px 0 var(--space-3); }
+.palette__preview-section { margin-top: var(--space-4); margin-bottom: var(--space-2); }
+.palette__kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px var(--space-4); margin: 0; }
+.palette__kv dt { color: var(--color-ink-3); }
+.palette__kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.palette__kv a, .palette__issues a { color: var(--color-accent-strong); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); }
+.palette__issues { margin: 0; padding-left: 1.1em; display: grid; gap: 4px; }
+.palette__preview-links { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-5); }
+@media (max-width: 760px) {
+  .palette--wide .palette__body { grid-template-columns: minmax(0, 1fr); }
+  .palette__preview { border-left: 0; border-top: 1px solid var(--color-line); max-height: 40vh; }
+  .palette__results { max-height: 36vh; }
+}
+
 /* ---- Dock (Overview floating search) ------------------------------------------- */
 .dock__chips { display: flex; gap: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-2); overflow-x: auto; scrollbar-width: none; }
 .dock__chips::-webkit-scrollbar { display: none; }

@@ -1,15 +1,34 @@
 /**
- * Reports — exports available now (generated in the browser from the
- * current data) and the reports planned for later phases.
+ * Reports — #/reports?kind=…&p=…&from&to&property&tenant
+ *
+ * Financial reports (Phase 4), each with a date range, property filter,
+ * on-screen table, CSV export and an A4 print layout: collection, outstanding
+ * rent, property income, expenses, net operating, tenant statement and
+ * security deposits. Cash received is always kept apart from rent charged.
+ * Below them, the operational CSV exports from Phases 2–3.
  */
 
 import { html, delegate, createCleanup } from '../utils/dom.js';
-import { isoDate, monthYear, currency } from '../utils/format.js';
+import { isoDate, currency, money } from '../utils/format.js';
 import { downloadCSV } from '../utils/csv.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { badge } from '../components/ui.js';
 import { toast } from '../components/toast.js';
+import {
+  periodPicker, bindPeriodPicker, periodFromQuery, queryNav, selectFilter, bindFilters, reportTable, letterhead, csvValue,
+} from '../components/financeViews.js';
+import { periodText } from '../utils/periods.js';
+
+const FIN_REPORTS = [
+  { id: 'collection', label: 'Collection', text: 'Rent due against cash received, period by period.' },
+  { id: 'outstanding', label: 'Outstanding', text: 'Every unpaid balance due by the end of the period.' },
+  { id: 'property_income', label: 'Property income', text: 'Rent charged and cash received per property.' },
+  { id: 'expenses', label: 'Expenses', text: 'Expenses in the period by property and category.' },
+  { id: 'net_operating', label: 'Net operating', text: 'Cash received less expenses, per property.' },
+  { id: 'tenant_statement', label: 'Tenant statement', text: 'Charges, adjustments and payments with a running balance.' },
+  { id: 'deposits', label: 'Deposits', text: 'Deposits expected, received, deducted, refunded and held.' },
+];
 
 const fixed = (n) => (Number(n) || 0).toFixed(2);
 
@@ -44,23 +63,26 @@ const AVAILABLE = [
   {
     id: 'arrears',
     title: 'Arrears report',
-    text: 'Unpaid rent charges with balances and days past due.',
+    text: 'Issued charges with a balance, days overdue and the last payment date.',
     icon: 'alert',
     async run(orgId) {
-      const charges = (await repo.listCharges(orgId)).filter((c) => c.balance > 0);
-      const today = new Date();
+      const { rows } = await repo.getArrears(orgId);
       return {
-        rows: charges,
+        rows,
         columns: [
           { label: 'Tenant', value: (c) => c.tenantName },
+          { label: 'Phone', value: (c) => c.tenantPhone },
           { label: 'Property', value: (c) => c.propertyName },
           { label: 'Unit', value: (c) => c.unitLabel },
-          { label: 'Period', value: (c) => monthYear(c.dueDate) },
+          { label: 'Lease reference', value: (c) => c.leaseReference || '' },
+          { label: 'Charge reference', value: (c) => c.reference },
+          { label: 'Charge', value: (c) => c.description },
           { label: 'Due date', value: (c) => isoDate(c.dueDate) },
-          { label: 'Days past due', value: (c) => Math.max(0, Math.floor((today - new Date(c.dueDate)) / 86400000)) },
-          { label: `Rent due (${currency().code})`, value: (c) => fixed(c.amountDue) },
+          { label: 'Days overdue', value: (c) => c.daysOverdue },
+          { label: `Amount (${currency().code})`, value: (c) => fixed(c.amountDue) },
           { label: `Paid (${currency().code})`, value: (c) => fixed(c.amountPaid) },
-          { label: `Balance (${currency().code})`, value: (c) => fixed(c.balance) },
+          { label: `Outstanding (${currency().code})`, value: (c) => fixed(c.balance) },
+          { label: 'Last payment', value: (c) => c.lastPaymentOn || '' },
           { label: 'Status', value: (c) => c.status },
         ],
       };
@@ -94,20 +116,26 @@ const AVAILABLE = [
   {
     id: 'payments',
     title: 'Payments received',
-    text: 'All payments in the last six months with method and reference.',
+    text: 'Every payment with receipt, method, reference and how much was applied.',
     icon: 'wallet',
     async run(orgId) {
-      const payments = await repo.listPayments(orgId);
+      const payments = await repo.listPayments(orgId, { sort: 'date_asc' });
       return {
         rows: payments,
         columns: [
-          { label: 'Date', value: (p) => isoDate(p.paidAt) },
+          { label: 'Date', value: (p) => isoDate(p.paidOn) },
+          { label: 'Payment', value: (p) => p.reference },
+          { label: 'Receipt', value: (p) => p.receiptNumber },
           { label: 'Tenant', value: (p) => p.tenantName },
           { label: 'Property', value: (p) => p.propertyName },
           { label: 'Unit', value: (p) => p.unitLabel },
+          { label: 'Lease reference', value: (p) => p.leaseReference || '' },
           { label: 'Method', value: (p) => p.method },
-          { label: 'Reference', value: (p) => p.reference },
+          { label: 'Transaction reference', value: (p) => p.transactionRef || '' },
           { label: `Amount (${currency().code})`, value: (p) => fixed(p.amount) },
+          { label: `Applied (${currency().code})`, value: (p) => fixed(p.allocated) },
+          { label: `Credit (${currency().code})`, value: (p) => fixed(p.unapplied) },
+          { label: 'Status', value: (p) => p.status },
         ],
       };
     },
@@ -115,14 +143,66 @@ const AVAILABLE = [
 ];
 
 const PLANNED = [
-  { title: 'Income & expenses', text: 'Profit and loss per property once expenses are tracked.', icon: 'chart' },
   { title: 'Landlord statements', text: 'Monthly owner statements for managed properties.', icon: 'file' },
   { title: 'Maintenance spend', text: 'Cost by category, vendor and property over time.', icon: 'wrench' },
 ];
 
 export default async function reportsPage(ctx) {
-  const { orgId, session } = ctx;
+  const { orgId, session, query } = ctx;
   const org = session.organisations.find((o) => o.id === orgId);
+  const nav = queryNav(ctx);
+  const kind = FIN_REPORTS.some((r) => r.id === query.kind) ? query.kind : 'collection';
+  const period = periodFromQuery(query, kind === 'tenant_statement' ? 'year' : 'month');
+  const filters = await repo.listFinanceFilters(orgId);
+  const tenantId = kind === 'tenant_statement' ? (query.tenant || '') : '';
+  const propertyId = kind === 'tenant_statement' ? '' : (query.property || '');
+  let report = null;
+  let reportError = '';
+  if (kind !== 'tenant_statement' || tenantId) {
+    try {
+      report = await repo.getFinancialReport(orgId, kind, { from: period.from, to: period.to, propertyId, tenantId });
+    } catch (error) { reportError = error.message; }
+  }
+  const def = FIN_REPORTS.find((r) => r.id === kind);
+  const propName = filters.properties.find((p) => p.id === propertyId)?.name;
+  const meta = `${periodText(period)}${propName ? `\n${propName}` : ''}${report?.tenant ? `\n${report.tenant.name}${report.tenant.phone ? ` · ${report.tenant.phone}` : ''}` : ''}`;
+
+  const finSection = html`
+    <section class="card" style="margin-bottom:var(--space-6)">
+      <div class="report-picker">
+        <div class="segmented segmented--sm" role="group" aria-label="Report">
+          ${FIN_REPORTS.map((r) => html`<button class="segmented__option" type="button" data-kind="${r.id}" aria-pressed="${r.id === kind}">${r.label}</button>`)}
+        </div>
+      </div>
+      <div class="fin-filters">
+        ${periodPicker(period)}
+        <span class="fin-filters__spacer"></span>
+        ${kind === 'tenant_statement'
+          ? selectFilter('tenant', 'Tenant', [['', 'Choose a tenant…'], ...filters.tenants.map((t) => [t.id, t.name])], tenantId)
+          : selectFilter('property', 'Property', [['', 'All properties'], ...filters.properties.map((p) => [p.id, p.name])], propertyId)}
+        <button class="btn btn--secondary btn--sm" type="button" data-fin-csv ${report ? '' : 'disabled'}>${icon('download', 15)} CSV</button>
+        <button class="btn btn--primary btn--sm" type="button" data-fin-print ${report ? '' : 'disabled'}>${icon('print', 15)} Print</button>
+      </div>
+      <p class="meta">${def.text}</p>
+    </section>
+    ${reportError ? html`<div class="notice notice--danger">${icon('alert', 16)}<span>${reportError}</span></div>` : ''}
+    ${report ? html`
+      <div class="doc-stage print-root">
+        <article class="doc doc--auto" style="width:100%;max-width:1100px">
+          ${letterhead(org, report.title.split(' · ')[0], meta)}
+          ${reportTable(report)}
+          ${report.breakdown?.length ? html`<dl class="report-breakdown">${report.breakdown.map((b) => html`<div><dt>${b.label}</dt><dd class="num">${money(b.amount)}</dd></div>`)}</dl>` : ''}
+          ${report.notes ? html`<p class="report-notes">${report.notes}</p>` : ''}
+          <footer class="doc-foot"><span>${org?.name} · ${currency().code}</span><span>Generated ${new Date().toLocaleString('en-GB')} · FIE</span></footer>
+        </article>
+      </div>` : kind === 'tenant_statement' && !reportError ? html`<div class="card"><p class="meta">Choose a tenant to see their statement.</p></div>` : ''}`;
+
+  const exportFin = () => {
+    const slug = (org?.shortName || 'fie').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    downloadCSV(`${slug}-${kind}-${period.from}-to-${period.to}.csv`,
+      report.columns.map((c) => ({ label: ['money'].includes(c.type) ? `${c.label} (${currency().code})` : c.type === 'percent' ? `${c.label} (%)` : c.label, value: (r) => csvValue(c, r[c.key]) })),
+      report.totals ? [...report.rows, Object.fromEntries(report.columns.map((c, i) => [c.key, i === 0 ? (report.totals[c.key] || 'Total') : report.totals[c.key] ?? '']))] : report.rows);
+  };
 
   return {
     title: 'Reports',
@@ -132,9 +212,14 @@ export default async function reportsPage(ctx) {
         <div>
           <p class="page-head__meta">${org?.name} · Exports are generated in your browser</p>
           <h1 class="display page-head__title">Reports</h1>
-          <p class="page-head__lede">Download operational reports as CSV files for Excel, Numbers or Google Sheets.</p>
+          <p class="page-head__lede">Financial reports to view, print or export, and operational exports as CSV files for Excel, Numbers or Google Sheets.</p>
         </div>
       </section>
+
+      <h2 class="section__title" style="margin:var(--space-5) 0 var(--space-3)">Financial reports</h2>
+      ${finSection}
+
+      <h2 class="section__title" style="margin:var(--space-6) 0 var(--space-3)">Operational exports</h2>
 
       <div class="grid grid--2">
         ${AVAILABLE.map((r) => html`
@@ -167,12 +252,17 @@ export default async function reportsPage(ctx) {
       </section>`,
     mount(root) {
       const cleanup = createCleanup();
+      cleanup.add(bindPeriodPicker(root, (patch) => nav.go({ ...patch, p: patch.p === null ? 'month' : patch.p })));
+      cleanup.add(bindFilters(root, nav.go));
+      cleanup.add(delegate(root, 'click', '[data-kind]', (_e, el) => nav.go({ kind: el.dataset.kind === 'collection' ? null : el.dataset.kind })));
+      cleanup.add(delegate(root, 'click', '[data-fin-csv]', () => { if (report) { exportFin(); toast({ title: `${report.title} exported`, text: `${report.rows.length} rows`, tone: 'success' }); } }));
+      cleanup.add(delegate(root, 'click', '[data-fin-print]', () => window.print()));
       cleanup.add(delegate(root, 'click', '[data-report]', async (_e, el) => {
         const report = AVAILABLE.find((r) => r.id === el.dataset.report);
         el.disabled = true;
         try {
           const { columns, rows } = await report.run(orgId);
-          const slug = (org?.shortName || 'estateos').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          const slug = (org?.shortName || 'fie').toLowerCase().replace(/[^a-z0-9]+/g, '-');
           downloadCSV(`${slug}-${report.id}-${isoDate()}.csv`, columns, rows);
           toast({ title: `${report.title} downloaded`, text: `${rows.length} rows · demonstration data`, tone: 'success' });
         } catch (error) {

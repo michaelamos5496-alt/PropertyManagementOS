@@ -17,6 +17,7 @@ import { createSidebar } from './components/sidebar.js';
 import { createTopbar } from './components/topbar.js';
 import { createDock } from './components/dock.js';
 import { createMobileActions } from './components/mobileActions.js';
+import { createMobileNav } from './components/mobileNav.js';
 import { watchSwipers } from './components/swipe.js';
 import { openCommandPalette } from './components/commandPalette.js';
 import { openMaintenanceModal } from './components/forms.js';
@@ -132,6 +133,8 @@ const mobileActions = createMobileActions($('#mobile-actions'), {
   onAction: (id, trigger) => current?.page?.onAction?.(id, trigger),
 });
 
+const mobileNav = createMobileNav($('#mobile-nav'));
+
 watchSwipers(view);
 
 const dock = createDock($('#dock'), {
@@ -141,15 +144,21 @@ const dock = createDock($('#dock'), {
 
 async function refreshChrome() {
   const orgId = store.get().organisationId;
-  const [notes, maintenance, expiring] = await Promise.all([
+  const [notes, maintenance, expiring, arrears] = await Promise.all([
     repo.listNotifications(orgId),
     repo.listMaintenance(orgId, { status: 'active' }),
     repo.listLeases(orgId, { filter: 'expiring' }),
+    repo.getArrears(orgId, { status: 'overdue' }),
   ]);
   notifications = notes;
   sidebar.setCounts({
     maintenance: { value: maintenance.length, alert: maintenance.some((m) => m.priority === 'urgent'), hint: 'open requests' },
     leases: { value: expiring.length, hint: 'expiring soon' },
+    arrears: { value: arrears.tenants, alert: arrears.rows.some((r) => r.daysOverdue > 30), hint: 'tenants overdue' },
+  });
+  mobileNav.setCounts({
+    finance: { value: arrears.tenants, alert: arrears.rows.some((r) => r.daysOverdue > 30), hint: 'tenants overdue' },
+    menu: { value: maintenance.length, alert: maintenance.some((m) => m.priority === 'urgent'), hint: 'open maintenance requests' },
   });
   topbar.render();
 }
@@ -191,6 +200,7 @@ async function renderRoute({ route, params, query, path }, { preserveScroll = fa
   current = { path, cleanup: null, page: null };
 
   sidebar.setActive(activeNavId(path));
+  mobileNav.setPath(path);
   dock.setVisible(path === '/');
 
   if (!samePage && view.childElementCount && !prefersReducedMotion()) {
@@ -251,7 +261,7 @@ function errorPage(error) {
     title: 'Something went wrong',
     html: html`
       <div class="page-head"><div><h1 class="display">Something went wrong</h1></div></div>
-      <div class="card">${emptyState({ iconName: 'alert', title: 'This page could not be displayed', text: error?.message || 'Unexpected error.', action: html`<a class="btn btn--secondary" href="#/">Back to Overview</a>` })}</div>`,
+      <div class="card">${emptyState({ iconName: 'alert', title: 'This page could not be displayed', text: `${error?.message || 'Unexpected error.'} If this keeps happening, the demonstration data saved in this browser may come from an older version.`, action: html`<div class="row gap-3" style="justify-content:center"><a class="btn btn--secondary" href="#/">Back to Overview</a><button class="btn btn--ghost" type="button" onclick="window.__fieReset && window.__fieReset()">Reset demonstration data</button></div>` })}</div>`,
   };
 }
 
@@ -339,6 +349,7 @@ async function boot() {
   applyShellState();
   await refreshChrome();
   router.start();
+  window.__fieBooted = true;
 }
 
 boot().catch((error) => {

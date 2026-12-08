@@ -1,6 +1,6 @@
-# EstateOS
+# FIE
 
-EstateOS is an internal operations platform for companies that manage multiple
+FIE (formerly EstateOS) is an internal operations platform for companies that manage multiple
 properties, from standalone houses to apartment complexes, commercial
 buildings and properties let room by room.
 
@@ -8,8 +8,8 @@ buildings and properties let room by room.
 Company → Properties → Buildings → Floors → Rooms/Units → Tenants, leases, rent, maintenance
 ```
 
-**Current release: Phase 3, Tenants & Leases**
-(built on Phase 2, Property Portfolio, and Phase 1, Foundation & Design System).
+**Current release: Phase 4, Payments & Financial Management**
+(built on Phase 3, Tenants & Leases; Phase 2, Property Portfolio; and Phase 1, Foundation & Design System).
 
 **First client: G29 Property Consults Limited** ([g29.vercel.app](https://g29.vercel.app)).
 EstateOS opens on G29, in **US dollars**, with every listing on its website
@@ -67,6 +67,41 @@ Routing uses the URL hash (`#/properties/...`), so no rewrite rules are needed.
 
 ---
 
+## What's in Phase 4
+
+Rent is now a proper ledger: charges, payments, allocations, credits,
+deposits and expenses, all in integer minor units (pesewas / cents), with an
+audit trail. **No real money moves through FIE.** Payments are records a
+manager enters after the money has arrived by cash, bank transfer, Mobile
+Money, cheque or card; there is no Paystack, Hubtel or MoMo collection, and
+every payment is marked *manually recorded* (`verification: manual`).
+
+| Area | What works |
+|---|---|
+| **Finance dashboard** | `#/finance`: expected rent, collected, outstanding, overdue, collection rate, deposits held (not income), expenses and net operating income, for this month / last month / quarter / year / custom dates. Expected-vs-collected chart, largest balances, property performance, recent transactions. |
+| **Rent charges** | `#/charges`, `#/charges/:id`. Schedules come from each lease: periods anchored to the lease start, a short final period prorated by days, charges issued 14 days before they fall due. One charge per lease and period (enforced; the schedule shows missing periods and *Generate* fills only those). Add one-off charges (service, utilities, late fee by hand, other), adjust with a reason, cancel with a reason. Status is derived: upcoming, unpaid, partial, paid, overdue, cancelled. |
+| **Record payment** | A 5-step wizard (tenant → lease → charges → payment → review), from anywhere with a *Record payment* button. Full, partial, multi-charge (oldest first or by hand), advance payment and overpayment. Money left over becomes **tenant credit only if you tick to accept it**. Transaction references are required for bank, MoMo, cheque and card, and duplicates are refused. |
+| **Payments** | `#/payments`, `#/payments/:id`: filters, totals, allocations, history. **Confirmed payments are never deleted**: *Reverse* (with a reason) releases the allocations, reopens the charges and voids the receipt. Unused credit can be applied to later charges. |
+| **Receipts** | `#/receipts/:id`: A4 receipt with the organisation letterhead, amount in words, charges settled, balance after, credit. Print, download PDF (generated in the browser), reprint any time; reversed payments show VOID. |
+| **Tenant financial tab** | `#/tenants/:id?tab=financial`: balance, credit, charges, payments and receipts, deposits, follow-ups, statement. |
+| **Arrears** | `#/arrears`: ageing groups (not yet due, 1–7, 8–30, 31–60, 60+ days), filters, last payment, CSV. Notes and follow-ups (call, SMS, visit, promise to pay) for the team. **No automatic penalties and nothing is sent to tenants.** |
+| **Security deposits** | `#/deposits`, `#/deposits/:id`: expected, received, deductions (with reasons), refunds, forfeiture, balance held, printable statement. Deposits are **never counted as income**. Entries are reversed, not edited. |
+| **Expenses** | `#/expenses`, `#/expenses/:id`: record against a property, building, unit or the company; category, vendor, method, reference, receipt file name. Edit, or void with a reason (voided expenses stay on record, excluded from totals). |
+| **Reports** | Collection, outstanding balances, property income, expenses, net operating income, tenant statement and deposits, each with filters, CSV export and print. |
+| **Leases & readiness** | Ending a lease with today (or an earlier day) as the last day frees the room straight away; a future day puts it on notice. A maintenance request can take its room **off the market until it is fixed** (a tick box when logging it, or on the issue): the room shows *Under maintenance* and can't be let, and becomes vacant again when the request is resolved or unticked. A let room stays occupied. |
+| **Maintenance issues** | Clicking a request (Maintenance page, property tab, unit page) opens its room with the issue in full at the top: description, tenant, vendor, cost, dates, the room's availability, a status selector and the off-the-market tick box. Common-area requests open the property's Maintenance tab. |
+| **Search** | `⌘K` or `/` finds tenants by name, phone (with or without spaces), email, ID, or the unit and property they rent; units and rooms by number ("A-101", "unit A-101", "room 9") or current tenant. Selecting a tenant or unit shows everything about it beside the results (contact, ID, work, emergency contact, tenancy, rent, balance, open issues) with links to the profile, payments, lease and unit. |
+| **Controls** | Integer amounts only; every financial write is audited (who, when, before/after); reversal instead of deletion; duplicate references refused; balances recomputed from allocations, never stored. Deleting a whole property, lease or tenant (typed confirmation) is the only path that removes payments, and it is audited. |
+
+**Simulated in this phase:** all data (localStorage), the signed-in user, the
+reference sequences, the PDF and print output (generated in the browser),
+attachments (file name only). **Not built:** online payment collection,
+SMS/email reminders, automatic late fees, bank reconciliation, landlord
+statements and payouts, accounting exports.
+
+Opening the app after this update **reseeds the demonstration data**
+(schema version 9). Hard-refresh if a page looks stale.
+
 ## What's in Phase 3
 
 A manager can create tenants, sign leases connecting them to a specific room
@@ -87,7 +122,7 @@ the dashboard straight away.
 | **Leases page** | Filters: current, expiring soon, ending early, starting soon, ended, all. Search; tiles for current leases and rent roll, expiring rent, starting soon and deposits held. |
 | **History is kept** | Nothing is deleted. Ended, terminated and cancelled leases, their charges and payments stay on the tenant, unit, property and lease pages. |
 | **Occupancy & dashboard** | A unit is occupied exactly when a current lease covers today. Occupancy, vacancy, rent roll, active leases, the expiry calendar (now linking to each lease), tenant counts and search all come from the tenant and lease records, and update straight after every change. |
-| **Rent charges** | Each lease is billed from its start: one charge per period (monthly, quarterly, etc.; periods start on the 1st, the first falls due on the start date, no proration). New periods are charged automatically as time passes. |
+| **Rent charges** | Each lease is billed from its start: one charge per period (monthly, quarterly, etc.; periods start on the 1st, the first falls due on the start date, no proration). New periods are charged automatically as time passes. *(Replaced by the Phase 4 schedule.)* |
 
 **Changed from Phase 2:** demonstration dates no longer shift forward to stay
 "current". Statuses follow the real calendar, so leases expire as days pass.
@@ -146,7 +181,7 @@ these, it says they arrive in a later phase.
 ## Project structure
 
 ```
-estate-os/
+fie/
 ├── index.html                 App shell (sidebar, topbar, view, dock)
 ├── assets/
 │   ├── images/                Hero artwork (SVG), property + interior photos (Pexels), clients/g29 (client photos); see CREDITS.md
@@ -159,6 +194,7 @@ estate-os/
 │   ├── pages.css              Page compositions (overview, property workspace…)
 │   ├── portfolio.css          Phase 2: forms, image picker, portfolio, structure, unit workspace
 │   ├── tenancy.css            Phase 3: tenancy cards, availability notices
+│   ├── finance.css            Phase 4: KPIs, ledger, wizard, A4 documents, print
 │   ├── responsive.css         Breakpoints: 1360 / 1180 / 900 / 600
 │   └── mobile.css             Swipeable card rows, bottom action bar, touch sizing
 ├── js/
@@ -170,13 +206,15 @@ estate-os/
 │   ├── services/
 │   │   ├── repository.js      The only data API the UI uses (async); re-exports portfolioService and tenancyService
 │   │   ├── portfolioService.js Properties, buildings, floors, units, documents: reads, writes, rules
-│   │   ├── tenancyService.js  Tenants and leases: profiles, availability, sign / renew / end, billing run
+│   │   ├── tenancyService.js  Tenants and leases: profiles, availability, sign / renew / end
+│   │   ├── ledger.js / financeService.js  Phase 4 ledger: charges, payments, allocations, deposits, expenses, audit
+│   │   ├── rentSchedule.js    Rent periods and due dates for a lease
 │   │   ├── relations.js       Joins and derived fields (placement, stats)
 │   │   ├── demoDatabase.js    Demo dataset + localStorage persistence + change events
 │   │   └── metrics.js         Pure business calculations (occupancy, arrears, monthly rent…)
 │   ├── components/            Sidebar, topbar, modal, popover, palette, charts…
 │   ├── pages/                 One module per route
-│   └── utils/                 Safe HTML templating, formatting, store, CSV
+│   └── utils/                 Safe HTML templating, formatting, store, CSV, pdf.js (minimal PDF writer)
 ├── database/
 │   ├── README.md              Data model and Supabase migration plan
 │   └── schema.sql             DRAFT Postgres schema with RLS (not applied)

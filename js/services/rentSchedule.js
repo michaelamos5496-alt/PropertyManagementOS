@@ -4,13 +4,15 @@
  * Pure (no database), so the service layer, the demo-data generator and
  * tests all use the same rules:
  *
- *  - Periods run from the 1st of the start month in steps of the rent
- *    frequency (monthly 1, quarterly 3, every 6 months 6, yearly 12
- *    months). The first period starts on the lease start date and is due
- *    that day; later periods are due on the lease's payment day of the
- *    period's first month.
- *  - Rent is charged in full per period (no part-period proration), up to
- *    the lease's last day (its termination date if it ended early).
+ *  - Periods run from the lease start date in steps of the rent frequency
+ *    (monthly 1, quarterly 3, every 6 months 6, yearly 12 months), so a
+ *    12-month lease paid every 6 months has exactly two charges. The first
+ *    period is due on the start date. For leases starting on the 1st, later
+ *    periods are due on the lease's payment day; otherwise on the day each
+ *    period starts.
+ *  - Rent is charged in full per period. Only a final period cut short by
+ *    the agreed end date (a term that is not a whole number of periods) is
+ *    prorated by days. Periods after an early termination are cancelled.
  *  - A short stay (daily rent) is one charge for all its nights, due on arrival.
  *  - A charge is issued 14 days before it falls due (never before the lease
  *    was signed); until then it shows as "upcoming".
@@ -73,17 +75,27 @@ export function rentPeriods(lease, { currency = 'GHS', from = null, to = null } 
   }
 
   const step = Math.max(1, Math.round(RENT_FREQUENCIES[lease.rentFrequency]?.months || 1));
-  const start = toDay(lease.startDate);
-  const anchor = ymd(new Date(start.getFullYear(), start.getMonth(), 1));
   const payDay = Math.min(28, Math.max(1, Number(lease.paymentDay) || 1));
+  // Leases starting on the 1st keep calendar periods and the payment day;
+  // a lease starting mid-month is billed in periods from its own start date
+  // (14 Aug–13 Feb, 14 Feb–13 Aug…), each due on the day it starts.
+  const calendar = lease.startDate.slice(8) === '01';
   for (let n = 0; n < 600; n += 1) {
-    const periodStart = n === 0 ? lease.startDate : addMonths(anchor, n * step);
+    const periodStart = addMonths(lease.startDate, n * step);
     if (periodStart > last) break;
-    const nextStart = addMonths(anchor, (n + 1) * step);
-    const naturalEnd = addDays(nextStart, -1);
+    const naturalEnd = addDays(addMonths(lease.startDate, (n + 1) * step), -1);
     const periodEnd = naturalEnd > last ? last : naturalEnd;
-    const dueDate = n === 0 ? lease.startDate : addDays(periodStart, payDay - 1);
-    push(periodStart, periodEnd, dueDate, rentMinor);
+    const dueDate = n === 0 || !calendar ? periodStart : addDays(periodStart, payDay - 1);
+    // A final period cut short by the agreed end date (a term that is not a
+    // whole number of billing periods) is charged pro rata by days. Early
+    // terminations are not prorated here: later periods are cancelled.
+    let amountMinor = rentMinor;
+    if (periodEnd < naturalEnd && periodEnd === lease.endDate) {
+      const full = daysBetweenDays(periodStart, naturalEnd) + 1;
+      const used = daysBetweenDays(periodStart, periodEnd) + 1;
+      amountMinor = Math.round((rentMinor * used) / full);
+    }
+    push(periodStart, periodEnd, dueDate > periodEnd ? periodStart : dueDate, amountMinor);
   }
   return out;
 }

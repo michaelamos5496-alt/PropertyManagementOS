@@ -424,7 +424,7 @@ export function openTerminateLeaseForm({ lease, onSaved }) {
           ? `This lease was due to start on ${date(lease.startDate)}. Cancelling keeps it in the history as cancelled; the unit stays available.`
           : `The lease runs to ${date(lease.endDate)}. Ending it early keeps the lease, its charges and payments as history.`}</span></div>
         <div class="form-grid">
-          ${cancelling ? '' : field({ name: 'lastDay', label: 'Last day of the tenancy', hint: 'The unit becomes vacant the next day. A future date puts the lease on notice.', control: html`<input class="input num" name="lastDay" type="date" value="${defaultDay}" min="${lease.startDate}" max="${lease.endDate}">` })}
+          ${cancelling ? '' : field({ name: 'lastDay', label: 'Last day of the tenancy', hint: 'Today or earlier ends the lease now and the unit becomes vacant straight away. A future date puts the lease on notice until then.', control: html`<input class="input num" name="lastDay" type="date" value="${defaultDay}" min="${lease.startDate}" max="${lease.endDate}">` })}
           ${field({ name: 'reason', label: 'Reason', control: html`<select class="input" name="reason"><option value="">Choose…</option>${options(TERMINATION_REASONS.map((r) => [r, r]), '')}</select>` })}
           ${cancelling || !lease.deposit ? '' : field({ name: 'depositReturned', label: `Deposit returned (${currency().symbol})`, optional: true, hint: `Of ${money(lease.deposit)} held. Leave blank if not settled yet.`, control: html`<input class="input num" name="depositReturned" type="number" min="0" max="${lease.deposit}" step="50" inputmode="decimal">` })}
           ${field({ name: 'notes', label: 'Notes', full: true, optional: true, control: html`<textarea class="input" name="notes" maxlength="1000" placeholder="Handover, inspection, keys returned…"></textarea>` })}
@@ -443,7 +443,9 @@ export function openTerminateLeaseForm({ lease, onSaved }) {
     const day = form.elements.lastDay.value;
     if (!isDay(day)) { $('[data-effect]', form).textContent = ''; return; }
     const left = daysBetweenDays(day, lease.endDate);
-    $('[data-effect]', form).textContent = `${day < today ? 'Ends' : day === today ? 'Ends today' : 'On notice until'} ${date(day)}: ${pluralize(left, 'day')} before the agreed end. Unit ${lease.unitLabel} is vacant from ${date(addDays(day, 1))}.`;
+    $('[data-effect]', form).textContent = day <= today
+      ? `Ends ${day === today ? 'today' : `on ${date(day)}`}: ${pluralize(left, 'day')} before the agreed end. Unit ${lease.unitLabel} becomes vacant now.`
+      : `On notice until ${date(day)}: ${pluralize(left, 'day')} before the agreed end. Unit ${lease.unitLabel} is vacant from ${date(addDays(day, 1))}.`;
   };
   form.addEventListener('input', effect);
   form.addEventListener('change', effect);

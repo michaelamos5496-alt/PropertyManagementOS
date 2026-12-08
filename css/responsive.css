@@ -56,7 +56,9 @@
   .app[data-sidebar="collapsed"] .hero-canvas { left: var(--shell-gap); border-radius: var(--radius-xl); }
 
   .topbar { padding: 0 var(--space-2) 0 var(--space-2); gap: var(--space-2); }
-  .topbar .topbar__menu { display: inline-grid; }
+  /* The bottom tab bar's Menu opens the drawer on small screens; no top menu button. */
+  .topbar .topbar__menu { display: none; }
+  .topbar { padding-left: var(--space-4); }
   .topbar__divider { display: none; }
   .profile-pill { padding-right: 3px; }
   .profile-pill__text,
@@ -75,7 +77,8 @@
   .kpi:nth-child(n+4) { border-top: 1px solid rgba(255, 255, 255, 0.18); }
 
   .settings-layout { grid-template-columns: 1fr; }
-  .settings-nav { position: static; flex-direction: row; overflow-x: auto; }
+  .settings-nav { position: static; flex-direction: row; overflow-x: auto; scrollbar-width: none; }
+  .settings-nav::-webkit-scrollbar { display: none; }
   .property-head { grid-template-columns: 1fr; }
   .toast-region { left: var(--space-3); right: var(--space-3); align-items: stretch; bottom: 96px; }
 }

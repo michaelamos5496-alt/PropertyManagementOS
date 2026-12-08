@@ -1,11 +1,16 @@
 -- ============================================================================
--- EstateOS — DRAFT Supabase (PostgreSQL) schema
+-- FIE (formerly EstateOS) — DRAFT Supabase (PostgreSQL) schema
 -- Status: design draft for a later phase. NOT applied to any database yet.
 -- Updated for Phase 2: archiving, rent frequency, room details, photos and
 -- units placed directly under a property (no building / floor).
 -- Updated for Phase 3: tenant profiles, the lease lifecycle (upcoming, notice,
 -- renewal, early termination, cancellation) and a database-level guarantee
 -- that two leases never overlap on the same unit.
+-- Updated for Phase 4: the financial ledger — rent charges and adjustments,
+-- payments split into allocation records, receipts, unapplied credit,
+-- security deposits and their movements, expenses, arrears follow-ups,
+-- per-organisation reference sequences and an append-only audit log.
+-- Money is stored as integer minor units (pesewas / cents), never floats.
 --
 -- Mirrors the shape of the Phase 1 demonstration data (js/data/generate.js)
 -- so js/services/repository.js can be re-implemented against Supabase
@@ -235,7 +240,8 @@ create table leases (
   rent_frequency      text not null default 'monthly',                 -- daily | weekly | monthly | quarterly | biannual | annual
   payment_day         smallint not null default 1 check (payment_day between 1 and 28),
   deposit             numeric(12, 2) not null default 0 check (deposit >= 0),
-  billed_through      date,                                            -- last period charged by the billing run
+  reference           text,                                            -- LSE-000123, unique per organisation
+  billing_from        date,                                            -- first day the ledger bills (earlier rent settled outside FIE)
   terminated_on       date,                                            -- last day when ended early; < start_date = cancelled
   termination_reason  text,
   termination_notes   text,
@@ -256,28 +262,255 @@ create table leases (
 create unique index leases_one_renewal on leases (renewed_from_id) where renewed_from_id is not null
   and (terminated_on is null or terminated_on >= start_date);
 
+-- ---------------------------------------------------------------------------
+-- Financial ledger (Phase 4)
+--
+-- Balances are never stored. A charge's paid amount is the sum of its live
+-- allocations; its amount due is amount_minor + its adjustments; status
+-- (upcoming / unpaid / partial / paid / overdue / cancelled) is derived as in
+-- js/services/ledger.js#chargeState. Expose them through views.
+--
+-- Writes: the browser has NO insert/update/delete rights on these tables.
+-- Every money write is a SECURITY DEFINER function (RPC) that checks the
+-- caller's role, checks that every referenced row belongs to the same
+-- organisation, validates amounts, and writes the record, its allocations
+-- and its audit entry in ONE transaction. Mirrors js/services/financeService.js.
+-- The service-role key is never used in the frontend.
+-- ---------------------------------------------------------------------------
+
+create type charge_kind as enum ('rent', 'other');
+create type payment_method as enum ('cash', 'bank_transfer', 'mobile_money', 'cheque', 'card', 'other');
+create type momo_network as enum ('mtn', 'telecel', 'airteltigo');
+create type payment_status as enum ('confirmed', 'reversed');
+-- 'manual': recorded by staff from money already received. A future online
+-- gateway adds 'pending' / 'verified' values set ONLY by a server-side webhook
+-- that has verified the provider's signature; a receipt is issued only then.
+create type payment_verification as enum ('manual');
+create type deposit_txn_type as enum ('receipt', 'deduction', 'refund', 'forfeiture');
+create type expense_category as enum ('maintenance', 'utilities', 'cleaning', 'security', 'management', 'insurance', 'taxes', 'staff', 'supplies', 'other');
+create type follow_up_type as enum ('note', 'call', 'sms', 'visit', 'letter', 'promise');
+
+-- Human-readable references (CHG-000123, PAY-…, RCT-…, DEP-…, DTX-…, EXP-…, ADJ-…, LSE-…),
+-- sequential per organisation and prefix, never reused.
+create table reference_sequences (
+  organisation_id  uuid not null references organisations(id) on delete cascade,
+  prefix           text not null,
+  last_value       bigint not null default 0,
+  primary key (organisation_id, prefix)
+);
+-- next_reference(org, prefix) does: update … set last_value = last_value + 1 returning last_value
+-- (row-locked, inside the calling transaction).
+
 create table rent_charges (
   id               uuid primary key default gen_random_uuid(),
   organisation_id  uuid not null references organisations(id) on delete cascade,
-  lease_id         uuid not null references leases(id) on delete cascade,
+  reference        text not null,
+  kind             charge_kind not null default 'rent',
+  property_id      uuid not null references properties(id) on delete restrict,
+  unit_id          uuid not null references units(id) on delete restrict,
+  tenant_id        uuid not null references tenants(id) on delete restrict,
+  lease_id         uuid not null references leases(id) on delete restrict,
+  description      text not null,
+  currency         char(3) not null,                              -- the organisation's currency (GHS default)
+  amount_minor     bigint not null check (amount_minor > 0),
   period_start     date not null,
-  due_date         date not null,
-  amount_due       numeric(12, 2) not null check (amount_due >= 0),
-  amount_paid      numeric(12, 2) not null default 0 check (amount_paid >= 0),
-  unique (lease_id, period_start)
+  period_end       date not null check (period_end >= period_start),
+  issue_date       date not null,
+  due_date         date not null check (due_date >= issue_date),
+  source           text not null default 'schedule',              -- schedule | manual
+  notes            text,
+  cancelled_at     timestamptz,
+  cancel_reason    text,
+  cancelled_by     uuid references auth.users(id),
+  created_by       uuid references auth.users(id),
+  created_at       timestamptz not null default now(),
+  updated_by       uuid references auth.users(id),
+  updated_at       timestamptz,
+  unique (organisation_id, reference),
+  check (cancelled_at is null or cancel_reason is not null)
+);
+-- One rent charge per lease and period, cancelled ones included, so a
+-- cancelled period is never silently re-created by the schedule.
+create unique index rent_charges_one_per_period on rent_charges (lease_id, period_start) where kind = 'rent';
+
+-- Approved changes to a charge's amount. The charge itself is never edited
+-- once anything is paid or adjusted.
+create table charge_adjustments (
+  id               uuid primary key default gen_random_uuid(),
+  organisation_id  uuid not null references organisations(id) on delete cascade,
+  reference        text not null,
+  charge_id        uuid not null references rent_charges(id) on delete restrict,
+  amount_minor     bigint not null check (amount_minor <> 0),     -- + increase, − decrease
+  reason           text not null,
+  approved_by      text not null,
+  notes            text,
+  created_by       uuid references auth.users(id),
+  created_at       timestamptz not null default now(),
+  unique (organisation_id, reference)
 );
 
+-- Money received. Never edited or deleted: a mistake is a reversal.
 create table payments (
   id               uuid primary key default gen_random_uuid(),
   organisation_id  uuid not null references organisations(id) on delete cascade,
+  reference        text not null,                                  -- PAY-000123
+  receipt_number   text not null,                                  -- RCT-000123
+  tenant_id        uuid not null references tenants(id) on delete restrict,
+  lease_id         uuid not null references leases(id) on delete restrict,
+  property_id      uuid not null references properties(id) on delete restrict,
+  unit_id          uuid not null references units(id) on delete restrict,
+  currency         char(3) not null,
+  amount_minor     bigint not null check (amount_minor > 0),
+  paid_on          date not null,
+  method           payment_method not null,
+  momo_network     momo_network,
+  sender_number    text,
+  transaction_ref  text,
+  notes            text,
+  attachment_path  text,                                           -- Supabase Storage object (private bucket)
+  status           payment_status not null default 'confirmed',
+  verification     payment_verification not null default 'manual',
+  received_by      text not null,
+  created_by       uuid references auth.users(id),
+  created_at       timestamptz not null default now(),
+  reversed_at      timestamptz,
+  reversed_by      uuid references auth.users(id),
+  reversal_reason  text,
+  unique (organisation_id, reference),
+  unique (organisation_id, receipt_number),
+  check (method not in ('bank_transfer', 'mobile_money', 'cheque', 'card') or length(coalesce(transaction_ref, '')) >= 3),
+  check ((status = 'reversed') = (reversed_at is not null and reversal_reason is not null))
+);
+-- The same bank / MoMo / cheque reference can't be recorded twice on live payments.
+create unique index payments_unique_txn_ref on payments (organisation_id, upper(regexp_replace(transaction_ref, '\s', '', 'g')))
+  where status = 'confirmed' and transaction_ref is not null and transaction_ref <> '';
+
+-- How a payment is split across charges. Released (not deleted) when the
+-- payment is reversed or the charge cancelled. Unapplied credit =
+-- payment amount − its live allocations. The RPC checks that the sum of a
+-- payment's live allocations ≤ its amount and a charge's ≤ its amount due.
+create table payment_allocations (
+  id               uuid primary key default gen_random_uuid(),
+  organisation_id  uuid not null references organisations(id) on delete cascade,
+  payment_id       uuid not null references payments(id) on delete restrict,
   charge_id        uuid not null references rent_charges(id) on delete restrict,
-  amount           numeric(12, 2) not null check (amount > 0),
-  paid_at          timestamptz not null,
-  method           text not null,      -- MTN MoMo, Telecel Cash, bank transfer, cheque, cash
-  reference        text,
-  recorded_by      uuid references auth.users(id),
+  amount_minor     bigint not null check (amount_minor > 0),
+  source           text not null default 'payment',                -- payment | credit (applied later from credit)
+  created_by       uuid references auth.users(id),
+  created_at       timestamptz not null default now(),
+  released_at      timestamptz,
+  released_by      uuid references auth.users(id),
+  release_reason   text
+);
+
+-- Security deposits: held for the tenant, never income.
+create table security_deposits (
+  id               uuid primary key default gen_random_uuid(),
+  organisation_id  uuid not null references organisations(id) on delete cascade,
+  reference        text not null,
+  tenant_id        uuid not null references tenants(id) on delete restrict,
+  lease_id         uuid not null references leases(id) on delete restrict,
+  property_id      uuid not null references properties(id) on delete restrict,
+  unit_id          uuid not null references units(id) on delete restrict,
+  currency         char(3) not null,
+  expected_minor   bigint not null check (expected_minor >= 0),
+  notes            text,
+  created_at       timestamptz not null default now(),
+  unique (organisation_id, reference),
+  unique (lease_id)
+);
+
+-- Every movement on a deposit, with its reason. Held = receipts − deductions
+-- − refunds − forfeitures (live rows); status is derived from these sums.
+create table deposit_transactions (
+  id               uuid primary key default gen_random_uuid(),
+  organisation_id  uuid not null references organisations(id) on delete cascade,
+  reference        text not null,
+  deposit_id       uuid not null references security_deposits(id) on delete restrict,
+  type             deposit_txn_type not null,
+  amount_minor     bigint not null check (amount_minor > 0),
+  date             date not null,
+  method           payment_method,
+  transaction_ref  text,
+  reason           text,
+  notes            text,
+  created_by       uuid references auth.users(id),
+  created_at       timestamptz not null default now(),
+  reversed_at      timestamptz,
+  reversed_by      uuid references auth.users(id),
+  reversal_reason  text,
+  unique (organisation_id, reference),
+  check (type not in ('deduction', 'forfeiture') or length(coalesce(reason, '')) >= 3)
+);
+
+create table expenses (
+  id               uuid primary key default gen_random_uuid(),
+  organisation_id  uuid not null references organisations(id) on delete cascade,
+  reference        text not null,
+  title            text not null,
+  description      text,
+  category         expense_category not null,
+  currency         char(3) not null,
+  amount_minor     bigint not null check (amount_minor > 0),
+  date             date not null,
+  property_id      uuid references properties(id) on delete restrict,   -- null = company-wide
+  building_id      uuid references buildings(id) on delete set null,
+  unit_id          uuid references units(id) on delete set null,
+  vendor           text,
+  method           payment_method not null,
+  transaction_ref  text,
+  attachment_path  text,
+  notes            text,
+  created_by       uuid references auth.users(id),
+  created_at       timestamptz not null default now(),
+  updated_by       uuid references auth.users(id),
+  updated_at       timestamptz,
+  voided_at        timestamptz,
+  voided_by        uuid references auth.users(id),
+  void_reason      text,
+  unique (organisation_id, reference)
+);
+
+create table arrears_follow_ups (
+  id               uuid primary key default gen_random_uuid(),
+  organisation_id  uuid not null references organisations(id) on delete cascade,
+  tenant_id        uuid not null references tenants(id) on delete cascade,
+  charge_id        uuid references rent_charges(id) on delete set null,
+  lease_id         uuid references leases(id) on delete set null,
+  type             follow_up_type not null default 'note',
+  text             text not null,
+  follow_up_on     date,
+  created_by       uuid references auth.users(id),
   created_at       timestamptz not null default now()
 );
+
+-- Append-only: who did what, when, and why. No update/delete policy exists.
+create table audit_log (
+  id               bigint generated always as identity primary key,
+  organisation_id  uuid not null references organisations(id) on delete cascade,
+  at               timestamptz not null default now(),
+  actor            uuid references auth.users(id),
+  action           text not null,          -- payment.recorded, payment.reversed, charge.adjusted, deposit.refund…
+  entity           text not null,
+  entity_id        uuid,
+  reference        text,
+  summary          text not null,
+  reason           text,
+  changes          jsonb
+);
+
+-- RPC functions to implement (SECURITY DEFINER, set search_path = public,
+-- role check via has_org_role, one transaction each):
+--   generate_lease_charges(lease_id, from, to)      idempotent
+--   create_charge / update_charge (unpaid, unadjusted only) / adjust_charge / cancel_charge
+--   record_payment(org, tenant, lease, amount_minor, paid_on, method, ref, momo…, allocations jsonb, accept_credit)
+--   reverse_payment(payment_id, reason)             releases allocations
+--   apply_credit(tenant_id, charge_ids)
+--   record_deposit_transaction / reverse_deposit_transaction
+--   create_expense / update_expense / void_expense
+--   add_follow_up
+-- Each takes FOR UPDATE locks on the charges / payment it touches so two
+-- staff recording against the same charge can't over-allocate it.
 
 -- ---------------------------------------------------------------------------
 -- Operations
@@ -338,7 +571,17 @@ create index on leases (tenant_id, start_date desc);
 create index on leases (unit_id, start_date desc);
 create index on tenants (organisation_id) where archived_at is null;
 create index on rent_charges (organisation_id, due_date);
-create index on payments (organisation_id, paid_at desc);
+create index on rent_charges (tenant_id, due_date);
+create index on payments (organisation_id, paid_on desc);
+create index on payments (tenant_id, paid_on desc);
+create index on payment_allocations (payment_id) where released_at is null;
+create index on payment_allocations (charge_id) where released_at is null;
+create index on charge_adjustments (charge_id);
+create index on deposit_transactions (deposit_id);
+create index on expenses (organisation_id, date desc);
+create index on arrears_follow_ups (tenant_id, created_at desc);
+create index on audit_log (organisation_id, at desc);
+create index on audit_log (entity_id);
 create index on maintenance_requests (organisation_id, status, priority);
 create index on activity_log (organisation_id, created_at desc);
 
@@ -350,7 +593,7 @@ declare t text;
 begin
   foreach t in array array[
     'properties', 'buildings', 'floors', 'unit_variants', 'units', 'tenants', 'leases',
-    'rent_charges', 'payments', 'maintenance_requests', 'documents', 'activity_log'
+    'maintenance_requests', 'documents', 'activity_log'
   ] loop
     execute format('alter table %I enable row level security', t);
     execute format('create policy "%1$s_select" on %1$I for select using (is_org_member(organisation_id))', t);
@@ -366,3 +609,18 @@ create policy "members_select" on organisation_members for select using (is_org_
 create policy "members_manage" on organisation_members for all
   using (has_org_role(organisation_id, array['owner']::member_role[]))
   with check (has_org_role(organisation_id, array['owner']::member_role[]));
+
+-- Financial ledger: members (incl. accountants and viewers) may READ; nobody
+-- writes directly. All writes go through the RPC functions above, which check
+-- has_org_role(organisation_id, array['owner','manager','accountant']).
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'rent_charges', 'charge_adjustments', 'payments', 'payment_allocations', 'security_deposits',
+    'deposit_transactions', 'expenses', 'arrears_follow_ups', 'audit_log', 'reference_sequences'
+  ] loop
+    execute format('alter table %I enable row level security', t);
+    execute format('create policy "%1$s_select" on %1$I for select using (is_org_member(organisation_id))', t);
+  end loop;
+end $$;

@@ -21,6 +21,29 @@
   <link rel="stylesheet" href="css/mobile.css">
 
   <link rel="preload" href="assets/images/hero-flow.svg" as="image" type="image/svg+xml">
+  <script>
+    /* Safety net: if the app cannot start (a script fails to load, or saved
+       demo data is unreadable), say so and offer a reset instead of a blank page. */
+    window.__fieErrors = [];
+    window.addEventListener('error', function (e) { window.__fieErrors.push(e.message || String(e.error || 'Script error')); });
+    window.addEventListener('unhandledrejection', function (e) { window.__fieErrors.push(String(e.reason && e.reason.message || e.reason)); });
+    window.__fieReset = function () {
+      try { localStorage.removeItem('estateos.demo-db'); } catch (err) { /* ignore */ }
+      location.hash = '#/';
+      location.reload();
+    };
+    setTimeout(function () {
+      if (window.__fieBooted) return;
+      var view = document.getElementById('view');
+      if (!view) return;
+      var msg = window.__fieErrors.length ? window.__fieErrors[0] : 'The application did not finish loading.';
+      view.innerHTML = '<div class="page-head"><div><h1 class="display">FIE could not start</h1></div></div>' +
+        '<div class="card" style="padding:24px;max-width:640px"><p>' + msg.replace(/[<>&]/g, '') + '</p>' +
+        '<p class="meta">This usually means demonstration data saved in this browser by an older version. Resetting replaces it with fresh sample data.</p>' +
+        '<p style="margin-top:16px"><button class="btn btn--primary" type="button" onclick="__fieReset()">Reset demonstration data</button> ' +
+        '<button class="btn btn--ghost" type="button" onclick="location.reload()">Reload</button></p></div>';
+    }, 8000);
+  </script>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
@@ -49,6 +72,7 @@
 
     <!-- Page actions on phones and tablets (js/components/mobileActions.js) -->
     <nav class="mobile-actions" id="mobile-actions" aria-label="Page actions" hidden></nav>
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Main sections" hidden></nav>
   </div>
 
   <div class="toast-region" id="toasts" role="status" aria-live="polite"></div>

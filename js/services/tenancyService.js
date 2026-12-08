@@ -13,8 +13,9 @@
  *    past tenants, charges and payments stay. Permanent removal is a
  *    separate, explicit action (deletionService.js).
  *
- * syncTenancies() runs when the app opens and after every lease change to
- * keep each unit's occupancy in line with its leases. It no longer bills:
+ * syncTenancies() runs when the app opens and after every lease or
+ * maintenance change to keep each unit's occupancy in line with its leases,
+ * and its readiness in line with open "out of service" maintenance requests. It no longer bills:
  * rent charges are generated once, from the lease terms, when the lease is
  * signed (and on demand), so opening a page never creates charges.
  */
@@ -54,6 +55,7 @@ export function syncTenancies(now = new Date()) {
   let changed = false;
   const current = new Map();
   for (const lease of db.leases) if (isCurrentLease(lease, now)) current.set(lease.unitId, lease);
+  const blocked = unitsOutOfService();
 
   for (const unit of db.units) {
     const lease = current.get(unit.id);
@@ -62,13 +64,33 @@ export function syncTenancies(now = new Date()) {
         Object.assign(unit, { status: 'occupied', leaseId: lease.id, tenantId: lease.tenantId });
         changed = true;
       }
-    } else if (unit.status === 'occupied' || unit.leaseId || unit.tenantId) {
-      // The tenancy ended: the unit is available again.
-      Object.assign(unit, { status: unit.status === 'occupied' ? 'vacant' : unit.status, leaseId: null, tenantId: null });
-      changed = true;
+    } else {
+      if (unit.status === 'occupied' || unit.leaseId || unit.tenantId) {
+        // The tenancy ended: the unit is available again.
+        Object.assign(unit, { status: unit.status === 'occupied' ? 'vacant' : unit.status, leaseId: null, tenantId: null });
+        changed = true;
+      }
+      // Readiness: an open request marked "out of service" takes an unlet
+      // unit off the market; when it is resolved (or unmarked) it returns.
+      const blocking = blocked.has(unit.id);
+      if (blocking && unit.status !== 'maintenance') {
+        Object.assign(unit, { status: 'maintenance', heldByMaintenance: true });
+        changed = true;
+      } else if (blocking && unit.status === 'maintenance' && !unit.heldByMaintenance) {
+        unit.heldByMaintenance = true;
+        changed = true;
+      } else if (!blocking && unit.heldByMaintenance) {
+        Object.assign(unit, { status: unit.status === 'maintenance' ? 'vacant' : unit.status, heldByMaintenance: false });
+        changed = true;
+      }
     }
   }
   return changed;
+}
+
+/** Ids of units with an open maintenance request that takes them out of service. */
+export function unitsOutOfService() {
+  return new Set(db.maintenance.filter((m) => m.unitId && m.blocksOccupancy && m.status !== 'resolved').map((m) => m.unitId));
 }
 
 /* ---------------------------------------------------------------------- */
@@ -500,8 +522,8 @@ export async function renewLease(leaseId, input) {
 /**
  * Terminate a running lease early, or cancel one that has not started.
  * input: { lastDay (last day of occupancy), reason, notes, depositReturned }
- * A termination date in the future puts the lease on notice; the unit
- * becomes vacant the day after it.
+ * A last day in the future puts the lease on notice (the unit becomes vacant
+ * the day after it); today or earlier ends it now and the unit is vacant.
  */
 export async function terminateLease(leaseId, input) {
   await latency(240);

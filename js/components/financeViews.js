@@ -7,9 +7,9 @@
 
 import { html, delegate } from '../utils/dom.js';
 import { money, date, percent, isoDate } from '../utils/format.js';
-import { PERIOD_PRESETS, periodText } from '../utils/periods.js';
+import { PERIOD_PRESETS, periodText, resolvePeriod } from '../utils/periods.js';
 import { icon } from './icons.js';
-import { badge, CHARGE_STATUS } from './ui.js';
+import { badge, emptyState, CHARGE_STATUS } from './ui.js';
 
 export { CHARGE_STATUS };
 
@@ -137,8 +137,8 @@ export const searchFilter = (value, placeholder = 'Search') => html`
 export function bindFilters(root, setQuery) {
   let timer;
   const offs = [
-    delegate(root, 'change', 'select[data-filter]', (_e, el) => setQuery({ [el.dataset.filter]: el.value || null })),
-    delegate(root, 'input', 'input[data-filter]', (_e, el) => {
+    delegate(root, 'change', 'select[data-filter], input[type="date"][data-filter]', (_e, el) => setQuery({ [el.dataset.filter]: el.value || null })),
+    delegate(root, 'input', 'input[data-filter]:not([type="date"])', (_e, el) => {
       clearTimeout(timer);
       timer = setTimeout(() => setQuery({ [el.dataset.filter]: el.value.trim() || null }), 350);
     }),
@@ -154,6 +154,75 @@ export function restoreSearchFocus(root, wasFocused, caret) {
   input.focus();
   try { input.setSelectionRange(caret, caret); } catch { /* type=search may refuse */ }
 }
+
+/** The period selected in the URL (?p=…&from=…&to=…), defaulting to this month. */
+export const periodFromQuery = (query, fallback = 'month') => resolvePeriod(query.p || fallback, { from: query.from, to: query.to });
+
+/**
+ * Filter navigation for list pages: write the query string, re-render, and
+ * keep the caret in the search box if that is where the user was typing.
+ */
+let pendingCaret = null;
+export function queryNav(ctx) {
+  return {
+    go(patch) {
+      const el = document.activeElement;
+      pendingCaret = el?.dataset?.filter === 'q' ? el.selectionStart ?? el.value.length : null;
+      ctx.setQuery(patch);
+      ctx.reload();
+    },
+    restore(root) {
+      if (pendingCaret !== null) restoreSearchFocus(root, true, pendingCaret);
+      pendingCaret = null;
+    },
+  };
+}
+
+/** Compact audit trail list. */
+export function auditList(entries) {
+  if (!entries?.length) return html`<p class="meta">No history recorded.</p>`;
+  return html`
+    <div class="audit-list">
+      ${entries.map((a) => html`
+        <div class="audit-item">
+          <div>
+            <div class="audit-item__text">${a.summary}</div>
+            ${a.reason ? html`<div class="audit-item__reason">Reason: ${a.reason}</div>` : ''}
+            <div class="audit-item__meta">${a.actor} · ${date(a.at.slice(0, 10))} ${a.at.slice(11, 16)}</div>
+          </div>
+        </div>`)}
+    </div>`;
+}
+
+/** Ledger-style row used for recent transactions. */
+export function ledgerRow({ href, iconName, tone = '', title, sub = '', amountText, note = '' }) {
+  return html`
+    <a class="ledger-row" href="${href}">
+      <span class="ledger-row__icon ${tone ? `ledger-row__icon--${tone}` : ''}">${icon(iconName, 15)}</span>
+      <span style="min-width:0"><span class="ledger-row__title" style="display:block">${title}</span><span class="ledger-row__sub" style="display:block">${sub}</span></span>
+      <span class="ledger-row__amount num">${amountText}${note ? html`<small>${note}</small>` : ''}</span>
+    </a>`;
+}
+
+/** Page heading shared by finance pages. */
+export const pageHead = ({ meta = '', title, lede = '', tools = '' }) => html`
+  <section class="page-head finance-head">
+    <div>
+      ${meta ? html`<p class="page-head__meta">${meta}</p>` : ''}
+      <h1 class="display page-head__title">${title}</h1>
+      ${lede ? html`<p class="page-head__lede">${lede}</p>` : ''}
+    </div>
+    ${tools}
+  </section>`;
+
+/** Not-found page for a finance record. */
+export const notFoundPage = (kind, listHref, listLabel) => ({
+  title: `${kind} not found`,
+  breadcrumbs: [{ label: listLabel, href: listHref }, { label: 'Not found' }],
+  html: html`
+    <div class="page-head"><div><p class="page-head__meta">${listLabel}</p><h1 class="display">${kind} not found</h1></div></div>
+    <div class="card">${emptyState({ iconName: 'search', title: 'This record could not be found', text: 'It may belong to another organisation, or the link may be out of date.', action: html`<a class="btn btn--primary" href="${listHref}">${listLabel}</a>` })}</div>`,
+});
 
 /* ---- Report table ---------------------------------------------------------- */
 
@@ -182,10 +251,10 @@ export function reportTable(report) {
         <thead><tr>${report.columns.map((c) => html`<th scope="col" class="${numeric(c) ? 'is-num' : ''}">${c.label}</th>`)}</tr></thead>
         <tbody>
           ${report.rows.length ? report.rows.map((r) => html`
-            <tr>${report.columns.map((c, i) => html`<td class="${numeric(c) ? 'is-num num' : ''}">${i === 0 && r.href ? html`<a href="${r.href}">${cellText(c, r[c.key])}</a>` : cellText(c, r[c.key])}</td>`)}</tr>`)
+            <tr>${report.columns.map((c, i) => html`<td class="${numeric(c) ? 'is-num num' : ['reference', 'lease', 'date', 'dueDate'].includes(c.key) || c.type === 'date' ? 'nowrap' : ''}">${i === 0 && r.href ? html`<a href="${r.href}">${cellText(c, r[c.key])}</a>` : cellText(c, r[c.key])}</td>`)}</tr>`)
           : html`<tr><td colspan="${report.columns.length}" class="subtle" style="text-align:center;padding:28px">Nothing to report for this selection.</td></tr>`}
         </tbody>
-        ${report.totals ? html`<tfoot><tr>${report.columns.map((c, i) => html`<td class="${numeric(c) ? 'is-num num' : ''}">${i === 0 ? report.totals[c.key] || 'Total' : cellText(c, report.totals[c.key])}</td>`)}</tr></tfoot>` : ''}
+        ${report.totals ? html`<tfoot><tr>${report.columns.map((c, i) => html`<td class="${numeric(c) ? 'is-num num' : ['reference', 'lease', 'date', 'dueDate'].includes(c.key) || c.type === 'date' ? 'nowrap' : ''}">${i === 0 ? report.totals[c.key] || 'Total' : cellText(c, report.totals[c.key])}</td>`)}</tr></tfoot>` : ''}
       </table>
     </div>`;
 }

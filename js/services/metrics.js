@@ -54,7 +54,8 @@ export function monthlyRentOf(unit) {
 export function leaseStatus(lease, now = new Date()) {
   if (lease.terminatedOn) {
     if (lease.terminatedOn < lease.startDate) return 'cancelled';
-    return daysFrom(now, lease.terminatedOn) < 0 ? 'terminated' : 'notice';
+    // Ended on or before today: the tenant has gone and the unit is free now.
+    return daysFrom(now, lease.terminatedOn) <= 0 ? 'terminated' : 'notice';
   }
   if (daysFrom(now, lease.startDate) > 0) return 'upcoming';
   const left = daysFrom(now, lease.endDate);

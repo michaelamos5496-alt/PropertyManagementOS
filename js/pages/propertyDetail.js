@@ -25,6 +25,7 @@ import {
 } from '../components/structureForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
+import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
@@ -633,26 +634,27 @@ function leasesTab(p) {
 }
 
 function paymentsTab(p) {
-  const open = p.charges.filter((c) => c.status !== 'paid');
+  const open = p.charges.filter((c) => c.balance > 0);
+  const received = p.payments.filter((x) => !x.reversed);
   return html`
     <div class="summary-row" data-swipe="tiles" data-swipe-label="Summary">
       <div class="card stat-tile"><div class="stat-tile__label">Rent roll / month</div><div class="stat-tile__value figure num">${money(p.stats.rentRoll, { whole: true })}</div></div>
       <div class="card stat-tile"><div class="stat-tile__label">Outstanding</div><div class="stat-tile__value figure num">${money(p.stats.outstanding, { whole: true })}</div><div class="stat-tile__note">${money(p.stats.overdue, { whole: true })} overdue</div></div>
       <div class="card stat-tile"><div class="stat-tile__label">Open charges</div><div class="stat-tile__value figure num">${open.length}</div></div>
-      <div class="card stat-tile"><div class="stat-tile__label">Payments recorded</div><div class="stat-tile__value figure num">${p.payments.length}</div><div class="stat-tile__note">last 6 months</div></div>
+      <div class="card stat-tile"><div class="stat-tile__label">Payments recorded</div><div class="stat-tile__value figure num">${received.length}</div><div class="stat-tile__note">${money(received.reduce((t, x) => t + x.amount, 0), { whole: true })} received</div></div>
     </div>
     <div class="grid grid--2" style="align-items:start">
       <article class="card card--flush">
-        ${cardHead('Unpaid rent', html`<span class="meta">${pluralize(open.length, 'charge')}</span>`)}
+        ${cardHead('Unpaid rent', html`<a class="btn btn--ghost btn--sm" href="#/arrears?property=${p.id}">Arrears</a>`)}
         ${open.length ? html`
           <div class="table-wrap" style="margin:0">
             <table class="table">
-              <thead><tr><th scope="col">Tenant · unit</th><th scope="col">Period</th><th scope="col" class="is-num">Balance</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+              <thead><tr><th scope="col">Tenant · unit</th><th scope="col">Charge</th><th scope="col" class="is-num">Balance</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
               <tbody>
                 ${open.map((c) => html`
                   <tr>
                     <td><span class="table__primary">${c.tenantName}</span><span class="table__sub">Unit ${c.unitLabel}</span></td>
-                    <td>${monthYear(c.dueDate)}</td>
+                    <td><a href="#/charges/${c.id}">${c.description}</a><span class="table__sub">due ${dateShort(c.dueDate)}</span></td>
                     <td class="is-num">${money(c.balance)}</td>
                     <td>${statusBadge(CHARGE_STATUS, c.status)}</td>
                     <td><button class="btn btn--secondary btn--sm" type="button" data-record="${c.id}">Record</button></td>
@@ -662,18 +664,18 @@ function paymentsTab(p) {
           </div>` : emptyState({ iconName: 'checkCircle', title: 'All rent is paid up' })}
       </article>
       <article class="card">
-        ${cardHead('Payment history')}
+        ${cardHead('Payment history', html`<a class="btn btn--ghost btn--sm" href="#/payments?property=${p.id}">All payments</a>`)}
         ${p.payments.length ? html`
           <div class="list">
             ${p.payments.slice(0, 10).map((pay) => html`
-              <div class="list-row">
+              <a class="list-row" href="#/payments/${pay.id}">
                 ${avatar(pay.tenantName, { size: 'sm' })}
                 <span class="list-row__body">
                   <span class="list-row__title" style="display:block">${pay.tenantName}</span>
-                  <span class="list-row__sub" style="display:block">Unit ${pay.unitLabel} · ${pay.method} · ${pay.reference}</span>
+                  <span class="list-row__sub" style="display:block">Unit ${pay.unitLabel} · ${pay.method} · ${pay.receiptNumber}${pay.reversed ? ' · reversed' : ''}</span>
                 </span>
-                <span class="list-row__end"><span class="text-success" style="display:block">+${money(pay.amount)}</span><span class="meta">${dateShort(pay.paidAt)}</span></span>
-              </div>`)}
+                <span class="list-row__end"><span class="${pay.reversed ? 'text-muted-strike' : 'text-success'}" style="display:block">+${money(pay.amount)}</span><span class="meta">${dateShort(pay.paidOn)}</span></span>
+              </a>`)}
           </div>` : emptyState({ iconName: 'wallet', title: 'No payments recorded' })}
       </article>
     </div>`;
@@ -681,7 +683,7 @@ function paymentsTab(p) {
 
 function maintenanceRow(m) {
   return html`
-    <div class="list-row" style="align-items:flex-start">
+    <a class="list-row" href="${issueHref(m)}" style="align-items:flex-start;color:inherit">
       <span class="list-row__icon list-row__icon--${m.priority === 'urgent' || m.priority === 'high' ? 'danger' : 'warning'}">${icon('wrench', 16)}</span>
       <span class="list-row__body">
         <span class="list-row__title" style="display:block;white-space:normal">${m.title}</span>
@@ -689,11 +691,12 @@ function maintenanceRow(m) {
         <span class="row gap-2" style="margin-top:6px">${priorityTag(m.priority)} ${statusBadge(MAINTENANCE_STATUS, m.status)}</span>
       </span>
       ${m.costEstimate ? html`<span class="list-row__end"><span class="meta">Est.</span> ${money(m.actualCost ?? m.costEstimate, { whole: true })}</span>` : ''}
-    </div>`;
+    </a>`;
 }
 
-function maintenanceTab(p) {
+function maintenanceTab(p, issue) {
   return html`
+    ${issue ? issueCard(issue, { editable: !p.archived }) : ''}
     <article class="card">
       ${cardHead('Maintenance requests', html`<button class="btn btn--secondary btn--sm" type="button" data-action="log-maintenance">${icon('plus', 14)} Log issue</button>`)}
       ${p.maintenance.length ? html`<div class="list">${p.maintenance.map(maintenanceRow)}</div>`
@@ -708,6 +711,8 @@ function maintenanceTab(p) {
 
 export default async function propertyDetailPage(ctx) {
   const { params, query, orgId, actions } = ctx;
+  const issueRecord = query.issue ? await repo.getMaintenance(query.issue) : null;
+  const issue = issueRecord?.propertyId === params.id ? issueRecord : null;
   const p = await repo.getProperty(params.id);
 
   if (!p || p.organisationId !== orgId) {
@@ -746,7 +751,7 @@ export default async function propertyDetailPage(ctx) {
       case 'payments': return paymentsTab(p);
       case 'documents': return documentsTab(p);
       case 'activity': return activityTab(p, state.activityFilter);
-      case 'maintenance': return maintenanceTab(p);
+      case 'maintenance': return maintenanceTab(p, issue);
       default: return overviewTab(p);
     }
   };
@@ -926,6 +931,7 @@ export default async function propertyDetailPage(ctx) {
     mount(root) {
       const cleanup = createCleanup();
       const panel = $('[data-panel]', root);
+      bindIssueCard(root, cleanup);
       const rerender = () => mount(panel, renderTab());
 
       const selectTab = (id, { focus = false } = {}) => {

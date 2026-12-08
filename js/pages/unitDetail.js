@@ -18,6 +18,7 @@ import { openActionMenu } from '../components/actionMenu.js';
 import { openUnitForm, archiveWithConfirm, restoreArchived } from '../components/structureForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { tenancyCard, leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
+import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
 
 const notFound = (propertyId) => ({
   title: 'Unit not found',
@@ -32,8 +33,10 @@ function fact(iconName, label, value) {
 }
 
 export default async function unitDetailPage(ctx) {
-  const { params, orgId, actions } = ctx;
+  const { params, query, orgId, actions } = ctx;
   const u = await repo.getUnit(params.unitId);
+  const issueRecord = query.issue ? await repo.getMaintenance(query.issue) : null;
+  const issue = issueRecord?.unitId === params.unitId ? issueRecord : null;
   if (!u || u.propertyId !== params.id || u.property.organisationId !== orgId) return notFound(params.id);
 
   const p = u.property;
@@ -110,6 +113,7 @@ export default async function unitDetailPage(ctx) {
     </section>
 
     <div class="grid grid--2" style="align-items:start;margin-top:var(--space-5)">
+      ${issue ? issueCard(issue, { editable }) : ''}
       <article class="card">
         ${cardHead('Tenancy', editable && u.status !== 'maintenance' ? html`<button class="btn btn--${u.lease ? 'ghost' : 'primary'} btn--sm" type="button" data-action="lease">${icon('plus', 14)} ${u.lease || u.upcomingLease ? 'Next lease' : 'New lease'}</button>` : '')}
         ${u.lease && u.tenant ? html`
@@ -124,7 +128,7 @@ export default async function unitDetailPage(ctx) {
             iconName: 'key',
             title: { vacant: 'Vacant and available to let', reserved: 'Reserved for an applicant', maintenance: 'Off the market for works' }[u.status] || 'No tenant',
             text: u.status === 'maintenance'
-              ? 'Finish the works and set the unit back to vacant before signing a lease.'
+              ? (u.maintenance.some((m) => m.blocksOccupancy && m.status !== 'resolved') ? 'An open maintenance issue has taken this unit off the market. It becomes vacant again when the issue is resolved.' : 'Finish the works and set the unit back to vacant before signing a lease.')
               : u.upcomingLease ? 'A lease is signed and starts soon — see below.' : 'Sign a lease with a new or existing tenant to let this unit.',
             action: editable && u.status !== 'maintenance' && !u.upcomingLease ? html`<button class="btn btn--primary btn--sm" type="button" data-action="lease">${icon('lease', 14)} Create lease</button>` : '',
           })}
@@ -149,7 +153,7 @@ export default async function unitDetailPage(ctx) {
               <thead><tr><th scope="col">Period</th><th scope="col" class="is-num">Charged</th><th scope="col" class="is-num">Balance</th><th scope="col">Status</th></tr></thead>
               <tbody>
                 ${u.charges.map((c) => html`
-                  <tr><td>${monthYear(c.dueDate)}</td><td class="is-num">${money(c.amountDue)}</td><td class="is-num">${money(c.balance)}</td><td>${statusBadge(CHARGE_STATUS, c.status)}</td></tr>`)}
+                  <tr><td><a href="#/charges/${c.id}">${c.description}</a><span class="table__sub">due ${date(c.dueDate)}</span></td><td class="is-num">${money(c.amountDue)}</td><td class="is-num">${money(c.balance)}</td><td>${statusBadge(CHARGE_STATUS, c.status)}</td></tr>`)}
               </tbody>
             </table>
           </div>` : html`<div style="padding:0 var(--space-5) var(--space-5)">${emptyState({ iconName: 'receipt', title: 'No rent charged yet', text: 'Rent charges start when a lease is signed.' })}</div>`}
@@ -160,14 +164,14 @@ export default async function unitDetailPage(ctx) {
         ${u.maintenance.length ? html`
           <div class="list">
             ${u.maintenance.slice(0, 5).map((m) => html`
-              <div class="list-row" style="align-items:flex-start">
+              <a class="list-row" href="${issueHref({ ...m, propertyId: p.id })}" style="align-items:flex-start;color:inherit" aria-current="${issue?.id === m.id ? 'true' : 'false'}">
                 <span class="list-row__icon list-row__icon--${m.status === 'resolved' ? 'success' : m.priority === 'urgent' || m.priority === 'high' ? 'danger' : 'warning'}">${icon(m.status === 'resolved' ? 'checkCircle' : 'wrench', 16)}</span>
                 <span class="list-row__body">
                   <span class="list-row__title" style="display:block;white-space:normal">${m.title}</span>
                   <span class="list-row__sub" style="display:block">${m.category} · reported ${timeAgo(m.reportedAt)}${m.vendor ? ` · ${m.vendor}` : ''}</span>
-                  <span class="row gap-2" style="margin-top:6px">${priorityTag(m.priority)} ${statusBadge(MAINTENANCE_STATUS, m.status)}</span>
+                  <span class="row gap-2" style="margin-top:6px">${priorityTag(m.priority)} ${statusBadge(MAINTENANCE_STATUS, m.status)}${m.blocksOccupancy && m.status !== 'resolved' ? html` <span class="meta">${icon('alert', 12)} off the market</span>` : ''}</span>
                 </span>
-              </div>`)}
+              </a>`)}
           </div>` : emptyState({ iconName: 'checkCircle', title: 'No maintenance history', text: 'Issues logged for this unit appear here.' })}
       </article>
 
@@ -258,6 +262,7 @@ export default async function unitDetailPage(ctx) {
         }
       }));
       cleanup.add(delegate(root, 'click', '[data-action]', (_e, el) => run[el.dataset.action]?.()));
+      bindIssueCard(root, cleanup);
       bindLeaseActions(root, cleanup, (id) => [u.lease, u.upcomingLease, ...u.leaseHistory].find((l) => l?.id === id));
       return cleanup.run;
     },

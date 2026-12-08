@@ -19,7 +19,7 @@ import * as catalogData from '../data/catalog.js';
 import {
   db, byId, latency, clone, commit, logActivity, persistence, clearSavedData, savedSize,
 } from './demoDatabase.js';
-import { enrich, activePropertiesOf, liveUnitsOfOrg, ofOrg } from './relations.js';
+import { enrich, activePropertiesOf, liveUnitsOfOrg, ofOrg, unitContext } from './relations.js';
 import {
   occupancyOf, daysUntil, startOfToday, isCurrentLease, monthlyLeaseRent, leaseLastDay,
 } from './metrics.js';
@@ -223,13 +223,21 @@ export async function listNotifications(orgId) {
 /* Search                                                                  */
 /* ---------------------------------------------------------------------- */
 
+/**
+ * Search properties, units / rooms and tenants. Tenants also match on the
+ * unit and property they rent; units also match on their current tenant.
+ * "unit A-101" or "room 9" works as well as "A-101". Each tenant and unit
+ * result carries a `preview` with everything the palette shows about it.
+ */
 export async function search(orgId, query) {
   await latency(30);
   const q = query.trim().toLowerCase();
   if (!q) return { properties: [], units: [], tenants: [] };
+  const bare = q.replace(/^(unit|room|apartment|apt|flat|shop|no\.?)\s+/, '');
+  const digits = q.replace(/[\s-]/g, '');
   const props = activePropertiesOf(orgId);
-  const propIds = new Set(props.map((p) => p.id));
-  const match = (text) => text.toLowerCase().includes(q);
+  const match = (text) => { const t = text.toLowerCase(); return t.includes(q) || (bare !== q && t.includes(bare)); };
+  const phoneMatch = (...phones) => /^\+?\d{4,}$/.test(digits) && phones.some((p) => p && p.replace(/[\s-]/g, '').includes(digits));
 
   const properties = props
     .filter((p) => match(`${p.name} ${p.area} ${p.city} ${p.code}`))
@@ -237,24 +245,52 @@ export async function search(orgId, query) {
     .map((p) => ({ id: p.id, title: p.name, subtitle: `${PROPERTY_TYPES[p.type]?.label} · ${p.area}, ${p.city}`, href: `#/properties/${p.id}` }));
 
   const tenants = ofOrg(db.tenants, orgId)
-    .filter((t) => !t.archivedAt && match(`${t.name} ${t.contactName} ${t.email} ${t.phone} ${t.idNumber || ''}`))
+    .filter((t) => !t.archivedAt)
+    .map((t) => ({ t, d: describeTenant(t) }))
+    .filter(({ t, d }) => match(`${t.name} ${t.contactName || ''} ${t.email || ''} ${t.idNumber || ''} ${d.unitLabel ? `${d.unitLabel} ${d.propertyName}` : ''}`) || phoneMatch(t.phone, t.altPhone))
+    .sort((a, b) => ({ current: 0, upcoming: 1, applicant: 2, past: 3 }[a.d.status] ?? 4) - ({ current: 0, upcoming: 1, applicant: 2, past: 3 }[b.d.status] ?? 4))
     .slice(0, 6)
-    .map((t) => {
-      const d = describeTenant(t);
+    .map(({ t, d }) => {
       const where = d.unitLabel ? `${d.propertyName} · Unit ${d.unitLabel}` : 'No lease yet';
-      return { id: t.id, title: t.name, subtitle: `${where} · ${{ current: 'Current tenant', upcoming: 'Lease starts soon', past: 'Former tenant', applicant: 'Applicant' }[d.status] || ''}`, href: `#/tenants/${t.id}` };
+      const statusLabel = { current: 'Current tenant', upcoming: 'Lease starts soon', past: 'Former tenant', applicant: 'Applicant' }[d.status] || '';
+      const openIssues = d.unitId && d.status === 'current' ? db.maintenance.filter((m) => m.unitId === d.unitId && m.status !== 'resolved').length : 0;
+      return {
+        id: t.id, title: t.name, subtitle: `${where} · ${statusLabel}`, href: `#/tenants/${t.id}`,
+        preview: {
+          kind: 'tenant', id: t.id, name: t.name, typeLabel: d.typeLabel, status: d.status, statusLabel,
+          contactName: t.type === 'company' ? t.contactName : null, phone: t.phone, otherPhone: t.altPhone || null, email: t.email || null,
+          idLabel: t.idNumber ? `${d.idTypeLabel || 'ID'} ${t.idNumber}` : null, occupation: t.occupation || null, employer: t.employer || null,
+          emergency: t.emergencyName ? `${t.emergencyName}${t.emergencyRelation ? ` (${t.emergencyRelation})` : ""}${t.emergencyPhone ? ` · ${t.emergencyPhone}` : ''}` : null,
+          propertyId: d.propertyId, propertyName: d.propertyName, unitId: d.unitId, unitLabel: d.unitLabel,
+          leaseId: d.leaseId, leaseStatus: d.leaseStatus, leaseStart: d.leaseStart, leaseEnd: d.leaseEnd, leaseCount: d.leaseCount,
+          rent: d.rent, balance: d.balance, overdue: d.overdue, moveInDate: d.moveInDate, openIssues,
+        },
+      };
     });
 
   const units = liveUnitsOfOrg(orgId)
-    .filter((u) => {
-      const p = byId(db.properties, u.propertyId);
-      return match(`${u.label} ${p.code}-${u.label} ${UNIT_TYPES[u.type]?.label}`) || (q.startsWith('vacant') && u.status === 'vacant');
-    })
+    .map((u) => ({ u, p: byId(db.properties, u.propertyId), tenant: u.tenantId ? byId(db.tenants, u.tenantId) : null }))
+    .filter(({ u, p, tenant }) => match(`${u.label} ${p.code}-${u.label} ${UNIT_TYPES[u.type]?.label} ${tenant?.name || ''}`) || (q.startsWith('vacant') && u.status === 'vacant'))
     .slice(0, 6)
-    .map((u) => {
-      const p = byId(db.properties, u.propertyId);
+    .map(({ u, p, tenant }) => {
       const status = { occupied: 'Occupied', vacant: 'Vacant', reserved: 'Reserved', maintenance: 'Under maintenance' }[u.status];
-      return { id: u.id, title: `Unit ${u.label}`, subtitle: `${p.name} · ${UNIT_TYPES[u.type]?.label} · ${status}`, href: `#/properties/${p.id}/units/${u.id}` };
+      const lease = u.leaseId ? byId(db.leases, u.leaseId) : null;
+      const balance = tenant ? describeTenant(tenant).balance : 0;
+      const issues = db.maintenance.filter((m) => m.unitId === u.id && m.status !== 'resolved')
+        .map((m) => ({ id: m.id, title: m.title, status: m.status, blocks: Boolean(m.blocksOccupancy) }));
+      const ctxUnit = unitContext(u.id);
+      return {
+        id: u.id, title: `Unit ${u.label}`, subtitle: `${p.name} · ${UNIT_TYPES[u.type]?.label} · ${status}${tenant ? ` · ${tenant.name}` : ''}`,
+        href: `#/properties/${p.id}/units/${u.id}`,
+        preview: {
+          kind: 'unit', id: u.id, label: u.label, propertyId: p.id, propertyName: p.name, placement: ctxUnit.placement || null,
+          typeLabel: UNIT_TYPES[u.type]?.label, status: u.status, statusLabel: status,
+          bedrooms: u.bedrooms, bathrooms: u.bathrooms, sizeSqm: u.sizeSqm, rent: u.rent, rentFrequency: u.rentFrequency,
+          tenantId: tenant?.id || null, tenantName: tenant?.name || null, tenantPhone: tenant?.phone || null,
+          leaseId: lease?.id || null, leaseStart: lease?.startDate || null, leaseEnd: lease ? (lease.terminatedOn || lease.endDate) : null,
+          balance, issues,
+        },
+      };
     });
 
   return clone({ properties, units, tenants });
@@ -274,9 +310,11 @@ export async function createMaintenanceRequest(orgId, input) {
     id, organisationId: orgId, propertyId: input.propertyId, unitId: input.unitId || null,
     title: input.title.trim(), description: input.description?.trim() || '', category: input.category,
     priority: input.priority, status: 'open', vendor: null, costEstimate: null, actualCost: null,
-    reportedAt: new Date().toISOString(), scheduledFor: null, resolvedAt: null, blocksOccupancy: false,
+    reportedAt: new Date().toISOString(), scheduledFor: null, resolvedAt: null,
+    blocksOccupancy: Boolean(input.unitId) && (input.blocksOccupancy === true || input.blocksOccupancy === 'on'),
   };
   db.maintenance.push(record);
+  syncTenancies();
   db.activities.unshift({
     id: `act-${id}`, type: 'maintenance', organisationId: orgId, propertyId: input.propertyId, unitId: record.unitId, at: record.reportedAt,
     title: 'Maintenance request logged', detail: `${record.title}${record.unitId ? ` · Unit ${byId(db.units, record.unitId)?.label}` : ''}`,
@@ -285,13 +323,45 @@ export async function createMaintenanceRequest(orgId, input) {
   return clone(enrich(record));
 }
 
+const MAINTENANCE_STATUSES = ['open', 'scheduled', 'in_progress', 'resolved'];
+
+export async function getMaintenance(id) {
+  await latency(40);
+  const record = byId(db.maintenance, id);
+  if (!record) return null;
+  const unit = record.unitId ? byId(db.units, record.unitId) : null;
+  const tenant = unit?.tenantId ? byId(db.tenants, unit.tenantId) : null;
+  return clone({
+    ...enrich(record),
+    unitStatus: unit?.status || null,
+    tenantId: tenant?.id || null, tenantName: tenant?.name || null, tenantPhone: tenant?.phone || null,
+  });
+}
+
 export async function updateMaintenanceStatus(id, status) {
+  return updateMaintenance(id, { status });
+}
+
+/**
+ * Change a request's status and/or whether it takes its unit out of service.
+ * patch: { status?, blocksOccupancy? }. The unit's availability follows
+ * (syncTenancies): out of service while open, available again once resolved.
+ */
+export async function updateMaintenance(id, patch) {
   await latency(160);
   const record = byId(db.maintenance, id);
   if (!record) throw new Error('Request not found.');
+  if ('blocksOccupancy' in patch) {
+    if (patch.blocksOccupancy && !record.unitId) throw new Error('Only a request for a specific unit can take it out of service.');
+    record.blocksOccupancy = Boolean(patch.blocksOccupancy);
+  }
+  const status = patch.status ?? record.status;
+  if (!MAINTENANCE_STATUSES.includes(status)) throw new Error('Unknown status.');
+  const wasResolved = record.status === 'resolved';
   record.status = status;
-  record.resolvedAt = status === 'resolved' ? new Date().toISOString() : null;
-  if (status === 'resolved') {
+  record.resolvedAt = status === 'resolved' ? (wasResolved ? record.resolvedAt : new Date().toISOString()) : null;
+  syncTenancies();
+  if (status === 'resolved' && !wasResolved) {
     db.activities.unshift({
       id: `act-${id}-done-${Date.now()}`, type: 'resolved', organisationId: record.organisationId, propertyId: record.propertyId,
       at: record.resolvedAt, title: 'Maintenance completed', detail: record.title,

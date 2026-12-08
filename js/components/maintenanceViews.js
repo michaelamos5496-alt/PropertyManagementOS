@@ -1,0 +1,95 @@
+/**
+ * Maintenance issue views shared by the maintenance list, the unit page and
+ * the property's Maintenance tab.
+ *
+ *  - issueHref(m): where a request opens (its room, or the property's
+ *    Maintenance tab for common areas), with ?issue=<id> to show it in full;
+ *  - issueCard(m): the full problem, its status and the unit's readiness,
+ *    with controls to change the status and whether it takes the unit out
+ *    of service;
+ *  - bindIssueCard(root, cleanup): wires those controls.
+ */
+
+import { html, delegate } from '../utils/dom.js';
+import { money, date, timeAgo } from '../utils/format.js';
+import * as repo from '../services/repository.js';
+import { icon } from './icons.js';
+import { statusBadge, priorityTag, MAINTENANCE_STATUS, UNIT_STATUS } from './ui.js';
+import { toast } from './toast.js';
+
+export const issueHref = (m) => (m.unitId
+  ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}`
+  : `#/properties/${m.propertyId}?tab=maintenance&issue=${m.id}`);
+
+function readinessText(m) {
+  if (!m.unitId) return 'Common area: no room’s availability is affected.';
+  const unit = `Unit ${m.unitLabel}`;
+  if (m.unitStatus === 'occupied') {
+    return m.blocksOccupancy
+      ? `${unit} is let${m.tenantName ? ` to ${m.tenantName}` : ''}. If the tenancy ends before this is resolved, the unit goes off the market until it is.`
+      : `${unit} is let${m.tenantName ? ` to ${m.tenantName}` : ''}; its availability doesn’t change.`;
+  }
+  if (m.blocksOccupancy && m.status !== 'resolved') return `${unit} is off the market (under maintenance) until this is resolved.`;
+  if (m.blocksOccupancy) return `Resolved: ${unit} is available to let again.`;
+  return `${unit} stays available to let while this is worked on.`;
+}
+
+export function issueCard(m, { editable = true } = {}) {
+  const open = m.status !== 'resolved';
+  return html`
+    <article class="card issue-card" id="issue-${m.id}" data-issue="${m.id}" tabindex="-1" style="grid-column:1 / -1;border:1px solid var(--color-accent, #6f8f80);margin-bottom:var(--space-5);scroll-margin-top:110px">
+      <div class="card__head">
+        <div>
+          <p class="eyebrow">Maintenance issue · ${m.id.toUpperCase()}</p>
+          <h3 class="card__title" style="font-size:var(--text-lg)">${m.title}</h3>
+        </div>
+        <div class="card__tools row gap-2">${priorityTag(m.priority)} ${statusBadge(MAINTENANCE_STATUS, m.status)}</div>
+      </div>
+      ${m.description ? html`<p style="max-width:80ch;margin-bottom:16px">${m.description}</p>` : html`<p class="subtle" style="margin-bottom:16px">No details were recorded.</p>`}
+      <dl class="kv">
+        <dt>Where</dt><dd><a href="#/properties/${m.propertyId}">${m.propertyName}</a> · ${m.unitId ? html`<a href="#/properties/${m.propertyId}/units/${m.unitId}">Unit ${m.unitLabel}</a>` : 'Common area'}</dd>
+        ${m.tenantName && m.unitId ? html`<dt>Tenant</dt><dd><a href="#/tenants/${m.tenantId}">${m.tenantName}</a>${m.tenantPhone ? html` · <a href="tel:${m.tenantPhone.replace(/\s/g, '')}">${m.tenantPhone}</a>` : ''}</dd>` : ''}
+        <dt>Category</dt><dd>${m.category}</dd>
+        <dt>Reported</dt><dd>${date(m.reportedAt.slice(0, 10))} (${timeAgo(m.reportedAt)})</dd>
+        <dt>Vendor</dt><dd>${m.vendor || html`<span class="text-warning">Not assigned</span>`}</dd>
+        ${m.scheduledFor ? html`<dt>Scheduled</dt><dd>${date(m.scheduledFor)}</dd>` : ''}
+        ${m.costEstimate || m.actualCost ? html`<dt>${m.actualCost ? 'Actual cost' : 'Estimate'}</dt><dd class="num">${money(m.actualCost ?? m.costEstimate)}</dd>` : ''}
+        ${m.resolvedAt ? html`<dt>Resolved</dt><dd>${date(m.resolvedAt.slice(0, 10))}</dd>` : ''}
+        ${m.unitId ? html`<dt>Unit now</dt><dd>${statusBadge(UNIT_STATUS, m.unitStatus)}</dd>` : ''}
+      </dl>
+      <div class="notice" style="margin-top:16px">${icon(m.blocksOccupancy && open && m.unitStatus !== 'occupied' ? 'alert' : 'info', 16)}<span data-readiness>${readinessText(m)}</span></div>
+      ${editable ? html`
+        <div class="row gap-4" style="flex-wrap:wrap;align-items:center;margin-top:16px">
+          <label class="row gap-2" style="align-items:center">
+            <span class="meta">Status</span>
+            <select class="input input--sm" data-issue-status="${m.id}" aria-label="Status of ${m.title}">
+              ${Object.entries(MAINTENANCE_STATUS).map(([id, s]) => html`<option value="${id}" ${id === m.status ? 'selected' : ''}>${s.label}</option>`)}
+            </select>
+          </label>
+          ${m.unitId ? html`
+            <label class="row gap-2" style="align-items:center;cursor:pointer">
+              <input type="checkbox" data-issue-blocks="${m.id}" ${m.blocksOccupancy ? 'checked' : ''}>
+              <span>Unit ${m.unitLabel} can’t be let until this is resolved</span>
+            </label>` : ''}
+        </div>` : ''}
+    </article>`;
+}
+
+export function bindIssueCard(root, cleanup) {
+  const save = async (el, patch) => {
+    el.disabled = true;
+    try {
+      const m = await repo.updateMaintenance(el.dataset.issueStatus || el.dataset.issueBlocks, patch);
+      const unit = m.unitId ? ` · Unit ${m.unitLabel}` : '';
+      toast({ title: `${MAINTENANCE_STATUS[m.status].label}: ${m.title}`, text: 'blocksOccupancy' in patch ? (patch.blocksOccupancy ? `Off the market until resolved${unit}` : `No longer affects availability${unit}`) : 'Status updated', tone: 'success' });
+    } catch (error) {
+      el.disabled = false;
+      toast({ title: 'Not updated', text: error.message, tone: 'warning' });
+    }
+  };
+  cleanup.add(delegate(root, 'change', '[data-issue-status]', (_e, el) => save(el, { status: el.value })));
+  cleanup.add(delegate(root, 'change', '[data-issue-blocks]', (_e, el) => save(el, { blocksOccupancy: el.checked })));
+  // Bring the issue into view when the page opened for it.
+  const card = root.querySelector('[data-issue]');
+  if (card) requestAnimationFrame(() => { card.scrollIntoView({ block: 'start', behavior: 'smooth' }); card.focus({ preventScroll: true }); });
+}
