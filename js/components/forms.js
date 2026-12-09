@@ -18,7 +18,7 @@ import * as repo from '../services/repository.js';
 /* Log maintenance request                                                 */
 /* ---------------------------------------------------------------------- */
 
-const CATEGORIES = ['Plumbing', 'Electrical', 'HVAC', 'Structural', 'Generator', 'Water supply', 'Security', 'Grounds', 'Renovation', 'Other'];
+import { MAINTENANCE_CATEGORIES as CATEGORIES } from '../data/catalog.js';
 
 export async function openMaintenanceModal({ orgId, propertyId, unitId, onCreated }) {
   const properties = await repo.listProperties(orgId);

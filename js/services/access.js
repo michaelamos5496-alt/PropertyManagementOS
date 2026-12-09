@@ -26,6 +26,29 @@ export class PermissionError extends Error {
 
 let actorId = null;
 
+/*
+ * Channel: how the current change is being made — 'app' (a person using
+ * FIE), 'system' (automatic upkeep) or, in future, 'assistant' (FIE
+ * Intelligence carrying out an operation a person approved). Recorded on
+ * every audit entry. Permissions are always those of the signed-in person;
+ * the channel never grants anything extra.
+ */
+export const CHANNELS = Object.freeze(['app', 'system', 'assistant']);
+let channel = 'app';
+export const currentChannel = () => channel;
+
+/** Run fn with the given channel recorded on any audit entries it writes. */
+export async function withChannel(next, fn) {
+  if (!CHANNELS.includes(next)) throw new Error(`Unknown channel: ${next}`);
+  const previous = channel;
+  channel = next;
+  try {
+    return await fn();
+  } finally {
+    channel = previous;
+  }
+}
+
 /** The signed-in member, or the demonstration account before sign-in. */
 export function actor() {
   const team = db.team || [];

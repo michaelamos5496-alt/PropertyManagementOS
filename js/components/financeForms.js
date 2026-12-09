@@ -162,13 +162,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
   /** Spread an amount across the open charges, oldest first. */
   function allocateOldestFirst(totalMinor) {
     state.alloc.clear();
-    let left = totalMinor;
-    for (const c of openCharges()) {
-      if (left <= 0) break;
-      const take = Math.min(left, c.outstandingMinor);
-      state.alloc.set(c.id, fixed(take));
-      left -= take;
-    }
+    for (const line of repo.suggestAllocation(openCharges(), totalMinor).lines) state.alloc.set(line.chargeId, fixed(line.amountMinor));
   }
 
   /* ---- Rendering ------------------------------------------------------ */

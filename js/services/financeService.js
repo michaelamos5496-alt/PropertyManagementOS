@@ -81,14 +81,9 @@ function dayField(value, field, { label = 'Date', notFuture = false, required = 
   return v;
 }
 
-/** Append to the audit trail (newest first). */
-export function audit({ organisationId, action, entity, entityId, reference = '', summary, reason = '', changes = null }) {
-  db.auditLog.unshift({
-    id: newId('aud'), organisationId, at: nowIso(), actor: actor(), action, entity, entityId, reference, summary,
-    ...(reason ? { reason } : {}), ...(changes ? { changes } : {}),
-  });
-  if (db.auditLog.length > 4000) db.auditLog.length = 4000;
-}
+// The audit trail lives in audit.js; re-exported for existing imports.
+export { audit } from './audit.js';
+import { audit } from './audit.js';
 
 const money = (minor, cur) => {
   const n = fromMinor(minor, cur);
@@ -962,6 +957,12 @@ function expenseFields(orgId, input) {
     attachment: input.attachment?.name ? { name: text(input.attachment.name, 120), sizeKb: Math.max(0, Math.round(Number(input.attachment.sizeKb) || 0)), type: text(input.attachment.type, 60), stored: false } : (input.keepAttachment ? undefined : null),
     notes: text(input.notes, 600),
   };
+}
+
+/** Check-only: the same rules createExpense applies, without saving. */
+export function checkExpenseInput(orgId, input = {}) {
+  orgOf(orgId);
+  return clone(expenseFields(orgId, input));
 }
 
 export async function createExpense(orgId, input) {

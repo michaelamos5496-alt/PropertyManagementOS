@@ -77,12 +77,12 @@ create table member_properties (
   foreign key (organisation_id, user_id) references organisation_members(organisation_id, user_id) on delete cascade
 );
 
--- Helper used by every RLS policy.
+-- Helper used by every RLS policy. Suspended members are not members.
 create or replace function is_org_member(org uuid)
 returns boolean language sql stable security definer set search_path = public as $$
   select exists (
     select 1 from organisation_members m
-    where m.organisation_id = org and m.user_id = auth.uid()
+    where m.organisation_id = org and m.user_id = auth.uid() and m.status = 'active'
   );
 $$;
 
@@ -113,11 +113,14 @@ $$;
 -- Module access per role ('none' | 'view' | 'manage'), the same table as
 -- js/data/team.js. member_can(org, 'finance', 'manage') guards money RPCs,
 -- member_can(org, 'maintenance', 'manage') maintenance writes, and so on.
-create or replace function member_can(org uuid, module text, level text default 'view')
+-- (Parameters are named p_* on purpose: in a SQL function a column with the
+-- same name as a parameter wins, so `a.module = module` compared the column
+-- with itself and every module check passed.)
+create or replace function member_can(p_org uuid, p_module text, p_level text default 'view')
 returns boolean language sql stable security definer set search_path = public as $$
   with r as (
     select m.role from organisation_members m
-    where m.organisation_id = org and m.user_id = auth.uid() and m.status = 'active'
+    where m.organisation_id = p_org and m.user_id = auth.uid() and m.status = 'active'
   ), access(role, module, lvl) as (values
     ('owner','*',2), ('manager','*',2),
     ('accounts','overview',1), ('accounts','properties',1), ('accounts','tenants',1), ('accounts','leases',1),
@@ -129,8 +132,8 @@ returns boolean language sql stable security definer set search_path = public as
     ('accountant','finance',2), ('viewer','overview',1)
   )
   select exists (
-    select 1 from r join access a on a.role = r.role::text and (a.module = module or a.module = '*')
-    where a.lvl >= case level when 'manage' then 2 else 1 end
+    select 1 from r join access a on a.role = r.role::text and (a.module = p_module or a.module = '*')
+    where a.lvl >= case p_level when 'manage' then 2 else 1 end
   );
 $$;
 
@@ -560,18 +563,26 @@ create table audit_log (
   id               bigint generated always as identity primary key,
   organisation_id  uuid not null references organisations(id) on delete cascade,
   at               timestamptz not null default now(),
-  actor            uuid references auth.users(id),
+  actor            uuid references auth.users(id),   -- null only for automatic upkeep
+  actor_name       text,                             -- as shown at the time
+  actor_role       text,                             -- role at the time (owner, accounts…)
+  channel          text not null default 'app'
+                   check (channel in ('app', 'system', 'assistant')),
+                   -- app: a person in FIE · system: automatic upkeep ·
+                   -- assistant: FIE Intelligence acting for `actor` after their confirmation
   action           text not null,          -- payment.recorded, payment.reversed, charge.adjusted, deposit.refund…
   entity           text not null,
   entity_id        uuid,
   reference        text,
   summary          text not null,
   reason           text,
-  changes          jsonb
+  changes          jsonb                   -- field names / before-after; never passwords, tokens or ID numbers
 );
 
 -- RPC functions to implement (SECURITY DEFINER, set search_path = public,
--- role check via has_org_role, one transaction each):
+-- role check via member_can(org, 'finance', 'manage') plus can_access_property
+-- for the record's property, one transaction each, each inserting its own
+-- audit_log row with actor = auth.uid() and the channel passed by the caller):
 --   generate_lease_charges(lease_id, from, to)      idempotent
 --   reinstate_lease(lease_id, reason) / extend_lease(lease_id, end_date, reason) / reschedule_lease(lease_id, start, end, reason)
 --   create_charge / update_charge (unpaid, unadjusted only) / adjust_charge / cancel_charge
@@ -658,20 +669,48 @@ create index on maintenance_requests (organisation_id, status, priority);
 create index on activity_log (organisation_id, created_at desc);
 
 -- ---------------------------------------------------------------------------
--- Row Level Security — members read; owners/managers write.
+-- Row Level Security
+--   read:  an active member of the organisation whose role can view the
+--          table's module (restrictive policies below), at a property in
+--          their clearance;
+--   write: a member whose role can MANAGE that module, at a property in
+--          their clearance. Same table as the app (js/data/team.js).
 -- ---------------------------------------------------------------------------
+do $$
+declare r record;
+begin
+  for r in select * from (values
+    ('properties', 'properties'), ('buildings', 'properties'), ('floors', 'properties'),
+    ('unit_variants', 'properties'), ('units', 'properties'), ('documents', 'properties'),
+    ('tenants', 'tenants'), ('leases', 'leases'), ('maintenance_requests', 'maintenance')
+  ) as x(tbl, module) loop
+    execute format('alter table %I enable row level security', r.tbl);
+    execute format('create policy "%1$s_select" on %1$I for select using (is_org_member(organisation_id))', r.tbl);
+    execute format('create policy "%1$s_module" on %1$I as restrictive for select using (member_can(organisation_id, %2$L, ''view''))', r.tbl, r.module);
+    execute format('create policy "%1$s_insert" on %1$I for insert with check (member_can(organisation_id, %2$L, ''manage''))', r.tbl, r.module);
+    execute format('create policy "%1$s_update" on %1$I for update using (member_can(organisation_id, %2$L, ''manage'')) with check (member_can(organisation_id, %2$L, ''manage''))', r.tbl, r.module);
+    execute format('create policy "%1$s_delete" on %1$I for delete using (member_can(organisation_id, %2$L, ''manage''))', r.tbl, r.module);
+  end loop;
+end $$;
+
+-- Writes must also be at a property in the member's clearance.
 do $$
 declare t text;
 begin
-  foreach t in array array[
-    'properties', 'buildings', 'floors', 'unit_variants', 'units', 'tenants', 'leases',
-    'maintenance_requests', 'documents', 'activity_log'
-  ] loop
-    execute format('alter table %I enable row level security', t);
-    execute format('create policy "%1$s_select" on %1$I for select using (is_org_member(organisation_id))', t);
-    execute format('create policy "%1$s_write" on %1$I for all using (has_org_role(organisation_id, array[''owner'',''manager'']::member_role[])) with check (has_org_role(organisation_id, array[''owner'',''manager'']::member_role[]))', t);
+  foreach t in array array['buildings', 'unit_variants', 'units', 'documents', 'leases', 'maintenance_requests'] loop
+    execute format('create policy "%1$s_write_clearance" on %1$I as restrictive for insert with check (property_id is null or can_access_property(organisation_id, property_id))', t);
+    execute format('create policy "%1$s_update_clearance" on %1$I as restrictive for update using (property_id is null or can_access_property(organisation_id, property_id)) with check (property_id is null or can_access_property(organisation_id, property_id))', t);
+    execute format('create policy "%1$s_delete_clearance" on %1$I as restrictive for delete using (property_id is null or can_access_property(organisation_id, property_id))', t);
   end loop;
 end $$;
+create policy "properties_update_clearance" on properties as restrictive for update using (can_access_property(organisation_id, id));
+create policy "properties_delete_clearance" on properties as restrictive for delete using (can_access_property(organisation_id, id));
+
+-- Activity feed: any active member may read and add entries (a facility
+-- officer logging an issue adds one); nobody edits or removes them.
+alter table activity_log enable row level security;
+create policy "activity_log_select" on activity_log for select using (is_org_member(organisation_id));
+create policy "activity_log_insert" on activity_log for insert with check (is_org_member(organisation_id));
 
 -- Property clearance: tables with a property_id are also limited to the
 -- member's properties. (Tenants are visible through their leases.)
@@ -710,22 +749,37 @@ create policy "members_manage" on organisation_members for all
 -- New members are invited with Supabase Auth (inviteUserByEmail) from a
 -- server-side function that holds the service-role key, never the browser.
 
--- Financial ledger: members (incl. accountants and viewers) may READ; nobody
--- writes directly. All writes go through the RPC functions above, which check
--- has_org_role(organisation_id, array['owner','manager','accountant']).
+-- Financial ledger: readable only by roles that can view finance (owner,
+-- manager, accounts, administration); nobody writes directly. All writes go
+-- through the RPC functions above, which check member_can(org, 'finance',
+-- 'manage') and write the audit_log row in the same transaction.
 do $$
 declare t text;
 begin
   foreach t in array array[
     'rent_charges', 'charge_adjustments', 'payments', 'payment_allocations', 'security_deposits',
-    'deposit_transactions', 'expenses', 'arrears_follow_ups', 'audit_log', 'reference_sequences'
+    'deposit_transactions', 'expenses', 'arrears_follow_ups', 'reference_sequences'
   ] loop
     execute format('alter table %I enable row level security', t);
-    execute format('create policy "%1$s_select" on %1$I for select using (is_org_member(organisation_id))', t);
+    execute format('create policy "%1$s_select" on %1$I for select using (member_can(organisation_id, ''finance'', ''view''))', t);
   end loop;
 end $$;
 
+-- Audit trail: append-only (no insert, update or delete policy: rows are
+-- written only by SECURITY DEFINER functions). Readable by those who manage
+-- the team (owner, manager) or finance (accounts).
+alter table audit_log enable row level security;
+create policy "audit_log_select" on audit_log for select using (
+  member_can(organisation_id, 'team', 'manage') or member_can(organisation_id, 'finance', 'manage')
+);
+
 -- Floors carry no property_id: they follow their building's clearance.
 create policy "floors_clearance" on floors as restrictive for select using (exists (
+  select 1 from buildings b where b.id = floors.building_id and can_access_property(b.organisation_id, b.property_id)
+));
+create policy "floors_write_clearance" on floors as restrictive for insert with check (exists (
+  select 1 from buildings b where b.id = floors.building_id and can_access_property(b.organisation_id, b.property_id)
+));
+create policy "floors_update_clearance" on floors as restrictive for update using (exists (
   select 1 from buildings b where b.id = floors.building_id and can_access_property(b.organisation_id, b.property_id)
 ));

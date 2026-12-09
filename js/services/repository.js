@@ -37,9 +37,15 @@ export * from './teamService.js';
 export * from './briefingService.js';
 export { onDataChange } from './demoDatabase.js';
 export {
-  can, canSeeRecord, canSeeProperty, moduleOfPath, memberForEmail, PermissionError,
+  can, canSeeRecord, canSeeProperty, moduleOfPath, memberForEmail, PermissionError, withChannel, currentChannel,
 } from './access.js';
-import { setActorByEmail, actor, actorName, accessOf, assertCan, can, moduleOfPath, canSeeRecord } from './access.js';
+export { ValidationError } from './errors.js';
+export { suggestAllocation } from './ledger.js';
+import { setActorByEmail, actor, actorName, accessOf, assertCan, can, moduleOfPath, canSeeRecord, PermissionError, withChannel } from './access.js';
+import { audit } from './audit.js';
+import { saveQuietly } from './demoDatabase.js';
+import { ValidationError } from './errors.js';
+import * as team from './teamService.js';
 import { ROLES } from '../data/team.js';
 import { noteSignIn } from './teamService.js';
 import * as portfolio from './portfolioService.js';
@@ -57,41 +63,116 @@ import * as deletion from './deletionService.js';
 
 const guard = (module, fn) => async (...args) => { assertCan(module, args); return fn(...args); };
 
-export const createProperty = guard('properties', portfolio.createProperty);
-export const updateProperty = guard('properties', portfolio.updateProperty);
-export const archiveProperty = guard('properties', portfolio.archiveProperty);
-export const restoreProperty = guard('properties', portfolio.restoreProperty);
-export const createBuilding = guard('properties', portfolio.createBuilding);
-export const updateBuilding = guard('properties', portfolio.updateBuilding);
-export const archiveBuilding = guard('properties', portfolio.archiveBuilding);
-export const restoreBuilding = guard('properties', portfolio.restoreBuilding);
-export const createFloor = guard('properties', portfolio.createFloor);
-export const updateFloor = guard('properties', portfolio.updateFloor);
-export const archiveFloor = guard('properties', portfolio.archiveFloor);
-export const restoreFloor = guard('properties', portfolio.restoreFloor);
-export const createUnit = guard('properties', portfolio.createUnit);
-export const updateUnit = guard('properties', portfolio.updateUnit);
-export const archiveUnit = guard('properties', portfolio.archiveUnit);
-export const restoreUnit = guard('properties', portfolio.restoreUnit);
-export const createVariant = guard('properties', portfolio.createVariant);
-export const updateVariant = guard('properties', portfolio.updateVariant);
-export const createUnitsFromVariant = guard('properties', portfolio.createUnitsFromVariant);
-export const archiveVariant = guard('properties', portfolio.archiveVariant);
-export const restoreVariant = guard('properties', portfolio.restoreVariant);
-export const addDocumentRecord = guard('properties', portfolio.addDocumentRecord);
-export const removeDocumentRecord = guard('properties', portfolio.removeDocumentRecord);
+/*
+ * Audit trail for changes whose service doesn't write one itself (finance,
+ * lease signing/renewal/extension/rescheduling/reinstatement and deletions
+ * already do, in their services). After the change succeeds, one entry is
+ * added naming the record, the person, their role and the channel. Only the
+ * names of edited fields are kept, never their values.
+ */
+const COLLECTION_OF = {
+  property: 'properties', building: 'buildings', floor: 'floors', unit: 'units', variant: 'variants',
+  document: 'documents', tenant: 'tenants', lease: 'leases', maintenance: 'maintenance', member: 'team',
+};
+const ENTITY_LABEL = { property: 'Property', building: 'Building', floor: 'Floor', unit: 'Unit', variant: 'Unit type', document: 'Document', tenant: 'Tenant', lease: 'Lease', maintenance: 'Maintenance request', member: 'Team member' };
+const VERB = { created: 'created', updated: 'edited', archived: 'archived', restored: 'restored', added: 'added', removed: 'removed', terminated: 'ended', suspended: 'suspended', status_changed: 'status changed', access_changed: 'properties changed' };
 
-export const createTenant = guard('tenants', tenancy.createTenant);
-export const updateTenant = guard('tenants', tenancy.updateTenant);
-export const archiveTenant = guard('tenants', tenancy.archiveTenant);
-export const restoreTenant = guard('tenants', tenancy.restoreTenant);
+function recordAudit(action, args, result) {
+  const [entity, verb] = action.split('.');
+  const idArg = typeof args[0] === 'string' && byId(db[COLLECTION_OF[entity]] || [], args[0]) ? args[0] : null;
+  const entityId = idArg || result?.id || (Array.isArray(result) ? null : null);
+  const record = entityId ? byId(db[COLLECTION_OF[entity]] || [], entityId) : null;
+  const organisationId = record?.organisationId || (typeof args[0] === 'string' && byId(db.organisations, args[0]) ? args[0] : null) || actor()?.organisationId || null;
+  const label = record?.name || record?.title || record?.label || record?.reference || entityId || '';
+  const input = args.find((a, i) => i > 0 && a && typeof a === 'object' && !Array.isArray(a));
+  const fields = input ? Object.keys(input).filter((k) => k !== 'reason') : [];
+  audit({
+    organisationId,
+    action,
+    entity,
+    entityId,
+    reference: record?.reference || record?.code || '',
+    summary: `${ENTITY_LABEL[entity] || entity} ${VERB[verb] || verb}${label ? `: ${label}` : ''}${Array.isArray(result) ? ` (${result.length})` : ''}`,
+    reason: typeof input?.reason === 'string' ? input.reason : '',
+    changes: verb === 'updated' && fields.length ? { fields } : null,
+  });
+  saveQuietly();
+}
+
+/** A checked write (module permission + property clearance) that is also audited. */
+const audited = (module, action, fn) => async (...args) => {
+  if (module) assertCan(module, args);
+  const result = await fn(...args);
+  recordAudit(action, args, result);
+  return result;
+};
+
+/*
+ * Reads of a single record check the same rules as lists: the member's role
+ * must allow viewing the module, and the record must be at one of their
+ * properties. The pages already avoid these calls for people without
+ * access; this makes the service itself refuse, so any other caller (such
+ * as a future FIE Intelligence operation) gets the same answer.
+ */
+const readGuard = (module, kind, fn) => async (id, ...rest) => {
+  if (!can(module, 'view')) throw new PermissionError('Your role can’t view this information.');
+  if (kind && id && !canSeeRecord(kind, id)) throw new PermissionError('That record is at a property outside your clearance.');
+  return fn(id, ...rest);
+};
+
+export const getProperty = readGuard('properties', 'property', portfolio.getProperty);
+export const getUnit = readGuard('properties', 'unit', portfolio.getUnit);
+export const getTenant = readGuard('tenants', 'tenant', tenancy.getTenant);
+export const getLease = readGuard('leases', 'lease', tenancy.getLease);
+export const getCharge = readGuard('finance', 'charge', finance.getCharge);
+export const getPayment = readGuard('finance', 'payment', finance.getPayment);
+export const getReceipt = readGuard('finance', 'payment', finance.getReceipt);
+export const getDeposit = readGuard('finance', 'deposit', finance.getDeposit);
+export const getExpense = readGuard('finance', 'expense', finance.getExpense);
+export const getTenantFinance = readGuard('finance', 'tenant', finance.getTenantFinance);
+export const getLeaseFinance = readGuard('finance', 'lease', finance.getLeaseFinance);
+export const getArrears = readGuard('finance', null, finance.getArrears);
+export const getFinanceOverview = readGuard('finance', null, finance.getFinanceOverview);
+export const listCharges = readGuard('finance', null, finance.listCharges);
+export const listPayments = readGuard('finance', null, finance.listPayments);
+export const listDeposits = readGuard('finance', null, finance.listDeposits);
+export const listExpenses = readGuard('finance', null, finance.listExpenses);
+
+export const createProperty = audited('properties', 'property.created', portfolio.createProperty);
+export const updateProperty = audited('properties', 'property.updated', portfolio.updateProperty);
+export const archiveProperty = audited('properties', 'property.archived', portfolio.archiveProperty);
+export const restoreProperty = audited('properties', 'property.restored', portfolio.restoreProperty);
+export const createBuilding = audited('properties', 'building.created', portfolio.createBuilding);
+export const updateBuilding = audited('properties', 'building.updated', portfolio.updateBuilding);
+export const archiveBuilding = audited('properties', 'building.archived', portfolio.archiveBuilding);
+export const restoreBuilding = audited('properties', 'building.restored', portfolio.restoreBuilding);
+export const createFloor = audited('properties', 'floor.created', portfolio.createFloor);
+export const updateFloor = audited('properties', 'floor.updated', portfolio.updateFloor);
+export const archiveFloor = audited('properties', 'floor.archived', portfolio.archiveFloor);
+export const restoreFloor = audited('properties', 'floor.restored', portfolio.restoreFloor);
+export const createUnit = audited('properties', 'unit.created', portfolio.createUnit);
+export const updateUnit = audited('properties', 'unit.updated', portfolio.updateUnit);
+export const archiveUnit = audited('properties', 'unit.archived', portfolio.archiveUnit);
+export const restoreUnit = audited('properties', 'unit.restored', portfolio.restoreUnit);
+export const createVariant = audited('properties', 'variant.created', portfolio.createVariant);
+export const updateVariant = audited('properties', 'variant.updated', portfolio.updateVariant);
+export const createUnitsFromVariant = audited('properties', 'unit.created', portfolio.createUnitsFromVariant);
+export const archiveVariant = audited('properties', 'variant.archived', portfolio.archiveVariant);
+export const restoreVariant = audited('properties', 'variant.restored', portfolio.restoreVariant);
+export const addDocumentRecord = audited('properties', 'document.added', portfolio.addDocumentRecord);
+export const removeDocumentRecord = audited('properties', 'document.removed', portfolio.removeDocumentRecord);
+
+export const createTenant = audited('tenants', 'tenant.created', tenancy.createTenant);
+export const updateTenant = audited('tenants', 'tenant.updated', tenancy.updateTenant);
+export const archiveTenant = audited('tenants', 'tenant.archived', tenancy.archiveTenant);
+export const restoreTenant = audited('tenants', 'tenant.restored', tenancy.restoreTenant);
 export const createLease = guard('leases', tenancy.createLease);
 export const renewLease = guard('leases', tenancy.renewLease);
-export const terminateLease = guard('leases', tenancy.terminateLease);
+export const terminateLease = audited('leases', 'lease.terminated', tenancy.terminateLease);
 export const reinstateLease = guard('leases', tenancy.reinstateLease);
 export const extendLease = guard('leases', tenancy.extendLease);
 export const rescheduleLease = guard('leases', tenancy.rescheduleLease);
-export const updateLease = guard('leases', tenancy.updateLease);
+export const updateLease = audited('leases', 'lease.updated', tenancy.updateLease);
 
 export const generateChargesForPeriod = guard('finance', finance.generateChargesForPeriod);
 export const createCharge = guard('finance', finance.createCharge);
@@ -109,6 +190,12 @@ export const updateExpense = guard('finance', finance.updateExpense);
 export const voidExpense = guard('finance', finance.voidExpense);
 export const addFollowUp = guard('finance', finance.addFollowUp);
 
+// Team access changes are audited too (teamService checks its own permissions).
+export const createMember = audited(null, 'member.created', team.createMember);
+export const updateMember = audited(null, 'member.updated', team.updateMember);
+export const setMemberStatus = audited(null, 'member.status_changed', team.setMemberStatus);
+export const assignProperties = audited(null, 'member.access_changed', team.assignProperties);
+
 const DELETE_MODULE = { property: 'properties', building: 'properties', floor: 'properties', unit: 'properties', variant: 'properties', tenant: 'tenants', lease: 'leases', maintenance: 'maintenance' };
 export const deleteRecord = async (kind, id, ...rest) => {
   assertCan(DELETE_MODULE[kind] || 'team', [id]);
@@ -116,7 +203,7 @@ export const deleteRecord = async (kind, id, ...rest) => {
 };
 
 // Bring occupancy and rent charges up to date with today's date.
-if (syncTenancies()) commit({ type: 'tenancy:synced', system: true });
+await withChannel('system', async () => { if (syncTenancies()) commit({ type: 'tenancy:synced', system: true }); });
 
 if (config.dataSource !== 'demo') {
   throw new Error(`[EstateOS] Data source "${config.dataSource}" is not implemented yet. Only "demo" is available.`);
@@ -409,12 +496,38 @@ export async function search(orgId, query) {
 /* Writes (in-memory, session only)                                        */
 /* ---------------------------------------------------------------------- */
 
+/**
+ * Check-only: the rules a new maintenance request must meet (property in
+ * this organisation, unit at that property, a short title, a known
+ * category and priority). Returns the cleaned input; saves nothing.
+ */
+export function checkMaintenanceInput(orgId, input = {}) {
+  const property = byId(db.properties, input.propertyId);
+  if (!property || property.organisationId !== orgId) throw new ValidationError('Choose the property.', 'propertyId');
+  if (input.unitId) {
+    const unit = byId(db.units, input.unitId);
+    if (!unit || unit.propertyId !== property.id) throw new ValidationError('That unit is not at this property.', 'unitId');
+  }
+  const title = String(input.title ?? '').trim();
+  if (title.length < 3) throw new ValidationError('Describe the issue in a few words.', 'title');
+  if (title.length > 140) throw new ValidationError('Keep the title under 140 characters.', 'title');
+  const pick = (list, value, fallback) => (value == null || value === '') ? fallback : list.find((c) => c.toLowerCase() === String(value).trim().toLowerCase());
+  const category = pick(catalogData.MAINTENANCE_CATEGORIES, input.category, 'Other');
+  const priority = pick(catalogData.MAINTENANCE_PRIORITIES, input.priority, 'medium');
+  if (!category) throw new ValidationError('Choose a category.', 'category');
+  if (!priority) throw new ValidationError('Choose a priority.', 'priority');
+  return {
+    propertyId: property.id, propertyName: property.name, unitId: input.unitId || null,
+    title, category, priority, description: String(input.description ?? '').trim().slice(0, 2000),
+    blocksOccupancy: Boolean(input.unitId) && (input.blocksOccupancy === true || input.blocksOccupancy === 'on'),
+  };
+}
+
 /** input: { propertyId, unitId?, title, category, priority, description } */
-export async function createMaintenanceRequest(orgId, input) {
+export async function createMaintenanceRequest(orgId, input = {}) {
   assertCan('maintenance', [input]);
   await latency(220);
-  const property = byId(db.properties, input.propertyId);
-  if (!property || property.organisationId !== orgId) throw new Error('Property not found.');
+  input = { ...input, ...checkMaintenanceInput(orgId, input) };
   const id = `mnt-${Date.now().toString(36)}`;
   const record = {
     id, organisationId: orgId, propertyId: input.propertyId, unitId: input.unitId || null,
@@ -429,6 +542,7 @@ export async function createMaintenanceRequest(orgId, input) {
     id: `act-${id}`, type: 'maintenance', organisationId: orgId, propertyId: input.propertyId, unitId: record.unitId, at: record.reportedAt,
     title: 'Maintenance request logged', detail: `${record.title}${record.unitId ? ` · Unit ${byId(db.units, record.unitId)?.label}` : ''}`, actor: actorName(),
   });
+  audit({ organisationId: orgId, action: 'maintenance.created', entity: 'maintenance', entityId: id, summary: `Maintenance request created: ${record.title} (${record.priority})` });
   commit({ type: 'maintenance:created', id });
   return clone(enrich(record));
 }
@@ -436,6 +550,8 @@ export async function createMaintenanceRequest(orgId, input) {
 const MAINTENANCE_STATUSES = ['open', 'scheduled', 'in_progress', 'resolved'];
 
 export async function getMaintenance(id) {
+  if (!can('maintenance', 'view')) throw new PermissionError('Your role can’t view maintenance.');
+  if (id && !canSeeRecord('maintenance', id)) throw new PermissionError('That request is at a property outside your clearance.');
   await latency(40);
   const record = byId(db.maintenance, id);
   if (!record) return null;
@@ -478,6 +594,7 @@ export async function updateMaintenance(id, patch) {
       at: record.resolvedAt, title: 'Maintenance completed', detail: record.title, actor: actorName(),
     });
   }
+  audit({ organisationId: record.organisationId, action: 'maintenance.updated', entity: 'maintenance', entityId: id, summary: `Maintenance request updated: ${record.title} · ${record.status.replace('_', ' ')}`, changes: { fields: Object.keys(patch) } });
   commit({ type: 'maintenance:updated', id });
   return clone(enrich(record));
 }

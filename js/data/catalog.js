@@ -227,3 +227,8 @@ export const FOLLOW_UP_TYPES = {
   letter: 'Demand letter',
   promise: 'Promise to pay',
 };
+
+/* Maintenance requests: the categories and priorities the form offers and
+   the service accepts (one list, so both always agree). */
+export const MAINTENANCE_CATEGORIES = ['Plumbing', 'Electrical', 'HVAC', 'Structural', 'Generator', 'Water supply', 'Security', 'Grounds', 'Renovation', 'Other'];
+export const MAINTENANCE_PRIORITIES = ['low', 'medium', 'high', 'urgent'];

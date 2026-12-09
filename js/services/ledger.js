@@ -119,6 +119,32 @@ export function balancesOf(charges, now = new Date()) {
   return { outstanding, overdue, upcoming };
 }
 
+/**
+ * Business rule: how a payment is spread when the payer doesn't choose.
+ * Oldest charge first (by due date, then reference), never more than a
+ * charge's outstanding amount. Used by the payment form's "spread oldest
+ * first" and available to any future caller (such as FIE Intelligence
+ * preparing a payment for a person to confirm), so both follow one rule.
+ *
+ *   openCharges  [{ id, dueDate, reference?, outstandingMinor }]
+ *   totalMinor   amount to spread, in minor units
+ *   returns      { lines: [{ chargeId, amountMinor }], unallocatedMinor }
+ */
+export function suggestAllocation(openCharges, totalMinor) {
+  const ordered = [...openCharges]
+    .filter((c) => c.outstandingMinor > 0)
+    .sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)) || String(a.reference || '').localeCompare(String(b.reference || '')));
+  const lines = [];
+  let left = Math.max(0, Math.round(totalMinor) || 0);
+  for (const c of ordered) {
+    if (left <= 0) break;
+    const take = Math.min(left, c.outstandingMinor);
+    lines.push({ chargeId: c.id, amountMinor: take });
+    left -= take;
+  }
+  return { lines, unallocatedMinor: left };
+}
+
 /** Same as balancesOf, in decimal units for screens built in Phases 2–3. */
 export function outstandingOfCharges(charges, now = new Date()) {
   const b = balancesOf(charges, now);

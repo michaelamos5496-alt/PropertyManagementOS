@@ -67,6 +67,21 @@ Routing uses the URL hash (`#/properties/...`), so no rewrite rules are needed.
 
 ---
 
+## FIE Intelligence readiness
+
+Groundwork for a future assistant. **No AI is included.** Every change is
+audited with the person, their role and the channel (`app`, `system`, or
+`assistant` for future FIE Intelligence changes a person confirmed). Reads of
+single records and finance data check role and property clearance in the
+service layer, not just the screens. `js/services/operations.js` is a
+catalogue of permission-checked read, draft and confirm-to-save operations;
+payments, refunds, lease endings and deletions stay human-only. The Supabase
+policies in `database/schema.sql` were tightened but not yet run against a
+database. Details, including what is and isn't verified:
+[docs/FIE-INTELLIGENCE-READINESS.md](docs/FIE-INTELLIGENCE-READINESS.md).
+
+---
+
 ## What's in Phase 4
 
 Rent is now a proper ledger: charges, payments, allocations, credits,
@@ -223,6 +238,8 @@ fie/
 │   │   ├── ledger.js / financeService.js  Phase 4 ledger: charges, payments, allocations, deposits, expenses, audit
 │   │   ├── rentSchedule.js    Rent periods and due dates for a lease
 │   │   ├── access.js          Signed-in member, role checks, property clearance (demo only)
+│   │   ├── audit.js           Audit trail: one writer, sensitive fields withheld
+│   │   ├── operations.js      Operation catalogue for future FIE Intelligence (read / prepare / confirmed write)
 │   │   ├── teamService.js     Team members: add, edit, assign properties, suspend
 │   │   ├── relations.js       Joins and derived fields (placement, stats); lists filtered by clearance
 │   │   ├── demoDatabase.js    Demo dataset + localStorage persistence + change events

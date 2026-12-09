@@ -456,8 +456,13 @@ const describeConflict = (c) => {
  * Sign a lease for an existing tenant on a unit.
  * input: { tenantId, unitId, startDate, endDate | termMonths, rent, rentFrequency, deposit, paymentDay, notes }
  */
-export async function createLease(orgId, input) {
-  await latency(240);
+/**
+ * Validate a new lease without saving anything: the same checks createLease
+ * makes (tenant and unit in this organisation, unit available for the
+ * dates, term and money rules). Used by createLease and by operations that
+ * prepare a lease draft for a person to confirm.
+ */
+function leaseDraftFields(orgId, input) {
   const tenant = byId(db.tenants, input.tenantId);
   if (!tenant || tenant.organisationId !== orgId) fail('Choose a tenant.', 'tenantId');
   if (tenant.archivedAt) fail(`${tenant.name} is archived. Restore them first.`, 'tenantId');
@@ -473,8 +478,13 @@ export async function createLease(orgId, input) {
   const money = moneyFields(input);
   const conflict = conflictOn(unit.id, startDate, term.endDate);
   if (conflict) fail(describeConflict(conflict), 'startDate');
+  return { tenant, unit, property, startDate, term, money, notes: text(input.notes, 1000) };
+}
 
-  const lease = newLeaseRecord({ tenant, unit, startDate, ...term, money, notes: text(input.notes, 1000) });
+export async function createLease(orgId, input) {
+  await latency(240);
+  const { tenant, unit, startDate, term, money, notes } = leaseDraftFields(orgId, input);
+  const lease = newLeaseRecord({ tenant, unit, startDate, ...term, money, notes });
   db.leases.push(lease);
   // Signing activates the lease: its full rent schedule and its deposit record.
   const schedule = ensureLeaseSchedule(lease);
@@ -774,4 +784,23 @@ export async function listLettableUnits(orgId) {
     }))
     .filter((p) => p.units.length)
     .sort((a, b) => a.name.localeCompare(b.name)));
+}
+
+/*
+ * Check-only versions of the create rules. They never save or change
+ * anything; they return the cleaned values or throw the same
+ * ValidationError the real create would. Shared by the forms' services and
+ * the operation catalogue (operations.js) so drafts follow one set of rules.
+ */
+export function checkTenantInput(orgId, input = {}) {
+  return clone(tenantFields(input, orgId));
+}
+
+export function checkLeaseInput(orgId, input = {}) {
+  const d = leaseDraftFields(orgId, input);
+  return {
+    tenantId: d.tenant.id, tenantName: d.tenant.name,
+    unitId: d.unit.id, unitLabel: d.unit.label, propertyId: d.property.id, propertyName: d.property.name,
+    startDate: d.startDate, ...clone(d.term), ...clone(d.money), notes: d.notes,
+  };
 }
