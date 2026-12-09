@@ -32,31 +32,43 @@ function textExtent(el) {
 }
 
 export function fitFigures(root = document) {
-  const els = [...root.querySelectorAll(FIGURES)];
-  // Write: back to the designed size. Read: measure everything. Write: shrink.
-  for (const el of els) if (el.dataset.fitted) { el.style.fontSize = ''; el.style.whiteSpace = ''; delete el.dataset.fitted; }
+  // Measure everything first, then write only what actually changes, so this
+  // never disturbs layout (or a swipe in progress) when nothing needs fitting.
   const plan = [];
-  for (const el of els) {
+  for (const el of root.querySelectorAll(FIGURES)) {
     if (!el.getClientRects().length) continue;
     const box = el.parentElement?.closest(BOXES);
     if (!box) continue;
     const text = textExtent(el);
     if (!text) continue;
+    const current = parseFloat(getComputedStyle(el).fontSize);
+    // The designed size: remembered the first time we shrink an element.
+    const base = parseFloat(el.dataset.fitBase) || current;
+    const wrapped = el.style.whiteSpace === 'normal';
     const edges = contentEdges(box);
     const avail = edges.right - Math.max(text.left, edges.left);
-    const need = text.right - text.left;
-    if (need > avail + 0.5 && avail > 0) {
-      const size = parseFloat(getComputedStyle(el).fontSize);
-      const scale = (avail / need) * 0.97;
-      // Words (a property name in a figure slot) wrap rather than shrink to nothing.
-      if (scale < 0.72 && /\s/.test(el.textContent.trim())) plan.push([el, Math.round(size * 0.78), true]);
-      else plan.push([el, Math.max(size * MIN_SCALE, Math.floor(size * scale * 10) / 10)]);
+    if (avail <= 0) continue;
+    // Width the text would need at the designed size, on one line.
+    const needAtBase = wrapped ? Infinity : (text.right - text.left) * (base / current);
+    let size = base;
+    let wrap = false;
+    if (needAtBase > avail + 0.5) {
+      const scale = (avail / needAtBase) * 0.97;
+      if (wrapped || (scale < 0.72 && /\s/.test(el.textContent.trim()))) { size = Math.round(base * 0.78); wrap = true; }
+      else size = Math.max(base * MIN_SCALE, Math.floor(base * scale * 10) / 10);
     }
+    if (Math.abs(size - current) > 0.4 || wrap !== wrapped) plan.push([el, base, size, wrap]);
   }
-  for (const [el, px, wrap] of plan) {
-    el.style.fontSize = `${px}px`;
-    if (wrap) el.style.whiteSpace = 'normal';
-    el.dataset.fitted = '1';
+  for (const [el, base, size, wrap] of plan) {
+    if (size === base && !wrap) {
+      el.style.fontSize = '';
+      el.style.whiteSpace = '';
+      delete el.dataset.fitBase;
+    } else {
+      el.dataset.fitBase = String(base);
+      el.style.fontSize = `${size}px`;
+      el.style.whiteSpace = wrap ? 'normal' : '';
+    }
   }
 }
 

@@ -208,6 +208,8 @@
     overflow-y: hidden;
     transition: height var(--dur-base) var(--ease-out);
   }
+  /* While a finger is moving the row, its height tracks the swipe directly. */
+  [data-swipe-fit].is-swiping { transition: none; }
 
   /* Portfolio header: filter scrolls sideways, "View all" stays on its own line end. */
   .section__head:has([data-category]) { flex-wrap: wrap; }
@@ -346,4 +348,22 @@
     display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
   }
   .slide-more:not(.is-open) .glance-text > * + * { display: none; }
+}
+
+/* ---- Menu drawer on phones --------------------------------------------------------- */
+@media (max-width: 900px) {
+  /* When the list is taller than the drawer it scrolls; a soft fade at the
+     bottom edge shows there is more below. */
+  .sidebar__nav {
+    overscroll-behavior: contain;
+    padding-bottom: var(--space-5);
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+            mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  }
+  .sidebar__nav.is-end { -webkit-mask-image: none; mask-image: none; }
+}
+@media (max-width: 900px) and (max-height: 720px) {
+  .sidebar .demo-flag { padding: 6px 10px; font-size: 11px; }
+  .sidebar .demo-flag svg { display: none; }
+  .sidebar__footer { padding-top: var(--space-2); }
 }

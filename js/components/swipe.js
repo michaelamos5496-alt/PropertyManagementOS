@@ -41,6 +41,8 @@ function setup(track) {
   let slides = [];
   let active = -1;
   let frame = 0;
+  let swiping = false;
+  let settle = 0;
 
   const enabled = () => mode === 'always' || phone.matches;
 
@@ -58,18 +60,38 @@ function setup(track) {
   };
 
   // data-swipe-fit: the row takes the height of the card in view, so a tall
-  // neighbour doesn't leave a gap under a short one.
-  const fit = (i) => {
-    const want = track.hasAttribute('data-swipe-fit') && enabled() && slides[i]
-      ? `${Math.ceil(slides[i].offsetHeight + parseFloat(getComputedStyle(track).paddingTop) + parseFloat(getComputedStyle(track).paddingBottom))}px`
-      : '';
+  // neighbour doesn't leave a gap under a short one. While the row is being
+  // swiped the height blends between the two cards in proportion to how far
+  // the swipe has gone, so it never jumps halfway through.
+  const pad = () => parseFloat(getComputedStyle(track).paddingTop) + parseFloat(getComputedStyle(track).paddingBottom);
+  const fitting = () => track.hasAttribute('data-swipe-fit') && enabled();
+  const setHeight = (px) => {
+    const want = px == null ? '' : `${Math.ceil(px)}px`;
     if (track.style.height !== want) track.style.height = want;
+  };
+  const fit = (i) => {
+    if (!fitting() || !slides[i]) { setHeight(null); return; }
+    setHeight(slides[i].offsetHeight + pad());
+  };
+  const blend = () => {
+    if (!fitting() || slides.length < 2) return false;
+    const base = track.getBoundingClientRect().left + parseFloat(getComputedStyle(track).scrollPaddingLeft || 0);
+    const lefts = slides.map((el) => el.getBoundingClientRect().left - base);
+    // The pair of cards either side of the start edge, and how far between them we are.
+    let i = 0;
+    while (i < slides.length - 2 && lefts[i + 1] <= 0) i += 1;
+    const span = lefts[i + 1] - lefts[i];
+    const t = span ? Math.min(1, Math.max(0, -lefts[i] / span)) : 0;
+    const a = slides[i].offsetHeight;
+    const b = slides[i + 1].offsetHeight;
+    setHeight(a + (b - a) * t + pad());
+    return true;
   };
 
   const paint = () => {
     frame = 0;
     const i = nearest();
-    fit(i);
+    if (!(swiping && blend())) fit(i);
     if (i === active) return;
     active = i;
     [...dots.children].forEach((dot, n) => dot.setAttribute('aria-current', String(n === i)));
@@ -109,7 +131,14 @@ function setup(track) {
   };
   track.swipeTo = goTo;
 
-  track.addEventListener('scroll', () => { if (!frame) frame = requestAnimationFrame(paint); }, { passive: true });
+  track.addEventListener('scroll', () => {
+    // During a swipe the height follows the finger (no CSS transition); once
+    // scrolling has stopped it settles on the card in view.
+    if (!swiping) { swiping = true; track.classList.add('is-swiping'); }
+    clearTimeout(settle);
+    settle = setTimeout(() => { swiping = false; track.classList.remove('is-swiping'); paint(); }, 140);
+    if (!frame) frame = requestAnimationFrame(paint);
+  }, { passive: true });
   dots.addEventListener('click', (event) => {
     const dot = event.target.closest('[data-to]');
     if (dot) goTo(Number(dot.dataset.to));
@@ -122,10 +151,11 @@ function setup(track) {
     }
   });
 
-  const slideResize = new ResizeObserver(() => { if (active >= 0) fit(active); });
+  const slideResize = new ResizeObserver(() => { if (active >= 0 && !swiping) fit(active); });
   const resize = new ResizeObserver(() => build());
   resize.observe(track);
-  const mutations = new MutationObserver(() => build());
+  // Ignore the row's own height writes; react to content and slide changes.
+  const mutations = new MutationObserver((records) => { if (records.some((r) => r.target !== track)) build(); });
   mutations.observe(track, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'hidden'] });
   phone.addEventListener('change', build);
   build();

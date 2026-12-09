@@ -11,6 +11,14 @@ import { icon } from './icons.js';
 export function createSidebar(el, { onToggle } = {}) {
   let counts = {};
 
+  // Drops the bottom fade once the menu list is scrolled to its end (or fits).
+  const markEnd = () => {
+    const nav = el.querySelector('.sidebar__nav');
+    if (nav) nav.classList.toggle('is-end', nav.scrollTop + nav.clientHeight >= nav.scrollHeight - 2);
+  };
+  el.addEventListener('scroll', markEnd, { capture: true, passive: true });
+  new ResizeObserver(markEnd).observe(el);
+
   function render() {
     const collapsed = document.getElementById('app')?.dataset.sidebar === 'collapsed';
     const refocus = document.activeElement?.closest?.('[data-action="toggle-sidebar"]') && el.contains(document.activeElement);
@@ -48,6 +56,7 @@ export function createSidebar(el, { onToggle } = {}) {
       </div>
     `);
     setActive(currentId);
+    markEnd();
   }
 
   let currentId = null;
