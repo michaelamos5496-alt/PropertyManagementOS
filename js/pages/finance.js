@@ -54,7 +54,7 @@ export default async function financePage(ctx) {
       ${kpi({ label: 'Cash received', iconName: 'wallet', value: money(k.rentCollected, { whole: true }), note: `${pluralize(k.paymentsCount, 'payment')} received in the period`, tone: 'success', href: `#/payments?${range}` })}
       ${kpi({ label: 'Outstanding', iconName: 'clock', value: money(k.outstanding, { whole: true }), note: `${pluralize(k.tenantsInArrears, 'tenant')} with a balance due`, href: '#/arrears' })}
       ${kpi({ label: 'Overdue', iconName: 'alert', value: money(k.overdue, { whole: true }), note: 'Past the due date', tone: k.overdue ? 'danger' : '', href: '#/arrears' })}
-      ${kpi({ label: 'Collection rate', iconName: 'checkCircle', value: k.collectionRate === null ? '—' : percent(k.collectionRate), note: k.collectionRate === null ? 'Nothing fell due in the period' : `${money(k.settled, { whole: true })} of the period’s charges paid` })}
+      ${kpi({ label: 'Collection rate', iconName: 'checkCircle', value: k.collectionRate === null ? '—' : percent(k.collectionRate), note: k.collectionRate === null ? 'Nothing has fallen due yet' : `${money(k.settled, { whole: true })} of ${money(k.dueSoFar, { whole: true })} due so far` })}
       ${kpi({ label: 'Deposits held', iconName: 'shield', value: money(k.depositsHeld, { whole: true }), note: 'Held for tenants · not income', href: '#/deposits' })}
       ${kpi({ label: 'Expenses', iconName: 'receipt', value: money(k.expenses, { whole: true }), note: `${pluralize(k.expensesCount, 'expense')} in the period`, href: `#/expenses?${range}` })}
       ${kpi({ label: 'Net rental income', iconName: 'coins', value: money(k.netIncome, { whole: true }), note: 'Cash received − expenses', tone: k.netIncome < 0 ? 'danger' : '' })}
@@ -88,8 +88,9 @@ export default async function financePage(ctx) {
           <ul class="perf-list">
             ${o.properties.map((p) => {
               const facts = [
-                p.charged ? html`<span>Due <b class="num">${money(p.charged, { whole: true })}</b></span>` : '',
-                p.collected ? html`<span>Received <b class="num">${money(p.collected, { whole: true })}</b></span>` : '',
+                p.charged ? html`<span>Due so far <b class="num">${money(p.charged, { whole: true })}</b></span>` : '',
+                p.charged ? html`<span>Paid toward it <b class="num">${money(p.paid, { whole: true })}</b></span>` : '',
+                p.collected ? html`<span title="All payments received in the period, including arrears and rent paid in advance">Cash received <b class="num">${money(p.collected, { whole: true })}</b></span>` : '',
                 p.outstanding ? html`<span class="text-danger">Owed <b class="num">${money(p.outstanding, { whole: true })}</b></span>` : '',
                 p.expenses ? html`<span>Spent <b class="num">${money(p.expenses, { whole: true })}</b></span>` : '',
               ].filter(Boolean);
@@ -100,10 +101,10 @@ export default async function financePage(ctx) {
                     <span class="perf-row__net num ${p.net < 0 ? 'text-danger' : ''}" title="Received minus expenses">${money(p.net, { whole: true })}<small>net</small></span>
                   </div>
                   ${p.rate === null
-                    ? html`<p class="perf-row__none">No rent fell due in this period</p>`
-                    : html`<div class="perf-row__meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p.rate * 100)}" aria-label="${p.name}: ${percent(p.rate)} of rent due in the period paid">
+                    ? html`<p class="perf-row__none">No rent has fallen due yet in this period</p>`
+                    : html`<div class="perf-row__meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p.rate * 100)}" aria-label="${p.name}: ${percent(p.rate)} of rent due so far paid">
                         <span class="perf-bar"><span class="perf-bar__fill" style="width:${(p.rate * 100).toFixed(1)}%"></span></span>
-                        <span class="num">${percent(p.rate)} of rent due paid</span>
+                        <span class="num">${percent(p.rate)} of rent due so far paid</span>
                       </div>`}
                   <div class="perf-row__facts">${facts}</div>
                 </li>`;

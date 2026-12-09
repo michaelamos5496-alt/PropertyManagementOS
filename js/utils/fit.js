@@ -13,6 +13,9 @@
 const FIGURES = '.figure, .stat-tile__value, .briefing-kpi__value, .card__figure';
 const BOXES = '.stat-tile, .kpi-tile, .briefing-kpi, .aging-group, .property-card, .modal, .dialog, .card, td, th';
 const MIN_SCALE = 0.55;
+// Small print under a figure ("US$406,000 a month"): shrinks a little, never wraps differently.
+const NOTES = '.stat-tile__note, .stat-tile__label, .briefing-kpi__note, .kpi-tile .stat-tile__note';
+const NOTE_MIN_SCALE = 0.8;
 
 function contentEdges(box) {
   const r = box.getBoundingClientRect();
@@ -31,6 +34,17 @@ function textExtent(el) {
   return { left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)) };
 }
 
+// Cards change width after they are drawn (phone swipe rows, sidebars
+// opening, rotation), so every card holding a figure is watched and re-fitted
+// when its size changes.
+let boxWatcher = null;
+const watched = new WeakSet();
+function watchBox(box) {
+  if (!boxWatcher || watched.has(box)) return;
+  watched.add(box);
+  boxWatcher.observe(box);
+}
+
 export function fitFigures(root = document) {
   // Measure everything first, then write only what actually changes, so this
   // never disturbs layout (or a swipe in progress) when nothing needs fitting.
@@ -39,6 +53,7 @@ export function fitFigures(root = document) {
     if (!el.getClientRects().length) continue;
     const box = el.parentElement?.closest(BOXES);
     if (!box) continue;
+    watchBox(box);
     const text = textExtent(el);
     if (!text) continue;
     const current = parseFloat(getComputedStyle(el).fontSize);
@@ -58,6 +73,20 @@ export function fitFigures(root = document) {
       else size = Math.max(base * MIN_SCALE, Math.floor(base * scale * 10) / 10);
     }
     if (Math.abs(size - current) > 0.4 || wrap !== wrapped) plan.push([el, base, size, wrap]);
+  }
+  for (const el of root.querySelectorAll(NOTES)) {
+    if (!el.getClientRects().length) continue;
+    const box = el.parentElement?.closest(BOXES);
+    if (box) watchBox(box);
+    const text = box && textExtent(el);
+    if (!text) continue;
+    const current = parseFloat(getComputedStyle(el).fontSize);
+    const base = parseFloat(el.dataset.fitBase) || current;
+    const edges = contentEdges(box);
+    const avail = edges.right - Math.max(text.left, edges.left);
+    const needAtBase = (text.right - text.left) * (base / current);
+    const size = needAtBase > avail + 0.5 && avail > 0 ? Math.max(base * NOTE_MIN_SCALE, Math.floor(base * (avail / needAtBase) * 0.97 * 10) / 10) : base;
+    if (Math.abs(size - current) > 0.4) plan.push([el, base, size, false]);
   }
   for (const [el, base, size, wrap] of plan) {
     if (size === base && !wrap) {
@@ -115,6 +144,7 @@ function schedule() {
 
 /** Keep figures fitted for the life of the app. */
 export function installFigureFit() {
+  if (typeof ResizeObserver !== 'undefined') boxWatcher = new ResizeObserver(schedule);
   window.addEventListener('resize', schedule, { passive: true });
   window.addEventListener('orientationchange', schedule);
   document.fonts?.ready?.then(schedule);

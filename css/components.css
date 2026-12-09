@@ -1163,3 +1163,7 @@ textarea.input { height: auto; min-height: 88px; padding: var(--space-3); resize
   /* The first column reads as the row's title. */
   .table-wrap--stack .table--stack > tbody > tr > td:first-child { font-weight: var(--weight-medium); }
 }
+/* Last resort on phones: a word still too long for its card breaks inside it. */
+@media (max-width: 640px) {
+  .stat-tile__note, .stat-tile__label, .briefing-kpi__note, .card p, .card dd, .list-row__sub { overflow-wrap: anywhere; }
+}

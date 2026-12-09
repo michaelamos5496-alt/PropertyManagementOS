@@ -13,11 +13,12 @@
 
 import { generateDemoDatabase } from '../data/generate.js';
 import { seedTeam } from '../data/team.js';
+import { ymd } from '../utils/dates.js';
 
 // Kept as 'estateos.*' through the rename to FIE so saved demo data is not orphaned.
 const STORAGE_KEY = 'estateos.demo-db';
 /** Bump when the shape of generated data changes, to discard old snapshots. */
-const SCHEMA_VERSION = 10; // 10: G29 only (sample organisations removed); 4: unit variants, G29 client portfolio; 5: G29 website listings; 6: tenant profiles, lease lifecycle, real dates; 7–8: financial ledger (minor units, allocations, deposits, expenses, audit); 8 drops snapshots saved by in-progress Phase 4 builds; 9 rent periods follow the lease start date
+const SCHEMA_VERSION = 11; // 11: unedited demo data is rebuilt each day so every device shows the same figures; 10: G29 only (sample organisations removed); 4: unit variants, G29 client portfolio; 5: G29 website listings; 6: tenant profiles, lease lifecycle, real dates; 7–8: financial ledger (minor units, allocations, deposits, expenses, audit); 8 drops snapshots saved by in-progress Phase 4 builds; 9 rent periods follow the lease start date
 
 function readSnapshot() {
   if (typeof localStorage === 'undefined') return null;
@@ -31,9 +32,15 @@ function readSnapshot() {
     const ledgerOk = ['charges', 'payments', 'allocations', 'deposits', 'expenses', 'auditLog'].every((k) => Array.isArray(d[k]))
       && d.finance?.ledgerOpenedOn && (d.charges.length === 0 || typeof d.charges[0].amountMinor === 'number');
     if (!ledgerOk) return null;
-    // Dates are kept as recorded (Phase 3): leases expire and rent falls due
-    // as real time passes. "Reset demonstration data" starts a fresh timeline.
-    return { db: snap.db };
+    // Same data on every device: the demo dataset is generated from today's
+    // date and contains no randomness, so two browsers that build it on the
+    // same day get identical figures. A browser whose data nobody has changed
+    // is rebuilt each new day, so it keeps matching the others. Once someone
+    // records a payment, edits a property etc., that browser keeps its own
+    // copy (changes stay in this browser until Supabase is connected); dates
+    // are then kept as recorded and rent falls due as real time passes.
+    if (!snap.edited && snap.seededOn !== ymd(new Date())) return null;
+    return { db: snap.db, edited: Boolean(snap.edited), seededOn: snap.seededOn };
   } catch (error) {
     console.warn('[EstateOS] Saved demo data could not be read and was ignored.', error);
     return null;
@@ -41,9 +48,15 @@ function readSnapshot() {
 }
 
 const restored = readSnapshot();
+/** Whether anyone has changed this browser's demo data, and the day it was generated. */
+let edited = restored?.edited || false;
+const seededOn = restored?.seededOn || ymd(new Date());
 
 /** The live dataset. Mutated only by the service modules. */
-export const db = restored?.db || generateDemoDatabase(new Date());
+// Generated from a fixed time of day (06:00), so a phone and a laptop that
+// build the data on the same day get identical records, timestamps included.
+const generationTime = () => { const d = new Date(); d.setHours(6, 0, 0, 0); return d; };
+export const db = restored?.db || generateDemoDatabase(generationTime());
 db.variants ||= [];
 for (const key of ['charges', 'adjustments', 'payments', 'allocations', 'deposits', 'depositTransactions', 'expenses', 'followUps', 'auditLog']) db[key] ||= [];
 db.sequences ||= {};
@@ -69,11 +82,15 @@ export const persistence = {
   generated: !restored,
   savedAt: null,
   lastError: null,
+  /** True once anyone changed this browser's copy (it then stops matching other devices). */
+  get edited() { return edited; },
+  /** The day the demo data was generated (YYYY-MM-DD). */
+  seededOn,
 };
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: SCHEMA_VERSION, anchor: new Date().toISOString(), db }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: SCHEMA_VERSION, anchor: new Date().toISOString(), seededOn, edited, db }));
     persistence.status = 'saved';
     persistence.savedAt = new Date().toISOString();
     persistence.lastError = null;
@@ -125,6 +142,8 @@ export function onDataChange(fn) {
  */
 export function commit(event) {
   rev += 1;
+  // Automatic upkeep (event.system) is not someone changing the data.
+  if (!event?.system) edited = true;
   const saved = save();
   listeners.forEach((fn) => fn({ ...event, saved, persistenceError: saved ? null : persistence.lastError }));
 }

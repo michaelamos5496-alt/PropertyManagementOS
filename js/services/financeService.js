@@ -1095,7 +1095,11 @@ export async function getArrears(orgId, filters = {}) {
       return { ...c, tenantPhone: t?.phone || '', lastPaymentOn: lastPaid.get(c.tenantId) || null, bucket: bucketOf(c.daysOverdue) };
     });
   const rows = all
-    .filter((c) => (!propertyId || c.propertyId === propertyId) && (!tenantId || c.tenantId === tenantId) && (!bucket || c.bucket === bucket) && (!status || c.status === status))
+    // Arrears means overdue: rent that is issued but not yet due is listed only
+    // when its group ("Not yet overdue") is chosen, so the default total matches
+    // the overdue figure on the Overview and the Financial overview.
+    .filter((c) => (bucket ? c.bucket === bucket : c.bucket !== 'not_overdue'))
+    .filter((c) => (!propertyId || c.propertyId === propertyId) && (!tenantId || c.tenantId === tenantId) && (!status || c.status === status))
     .filter((c) => c.outstandingMinor >= minMinor)
     .filter((c) => !q || `${c.tenantName} ${c.tenantPhone} ${c.propertyName} ${c.unitLabel} ${c.reference} ${c.leaseReference}`.toLowerCase().includes(q));
   const sorts = {
@@ -1215,7 +1219,12 @@ export async function getFinanceOverview(orgId, period) {
 
   const dueInPeriod = charges.filter((c) => inPeriod(c.dueDate, period)).map((c) => ({ c, s: chargeState(c, now) }));
   const chargedMinor = sumMinor(dueInPeriod, (x) => x.s.effectiveMinor);
-  const settledMinor = sumMinor(dueInPeriod, (x) => Math.min(x.s.paidMinor, x.s.effectiveMinor));
+  // Collection rate: of the rent that has fallen due so far in the period (up
+  // to today), how much is paid. Rent not yet due isn't counted as unpaid, so
+  // this is the same measure as the Overview's "Rent collected this month".
+  const dueSoFar = dueInPeriod.filter((x) => x.c.dueDate <= asOf);
+  const dueSoFarMinor = sumMinor(dueSoFar, (x) => x.s.effectiveMinor);
+  const settledMinor = sumMinor(dueSoFar, (x) => Math.min(x.s.paidMinor, x.s.effectiveMinor));
   const received = payments.filter((p) => inPeriod(p.paidOn, period));
   const collectedMinor = sumMinor(received, (p) => p.amountMinor);
   const spent = expenses.filter((e) => inPeriod(e.date, period));
@@ -1250,13 +1259,15 @@ export async function getFinanceOverview(orgId, period) {
   // Property performance.
   const properties = visible(db.properties).filter((p) => p.organisationId === orgId && !p.archivedAt);
   const perf = properties.map((p) => {
-    const charged = sumMinor(dueInPeriod.filter((x) => x.c.propertyId === p.id), (x) => x.s.effectiveMinor);
+    const charged = sumMinor(dueSoFar.filter((x) => x.c.propertyId === p.id), (x) => x.s.effectiveMinor);
+    const paidToward = sumMinor(dueSoFar.filter((x) => x.c.propertyId === p.id), (x) => Math.min(x.s.paidMinor, x.s.effectiveMinor));
     const collected = sumMinor(received.filter((x) => x.propertyId === p.id), (x) => x.amountMinor);
     const outstanding = sumMinor(charges.filter((c) => c.propertyId === p.id && c.dueDate <= asOf), (c) => chargeState(c, now).outstandingMinor);
     const spentHere = sumMinor(spent.filter((e) => e.propertyId === p.id), (e) => e.amountMinor);
     return {
       id: p.id, name: p.name, charged: fromMinor(charged, cur), collected: fromMinor(collected, cur), outstanding: fromMinor(outstanding, cur),
-      expenses: fromMinor(spentHere, cur), net: fromMinor(collected - spentHere, cur), rate: charged ? Math.min(1, sumMinor(dueInPeriod.filter((x) => x.c.propertyId === p.id), (x) => Math.min(x.s.paidMinor, x.s.effectiveMinor)) / charged) : null,
+      paid: fromMinor(paidToward, cur),
+      expenses: fromMinor(spentHere, cur), net: fromMinor(collected - spentHere, cur), rate: charged ? Math.min(1, paidToward / charged) : null,
     };
   }).filter((p) => p.charged || p.collected || p.outstanding || p.expenses)
     .sort((a, b) => b.collected - a.collected);
@@ -1297,7 +1308,8 @@ export async function getFinanceOverview(orgId, period) {
       paymentsCount: received.length,
       outstanding: fromMinor(outstandingMinor, cur),
       overdue: fromMinor(overdueMinor, cur),
-      collectionRate: chargedMinor ? settledMinor / chargedMinor : null,
+      collectionRate: dueSoFarMinor ? settledMinor / dueSoFarMinor : null,
+      dueSoFar: fromMinor(dueSoFarMinor, cur),
       settled: fromMinor(settledMinor, cur),
       depositsHeld: fromMinor(depositsHeldMinor, cur),
       expenses: fromMinor(expensesMinor, cur),

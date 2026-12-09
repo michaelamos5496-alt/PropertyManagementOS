@@ -116,7 +116,7 @@ export const deleteRecord = async (kind, id, ...rest) => {
 };
 
 // Bring occupancy and rent charges up to date with today's date.
-if (syncTenancies()) commit({ type: 'tenancy:synced' });
+if (syncTenancies()) commit({ type: 'tenancy:synced', system: true });
 
 if (config.dataSource !== 'demo') {
   throw new Error(`[EstateOS] Data source "${config.dataSource}" is not implemented yet. Only "demo" is available.`);
