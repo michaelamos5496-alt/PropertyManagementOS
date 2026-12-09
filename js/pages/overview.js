@@ -143,43 +143,35 @@ function kpiCard(k) {
 }
 
 const WHEN = (n) => (n <= 0 ? 'Today' : n === 1 ? 'Tomorrow' : `In ${n} days`);
-const GROUPS = [
-  { label: 'This week', test: (n) => n <= 7 },
-  { label: 'Next week', test: (n) => n > 7 && n <= 14 },
-  { label: 'Later this month', test: (n) => n > 14 },
-];
+const WEEK = 7;
+const KIND_NOUN = { 'move-in': 'move-in', 'move-out': 'move-out', renewal: 'renewal', repair: 'repair visit', rent: 'rent date' };
 
-function upcomingCard(events, counts) {
-  const parts = [
-    counts['move-in'] ? pluralize(counts['move-in'], 'move-in') : '',
-    counts['move-out'] ? pluralize(counts['move-out'], 'move-out') : '',
-    counts.renewal ? pluralize(counts.renewal, 'renewal') : '',
-    counts.repair ? pluralize(counts.repair, 'repair visit') : '',
-  ].filter(Boolean);
+// Only the next 7 days on the Overview; the rest of the month is counted, not listed.
+function upcomingCard(events) {
+  const week = events.filter((e) => e.inDays <= WEEK);
+  const later = events.length - week.length;
+  const counts = week.reduce((acc, e) => ({ ...acc, [e.kind]: (acc[e.kind] || 0) + 1 }), {});
+  const parts = ['move-in', 'move-out', 'renewal', 'repair'].filter((k) => counts[k]).map((k) => pluralize(counts[k], KIND_NOUN[k]));
   return html`
-    <article class="card upcoming-card span-2 row-2">
-      ${cardHead('Coming up', html`<span class="meta">Next 30 days</span>`)}
+    <article class="card upcoming-card span-2">
+      ${cardHead('Coming up this week', html`<span class="meta">Next 7 days</span>`)}
       ${parts.length ? html`<p class="meta upcoming-card__sum">${parts.join(' · ')}</p>` : ''}
-      ${events.length ? GROUPS.map((g) => {
-        const list = events.filter((e) => g.test(e.inDays));
-        if (!list.length) return '';
-        return html`
-          <h3 class="upcoming-card__group eyebrow">${g.label}</h3>
-          <ul class="upcoming-list">
-            ${list.map((e) => html`
-              <li>
-                <a class="upcoming-row upcoming-row--${e.kind}" href="${e.href}">
-                  <span class="upcoming-row__date"><span>${new Date(`${e.date}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric' })}</span><span>${monthShort(`${e.date}T12:00:00`)}</span></span>
-                  <span class="upcoming-row__icon">${icon(e.icon, 15)}</span>
-                  <span class="upcoming-row__body">
-                    <span class="upcoming-row__title">${e.title}</span>
-                    <span class="upcoming-row__sub">${[e.sub, WHEN(e.inDays)].filter(Boolean).join(' · ')}</span>
-                  </span>
-                  ${e.amount != null ? html`<span class="upcoming-row__amount num">${money(e.amount, { whole: true })}</span>` : ''}
-                </a>
-              </li>`)}
-          </ul>`;
-      }) : emptyState({ iconName: 'calendar', title: 'Nothing scheduled', text: 'No move-ins, move-outs or repair visits in the next 30 days.' })}
+      ${week.length ? html`
+        <ul class="upcoming-list">
+          ${week.map((e) => html`
+            <li>
+              <a class="upcoming-row upcoming-row--${e.kind}" href="${e.href}">
+                <span class="upcoming-row__date"><span>${new Date(`${e.date}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric' })}</span><span>${monthShort(`${e.date}T12:00:00`)}</span></span>
+                <span class="upcoming-row__icon">${icon(e.icon, 15)}</span>
+                <span class="upcoming-row__body">
+                  <span class="upcoming-row__title">${e.title}</span>
+                  <span class="upcoming-row__sub">${[e.sub, WHEN(e.inDays)].filter(Boolean).join(' · ')}</span>
+                </span>
+                ${e.amount != null ? html`<span class="upcoming-row__amount num">${money(e.amount, { whole: true })}</span>` : ''}
+              </a>
+            </li>`)}
+        </ul>` : emptyState({ iconName: 'calendar', title: 'Nothing this week', text: 'No move-ins, move-outs, renewals or repair visits in the next 7 days.' })}
+      ${later ? html`<p class="meta upcoming-card__later">${pluralize(later, 'more event')} later this month</p>` : ''}
     </article>`;
 }
 
@@ -242,7 +234,7 @@ export default async function overviewPage(ctx) {
     </section>
 
     <section class="overview-grid overview-grid--briefing" aria-label="Details">
-      ${upcomingCard(briefing.upcoming, briefing.upcomingCounts)}
+      ${upcomingCard(briefing.upcoming)}
 
       ${fin ? html`<article class="card card--cool" data-collection-card>${collectionCard(series, periodId)}</article>` : ''}
 
