@@ -14,6 +14,7 @@
 .app[data-sidebar="collapsed"] { --sidebar-current: var(--sidebar-w-collapsed); }
 .app[data-hero="full"] { --hero-h: 640px; }
 .app[data-hero="compact"] { --hero-h: 292px; }
+.app[data-hero="briefing"] { --hero-h: 400px; }
 
 /* ---- Sidebar ------------------------------------------------------------ */
 .sidebar {

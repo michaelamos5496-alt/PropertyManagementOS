@@ -34,6 +34,7 @@ export * from './tenancyService.js';
 export * from './financeService.js';
 export * from './deletionService.js';
 export * from './teamService.js';
+export * from './briefingService.js';
 export { onDataChange } from './demoDatabase.js';
 export {
   can, canSeeRecord, canSeeProperty, moduleOfPath, memberForEmail, PermissionError,

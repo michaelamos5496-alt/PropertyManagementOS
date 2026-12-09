@@ -1,13 +1,15 @@
 /**
- * Overview — executive dashboard (Option D composition).
+ * Overview — the daily briefing.
  *
- * Hero: title, period control, income card with quick actions, KPI strip,
- * lease-expiry calendar. Below: collection, occupancy, unit mix, outstanding
- * rent, payments, maintenance alerts, activity and the property portfolio.
+ * In order of what a manager needs first: what needs attention now (overdue
+ * rent, urgent repairs, leases about to lapse, vacancies), four key figures
+ * each with a comparison, what is coming up in the next 30 days, then the
+ * detail (collection chart, occupancy, arrears ageing, repairs, payments,
+ * unit mix, activity) and the property portfolio. Everything follows the
+ * signed-in member's role and properties (services/briefingService.js).
  */
-
 import { html, mount, $, $$, delegate, createCleanup } from '../utils/dom.js';
-import { money, moneyCompact, number, percent, dateShort, date, time, timeAgo, monthShort, monthYear, pluralize } from '../utils/format.js';
+import { money, moneyCompact, number, percent, dateShort, timeAgo, monthShort, pluralize } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, cardHead, expandLink, emptyState, meter, priorityTag, statusBadge, MAINTENANCE_STATUS, ACTIVITY_ICONS } from '../components/ui.js';
@@ -55,32 +57,6 @@ function collectionCard(series, periodId) {
     </div>`;
 }
 
-function expiryList(month, linkLeases = true) {
-  if (!month) return '';
-  const label = monthYear(month.month);
-  return html`
-    <div class="expiries__list-head">
-      <span class="h3">${label}</span>
-      <span class="meta">${pluralize(month.items.length, 'lease')}</span>
-    </div>
-    ${month.items.length ? html`
-      <div class="list">
-        ${month.items.slice(0, 3).map((l) => html`
-          <a class="list-row" href="${linkLeases ? `#/leases/${l.id}` : `#/tenants/${l.tenantId}`}">
-            ${avatar(l.tenantName, { size: 'sm' })}
-            <span class="list-row__body">
-              <span class="list-row__title" style="display:block">${l.tenantName}</span>
-              <span class="list-row__sub" style="display:block">${l.propertyName} · ${l.unitLabel}</span>
-            </span>
-            <span class="list-row__end">
-              <span style="display:block">${dateShort(l.endDate)}</span>
-              <span class="meta ${l.daysLeft <= 30 ? 'text-danger' : ''}">${l.daysLeft} days</span>
-            </span>
-          </a>`)}
-        ${month.items.length > 3 ? (linkLeases ? html`<a class="card-link" style="padding-top:8px" href="#/leases?filter=expiring">+ ${month.items.length - 3} more ${icon('arrowRight', 14)}</a>` : html`<p class="meta" style="padding-top:8px">+ ${month.items.length - 3} more</p>`) : ''}
-      </div>`
-    : html`<p class="meta" style="padding:24px 0;text-align:center">No leases end in ${label}.</p>`}`;
-}
 
 function activityRow(a) {
   const [iconName, tone] = ACTIVITY_ICONS[a.type] || ['info', 'info'];
@@ -98,6 +74,115 @@ function activityRow(a) {
     </a>`;
 }
 
+
+/* ---------------------------------------------------------------------- */
+/* Briefing fragments                                                      */
+/* ---------------------------------------------------------------------- */
+
+const TONE_ICON = { danger: 'alert', warning: 'clock', info: 'info' };
+
+function attentionCard(items, { scoped, properties }) {
+  return html`
+    <article class="card attention-card" aria-labelledby="attention-title">
+      <div class="attention-card__head">
+        <h2 class="card__title" id="attention-title">Needs attention</h2>
+        ${items.length ? html`<span class="attention-card__count">${items.length}</span>` : ''}
+      </div>
+      ${items.length ? html`
+        <ul class="attention-list">
+          ${items.map((a) => html`
+            <li>
+              <a class="attention-item attention-item--${a.tone}" href="${a.href}">
+                <span class="attention-item__icon">${icon(a.icon || TONE_ICON[a.tone], 18)}</span>
+                <span class="attention-item__body">
+                  <span class="attention-item__title">${a.title}</span>
+                  <span class="attention-item__detail">${a.detail}</span>
+                </span>
+                ${a.figure != null ? html`<span class="attention-item__figure num">${money(a.figure, { whole: true })}${a.figureNote ? html`<span>${a.figureNote}</span>` : ''}</span>` : ''}
+                <span class="attention-item__go">${a.action} ${icon('arrowRight', 14)}</span>
+              </a>
+            </li>`)}
+        </ul>` : html`
+        <div class="attention-clear">
+          <span class="attention-clear__icon">${icon('checkCircle', 26)}</span>
+          <div>
+            <p class="attention-clear__title">All clear</p>
+            <p class="muted">Nothing is overdue, urgent or about to lapse${scoped ? ` at your ${pluralize(properties, 'property', 'properties')}` : ''}.</p>
+          </div>
+        </div>`}
+    </article>`;
+}
+
+function compareChip(k) {
+  const c = k.compare;
+  if (!c) return '';
+  const flat = Math.abs(c.delta) < (k.kind === 'percent' ? 0.005 : 0.5);
+  const up = c.delta > 0;
+  const good = flat ? null : up === c.goodWhenUp;
+  const amount = k.kind === 'percent' ? `${Math.abs(Math.round(c.delta * 100))} pts` : k.kind === 'money' ? money(c.deltaMoney, { whole: true }) : String(Math.abs(c.delta));
+  return html`
+    <span class="kpi-compare-row">
+      <span class="kpi-compare ${good === true ? 'kpi-compare--good' : good === false ? 'kpi-compare--bad' : ''}">
+        ${flat ? 'No change' : html`<span class="kpi-compare__arrow" aria-hidden="true">${up ? '▲' : '▼'}</span>${up ? 'Up' : 'Down'} ${amount}`}
+      </span>
+      <span class="kpi-compare__vs">vs ${c.text}</span>
+    </span>`;
+}
+
+function kpiCard(k) {
+  const value = k.kind === 'percent' ? (k.value == null ? '—' : percent(k.value, 0))
+    : k.kind === 'money' ? money(k.value, { whole: true }) : number(k.value);
+  return html`
+    <a class="card briefing-kpi" href="${k.href}">
+      <span class="briefing-kpi__label">${k.label}</span>
+      <span class="briefing-kpi__value figure num">${value}</span>
+      <span class="briefing-kpi__note">${k.moneyA != null ? html`<span class="num">${money(k.moneyA, { whole: true })}</span> of <span class="num">${money(k.moneyB, { whole: true })}</span> due so far` : k.note}</span>
+      ${k.id === 'collection' && k.value != null ? meter(Math.min(1, k.value), { label: 'Share of this month’s rent collected' }) : ''}
+      ${compareChip(k)}
+    </a>`;
+}
+
+const WHEN = (n) => (n <= 0 ? 'Today' : n === 1 ? 'Tomorrow' : `In ${n} days`);
+const GROUPS = [
+  { label: 'This week', test: (n) => n <= 7 },
+  { label: 'Next week', test: (n) => n > 7 && n <= 14 },
+  { label: 'Later this month', test: (n) => n > 14 },
+];
+
+function upcomingCard(events, counts) {
+  const parts = [
+    counts['move-in'] ? pluralize(counts['move-in'], 'move-in') : '',
+    counts['move-out'] ? pluralize(counts['move-out'], 'move-out') : '',
+    counts.renewal ? pluralize(counts.renewal, 'renewal') : '',
+    counts.repair ? pluralize(counts.repair, 'repair visit') : '',
+  ].filter(Boolean);
+  return html`
+    <article class="card upcoming-card span-2 row-2">
+      ${cardHead('Coming up', html`<span class="meta">Next 30 days</span>`)}
+      ${parts.length ? html`<p class="meta upcoming-card__sum">${parts.join(' · ')}</p>` : ''}
+      ${events.length ? GROUPS.map((g) => {
+        const list = events.filter((e) => g.test(e.inDays));
+        if (!list.length) return '';
+        return html`
+          <h3 class="upcoming-card__group eyebrow">${g.label}</h3>
+          <ul class="upcoming-list">
+            ${list.map((e) => html`
+              <li>
+                <a class="upcoming-row upcoming-row--${e.kind}" href="${e.href}">
+                  <span class="upcoming-row__date"><span>${new Date(`${e.date}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric' })}</span><span>${monthShort(`${e.date}T12:00:00`)}</span></span>
+                  <span class="upcoming-row__icon">${icon(e.icon, 15)}</span>
+                  <span class="upcoming-row__body">
+                    <span class="upcoming-row__title">${e.title}</span>
+                    <span class="upcoming-row__sub">${[e.sub, WHEN(e.inDays)].filter(Boolean).join(' · ')}</span>
+                  </span>
+                  ${e.amount != null ? html`<span class="upcoming-row__amount num">${money(e.amount, { whole: true })}</span>` : ''}
+                </a>
+              </li>`)}
+          </ul>`;
+      }) : emptyState({ iconName: 'calendar', title: 'Nothing scheduled', text: 'No move-ins, move-outs or repair visits in the next 30 days.' })}
+    </article>`;
+}
+
 /* ---------------------------------------------------------------------- */
 /* Page                                                                    */
 /* ---------------------------------------------------------------------- */
@@ -106,108 +191,130 @@ export default async function overviewPage(ctx) {
   const { orgId, query, actions } = ctx;
   const periodId = PERIODS.some((p) => p.id === query.period) ? query.period : 'month';
 
-  // What the signed-in member may see: money, leases, and which properties.
+  // What the signed-in member may see: money, and which properties.
   const fin = repo.can('finance');
-  const seesLeases = repo.can('leases');
-  const scoped = ctx.session.user.scope === 'assigned';
-  const [summary, series, calendar, payments, maintenance, activity, properties] = await Promise.all([
+  const user = ctx.session.user;
+  const scoped = user.scope === 'assigned';
+  const [briefing, summary, series, payments, maintenance, activity, properties] = await Promise.all([
+    repo.getBriefing(orgId),
     repo.getPortfolioSummary(orgId),
     fin ? repo.getCollectionSeries(orgId, periodId) : null,
-    repo.getExpiryCalendar(orgId, 6),
     fin ? repo.listPayments(orgId, { limit: 6 }) : [],
-    repo.listMaintenance(orgId, { status: 'active' }),
+    repo.can('maintenance') ? repo.listMaintenance(orgId, { status: 'active' }) : [],
     repo.listActivities(orgId, { limit: 8 }),
     repo.listProperties(orgId),
   ]);
 
   const org = ctx.session.organisations.find((o) => o.id === orgId);
-  const now = new Date(summary.generatedAt);
-  let monthIndex = Math.max(0, calendar.findIndex((m) => m.items.length));
-  const collectedRate = summary.billedThisMonth ? summary.collectedThisMonth / summary.billedThisMonth : 0;
+  const now = new Date(briefing.generatedAt);
+  const hour = now.getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const firstName = (user.name || '').split(' ')[0];
   const rulerMax = Math.max(summary.monthlyRentRoll, summary.outstanding);
   const categories = [...new Set(properties.map((p) => p.category))];
+  const n = briefing.attention.length;
+  const urgent = briefing.attention.filter((a) => a.tone === 'danger').length;
+
+  const quick = [
+    repo.can('finance', 'manage') ? html`<button class="btn btn--glass btn--sm" type="button" data-action="record-payment">${icon('wallet', 15)} Record payment</button>` : '',
+    repo.can('maintenance', 'manage') ? html`<button class="btn btn--glass btn--sm" type="button" data-action="log-maintenance">${icon('wrench', 15)} Log issue</button>` : '',
+    repo.can('tenants', 'manage') ? html`<button class="btn btn--glass btn--sm" type="button" data-action="add-tenant">${icon('user', 15)} Add tenant</button>` : '',
+    repo.can('properties', 'manage') ? html`<button class="btn btn--glass btn--sm" type="button" data-action="add-property">${icon('plus', 15)} Add property</button>` : '',
+  ];
 
   const page = html`
-    <section class="page-head">
+    <section class="page-head briefing-head">
       <div>
-        <p class="page-head__meta">${org?.name} · Updated ${date(now)} at ${time(now)} · Demonstration data</p>
-        <h1 class="display page-head__title">${scoped ? 'Your properties' : 'Portfolio overview'}</h1>
+        <p class="page-head__meta">${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${org?.shortName || org?.name}${scoped ? ` · your ${pluralize(briefing.scope.properties, 'property', 'properties')}` : ''} · Demonstration data</p>
+        <h1 class="display page-head__title">${greeting}, ${firstName}</h1>
+        <p class="page-head__lede">${n
+          ? `${pluralize(n, 'thing needs', 'things need')} your attention${urgent ? `, ${urgent} of them urgent` : ''}.`
+          : 'Nothing needs your attention right now.'}</p>
+      </div>
+      <div class="briefing-head__actions">${quick}</div>
+    </section>
+
+    <section class="briefing" aria-label="Today">
+      ${attentionCard(briefing.attention, { scoped, properties: briefing.scope.properties })}
+      <div class="briefing-kpis" data-swipe="tiles" data-swipe-label="Key figures">
+        ${briefing.kpis.slice(0, 4).map(kpiCard)}
       </div>
     </section>
 
-    <section class="overview-hero" aria-label="Portfolio summary">
-      <div class="overview-hero__income hero-tray">
-        ${fin ? html`<div class="hero-card">
-          <div class="income-card__top">
-            <span>Monthly rental income</span>
-            <span class="meta">${pluralize(summary.activeLeases, 'active lease')}</span>
-          </div>
-          <div class="income-card__figure figure num">${money(summary.monthlyRentRoll)}</div>
-          <div class="income-card__status">
-            ${icon('checkCircle', 16)}
-            <span><span class="num">${money(summary.collectedThisMonth, { whole: true })}</span> collected in ${monthShort(now)} · ${percent(collectedRate, 0)}</span>
-          </div>
-        </div>` : html`<div class="hero-card">
-          <div class="income-card__top">
-            <span>Open maintenance</span>
-            <span class="meta">${scoped ? `across your ${pluralize(summary.properties, 'property', 'properties')}` : `across ${pluralize(summary.units, 'unit')}`}</span>
-          </div>
-          <div class="income-card__figure figure num">${number(maintenance.length)}</div>
-          <div class="income-card__status">
-            ${icon(maintenance.some((m) => m.priority === 'urgent') ? 'alert' : 'checkCircle', 16)}
-            <span>${maintenance.length ? `${maintenance.length === 1 ? 'request' : 'requests'} to deal with · ${number(maintenance.filter((m) => m.priority === 'urgent' || m.priority === 'high').length)} high or urgent` : 'Nothing open right now'}</span>
-          </div>
-        </div>`}
-        <div class="hero-tray__actions">
-          ${repo.can('finance', 'manage') ? html`<button class="hero-action" type="button" data-action="record-payment"><span class="hero-action__icon">${icon('wallet', 18)}</span>Record payment</button>` : ''}
-          ${repo.can('properties', 'manage') ? html`<button class="hero-action" type="button" data-action="add-property"><span class="hero-action__icon">${icon('plus', 18)}</span>Add property</button>` : ''}
-          ${repo.can('maintenance', 'manage') ? html`<button class="hero-action" type="button" data-action="log-maintenance"><span class="hero-action__icon">${icon('wrench', 17)}</span>Log issue</button>` : ''}
-          ${!fin ? html`<a class="hero-action" href="#/maintenance?status=active"><span class="hero-action__icon">${icon('list', 17)}</span>All requests</a>` : ''}
-        </div>
-      </div>
+    <section class="overview-grid overview-grid--briefing" aria-label="Details">
+      ${upcomingCard(briefing.upcoming, briefing.upcomingCounts)}
 
-      <div class="overview-hero__stats kpi-strip">
-        <a class="kpi" href="#/properties"><span class="kpi__label">Properties</span><span class="kpi__value figure num">${number(summary.properties)}</span></a>
-        <a class="kpi" href="#/properties"><span class="kpi__label">Buildings</span><span class="kpi__value figure num">${number(summary.buildings)}</span></a>
-        <a class="kpi" href="#/properties"><span class="kpi__label">Rooms &amp; units</span><span class="kpi__value figure num">${number(summary.units)}</span></a>
-        <a class="kpi" href="#/tenants"><span class="kpi__label">Occupied</span><span class="kpi__value figure num">${number(summary.occupied)}</span></a>
-        <a class="kpi" href="#/properties?view=vacant"><span class="kpi__label">Vacant${summary.maintenanceUnits ? ` · ${summary.maintenanceUnits} in works` : ''}</span><span class="kpi__value figure num">${number(summary.vacant)}</span></a>
-      </div>
-
-      <aside class="overview-hero__expiries expiries" aria-label="Upcoming lease expirations">
-        <div class="expiries__head">
-          <span class="expiries__title">Upcoming lease expirations</span>
-          ${seesLeases ? html`<a class="icon-btn icon-btn--sm" href="#/leases?filter=expiring" aria-label="Open leases expiring soon">${icon('arrowUpRight', 15)}</a>` : ''}
-        </div>
-        <div class="month-strip" role="group" aria-label="Choose month">
-          ${calendar.map((m, i) => html`
-            <button class="month-strip__item ${m.items.length ? '' : 'month-strip__item--empty'}" type="button" data-month="${i}" aria-pressed="${i === monthIndex}" aria-label="${monthYear(m.month)}: ${pluralize(m.items.length, 'lease')} ending">
-              <span>${monthShort(m.month)}</span>
-              <span class="month-strip__count">${m.items.length}</span>
-            </button>`)}
-        </div>
-        <div class="expiries__list" data-expiry-list>${expiryList(calendar[monthIndex], seesLeases)}</div>
-      </aside>
-    </section>
-
-    <section class="overview-grid" aria-label="Operations" data-swipe data-swipe-fit data-swipe-label="Operations">
       ${fin ? html`<article class="card card--cool" data-collection-card>${collectionCard(series, periodId)}</article>` : ''}
 
       <article class="card">
-        ${cardHead('Occupancy', expandLink('#/properties', 'Open properties'))}
+        ${cardHead('Occupancy by property', expandLink('#/properties', 'Open properties'))}
         <div class="card__figure-row">
           <span class="card__figure figure num">${percent(summary.occupancyRate)}</span>
           <span class="card__figure-note">${number(summary.occupied)} of ${number(summary.units)} units let</span>
         </div>
         <div class="occupancy-list">
-          ${properties.slice().sort((a, b) => b.stats.units - a.stats.units).slice(0, 5).map((p) => html`
+          ${properties.slice().sort((a, b) => a.stats.occupancyRate - b.stats.occupancyRate || b.stats.units - a.stats.units).slice(0, 5).map((p) => html`
             <a class="occupancy-row" href="#/properties/${p.id}">
               <span class="occupancy-row__name">${p.name}</span>
               <span class="occupancy-row__pct">${percent(p.stats.occupancyRate, 0)}</span>
               ${meter(p.stats.occupancyRate, { label: `${p.name} occupancy` })}
             </a>`)}
         </div>
+        <p class="meta" style="margin-top:auto;padding-top:12px">Lowest first</p>
       </article>
+
+      ${fin ? html`<article class="card outstanding-card">
+        ${cardHead('Outstanding rent by age', expandLink('#/arrears', 'Open arrears'))}
+        <div class="card__figure-row" style="flex-direction:column;align-items:flex-start;gap:2px">
+          <span class="card__figure figure num">${money(summary.outstanding, { whole: true })}</span>
+          <span class="card__figure-note">${money(summary.overdue, { whole: true })} overdue · ${percent(summary.monthlyRentRoll ? summary.outstanding / summary.monthlyRentRoll : 0, 0)} of a month’s rent roll</span>
+        </div>
+        <div class="outstanding-card__ruler" data-tip="Outstanding rent\n${money(summary.outstanding)}">
+          ${ruler(summary.outstanding, rulerMax, { label: `Outstanding ${money(summary.outstanding)} against a monthly rent roll of ${money(summary.monthlyRentRoll)}` })}
+        </div>
+        <div class="aging">
+          <div><div class="aging__label"><span class="legend__swatch" style="--swatch:var(--color-info)"></span>0–30 days</div><div class="aging__value figure num">${moneyCompact(summary.aging.current)}</div></div>
+          <div><div class="aging__label"><span class="legend__swatch" style="--swatch:#C48C34"></span>31–60 days</div><div class="aging__value figure num">${moneyCompact(summary.aging.d30)}</div></div>
+          <div><div class="aging__label"><span class="legend__swatch" style="--swatch:var(--color-danger)"></span>61–90 days</div><div class="aging__value figure num">${moneyCompact(summary.aging.d60)}</div></div>
+          <div><div class="aging__label"><span class="legend__swatch" style="--swatch:#7A2E22"></span>90+ days</div><div class="aging__value figure num">${moneyCompact(summary.aging.d90)}</div></div>
+        </div>
+      </article>` : ''}
+
+      ${repo.can('maintenance') ? html`<article class="card">
+        ${cardHead('Open repairs', expandLink('#/maintenance?status=active', 'Open maintenance'))}
+        ${maintenance.length ? html`
+          <div class="list">
+            ${maintenance.slice(0, 4).map((m) => html`
+              <a class="list-row" href="${m.unitId ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}` : `#/properties/${m.propertyId}?tab=maintenance&issue=${m.id}`}" style="align-items:flex-start">
+                <span class="list-row__body">
+                  <span class="list-row__title" style="display:block;white-space:normal">${m.title}</span>
+                  <span class="list-row__sub" style="display:block">${m.propertyName}${m.unitLabel ? ` · ${m.unitLabel}` : ' · Common area'}</span>
+                  <span class="row gap-2" style="margin-top:6px">${priorityTag(m.priority)} ${statusBadge(MAINTENANCE_STATUS, m.status)}</span>
+                </span>
+              </a>`)}
+          </div>
+          ${maintenance.length > 4 ? html`<div class="card__foot"><a class="card-link" href="#/maintenance?status=active">${maintenance.length - 4} more open ${icon('arrowRight', 14)}</a></div>` : ''}`
+        : emptyState({ iconName: 'checkCircle', title: 'No open requests' })}
+      </article>` : ''}
+
+      ${fin ? html`<article class="card">
+        ${cardHead('Latest payments', expandLink('#/payments', 'Open all payments'))}
+        ${payments.length ? html`
+          <div class="list">
+            ${payments.slice(0, 5).map((p) => html`
+              <a class="list-row" href="#/payments/${p.id}">
+                ${avatar(p.tenantName, { size: 'sm' })}
+                <span class="list-row__body">
+                  <span class="list-row__title" style="display:block">${p.tenantName}</span>
+                  <span class="list-row__sub" style="display:block">${p.propertyName} · ${p.unitLabel}</span>
+                </span>
+                <span class="list-row__end">
+                  <span class="text-success" style="display:block">+${money(p.amount, { whole: true })}</span>
+                  <span class="meta">${dateShort(p.paidAt)}</span>
+                </span>
+              </a>`)}
+          </div>` : emptyState({ iconName: 'wallet', title: 'No payments yet' })}
+      </article>` : ''}
 
       <article class="card card--warm">
         ${cardHead('Unit mix')}
@@ -222,75 +329,7 @@ export default async function overviewPage(ctx) {
         </div>
       </article>
 
-      ${fin ? html`<article class="card row-2 outstanding-card">
-        ${cardHead('Outstanding rent', expandLink('#/payments?status=overdue', 'Open overdue rent'))}
-        <div class="card__figure-row" style="flex-direction:column;align-items:flex-start;gap:2px">
-          <span class="card__figure figure num">${money(summary.outstanding)}</span>
-          <span class="card__figure-note">${money(summary.overdue, { whole: true })} past the grace period</span>
-        </div>
-        <div class="outstanding-card__body">
-          <div class="outstanding-card__gauge">
-            <div class="outstanding-card__share">
-              <div class="outstanding-card__share-value figure num">${percent(summary.monthlyRentRoll ? summary.outstanding / summary.monthlyRentRoll : 0, 0)}</div>
-              <div class="meta">of one month’s rent roll is unpaid</div>
-            </div>
-            <div class="outstanding-card__ruler" data-tip="Outstanding rent\n${money(summary.outstanding)} = ${percent(rulerMax ? summary.outstanding / summary.monthlyRentRoll : 0)} of one month’s rent roll">
-            <div class="outstanding-card__scale" aria-hidden="true">
-              <span>${moneyCompact(rulerMax)}</span><span>${moneyCompact(rulerMax * 0.75)}</span><span>${moneyCompact(rulerMax / 2)}</span><span>${moneyCompact(rulerMax / 4)}</span><span>0</span>
-            </div>
-            ${ruler(summary.outstanding, rulerMax, { label: `Outstanding ${money(summary.outstanding)} against a monthly rent roll of ${money(summary.monthlyRentRoll)}` })}
-          </div>
-          </div>
-          <div class="aging">
-            <div><div class="aging__label"><span class="legend__swatch" style="--swatch:var(--color-info)"></span>0–30 days</div><div class="aging__value figure num">${moneyCompact(summary.aging.current)}</div></div>
-            <div><div class="aging__label"><span class="legend__swatch" style="--swatch:#C48C34"></span>31–60 days</div><div class="aging__value figure num">${moneyCompact(summary.aging.d30)}</div></div>
-            <div><div class="aging__label"><span class="legend__swatch" style="--swatch:var(--color-danger)"></span>61–90 days</div><div class="aging__value figure num">${moneyCompact(summary.aging.d60)}</div></div>
-            <div><div class="aging__label"><span class="legend__swatch" style="--swatch:#7A2E22"></span>90+ days</div><div class="aging__value figure num">${moneyCompact(summary.aging.d90)}</div></div>
-          </div>
-        </div>
-        <div class="card__foot">
-          <a class="card-link" href="#/payments?status=overdue">Arrears ${icon('arrowRight', 14)}</a>
-          <button class="btn btn--secondary btn--sm" type="button" data-action="record-payment">${icon('plus', 14)} Record payment</button>
-        </div>
-      </article>` : ''}
-
-      ${fin ? html`<article class="card span-2">
-        ${cardHead('Recent payment activity', expandLink('#/payments', 'Open all payments'))}
-        ${payments.length ? html`
-          <div class="list">
-            ${payments.map((p) => html`
-              <a class="list-row" href="#/properties/${p.propertyId}?tab=payments">
-                ${avatar(p.tenantName, { size: 'sm' })}
-                <span class="list-row__body">
-                  <span class="list-row__title" style="display:block">${p.tenantName}</span>
-                  <span class="list-row__sub" style="display:block">${p.propertyName} · ${p.unitLabel} · ${p.method}</span>
-                </span>
-                <span class="list-row__end">
-                  <span class="text-success" style="display:block">+${money(p.amount)}</span>
-                  <span class="meta">${dateShort(p.paidAt)}</span>
-                </span>
-              </a>`)}
-          </div>` : emptyState({ iconName: 'wallet', title: 'No payments yet' })}
-      </article>` : ''}
-
-      <article class="card">
-        ${cardHead('Maintenance alerts', expandLink('#/maintenance?status=active', 'Open maintenance'))}
-        ${maintenance.length ? html`
-          <div class="list">
-            ${maintenance.slice(0, 4).map((m) => html`
-              <a class="list-row" href="#/maintenance?status=active" style="align-items:flex-start">
-                <span class="list-row__body">
-                  <span class="list-row__title" style="display:block;white-space:normal">${m.title}</span>
-                  <span class="list-row__sub" style="display:block">${m.propertyName}${m.unitLabel ? ` · ${m.unitLabel}` : ' · Common area'}</span>
-                  <span class="row gap-2" style="margin-top:6px">${priorityTag(m.priority)} ${statusBadge(MAINTENANCE_STATUS, m.status)}</span>
-                </span>
-              </a>`)}
-          </div>
-          ${maintenance.length > 4 ? html`<div class="card__foot"><a class="card-link" href="#/maintenance?status=active">${maintenance.length - 4} more open ${icon('arrowRight', 14)}</a></div>` : ''}`
-        : emptyState({ iconName: 'checkCircle', title: 'No open requests' })}
-      </article>
-
-      <article class="card span-4">
+      <article class="card span-2">
         ${cardHead('Recent activity')}
         <div class="list activity-columns">${activity.slice(0, 8).map(activityRow)}</div>
       </article>
@@ -299,7 +338,7 @@ export default async function overviewPage(ctx) {
     <section class="section" aria-labelledby="portfolio-title">
       <div class="section__head">
         <div>
-          <h2 class="section__title" id="portfolio-title">Property portfolio</h2>
+          <h2 class="section__title" id="portfolio-title">${scoped ? 'Your properties' : 'Property portfolio'}</h2>
           <p class="section__sub">${pluralize(properties.length, 'property', 'properties')} · ${pluralize(summary.units, 'unit')} · ${org?.name}</p>
         </div>
         <div class="row gap-3">
@@ -319,7 +358,7 @@ export default async function overviewPage(ctx) {
 
   return {
     title: 'Overview',
-    hero: 'full',
+    hero: 'briefing',
     breadcrumbs: [{ label: org?.shortName || 'Workspace', href: '#/' }, { label: 'Overview' }],
     html: page,
     mount(root) {
@@ -331,6 +370,7 @@ export default async function overviewPage(ctx) {
         if (a === 'record-payment') actions.recordPayment();
         if (a === 'add-property') actions.addProperty();
         if (a === 'log-maintenance') actions.logMaintenance();
+        if (a === 'add-tenant') actions.addTenant();
       }));
 
       // Period control — refreshes only the collection card.
@@ -340,13 +380,6 @@ export default async function overviewPage(ctx) {
         ctx.setQuery({ period: id === 'month' ? null : id });
         const next = await repo.getCollectionSeries(orgId, id);
         mount($('[data-collection-card]', root), collectionCard(next, id));
-      }));
-
-      // Lease-expiry month strip.
-      cleanup.add(delegate(root, 'click', '[data-month]', (_e, el) => {
-        monthIndex = Number(el.dataset.month);
-        $$('[data-month]', root).forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
-        mount($('[data-expiry-list]', root), expiryList(calendar[monthIndex], seesLeases));
       }));
 
       // Portfolio category filter.
