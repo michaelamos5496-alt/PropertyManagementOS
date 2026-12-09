@@ -1110,3 +1110,56 @@ textarea.input { height: auto; min-height: 88px; padding: var(--space-3); resize
 .kv { display: grid; grid-template-columns: minmax(120px, auto) 1fr; gap: var(--space-3) var(--space-5); font-size: var(--text-sm); }
 .kv dt { color: var(--color-ink-3); }
 .kv dd { color: var(--color-ink); min-width: 0; }
+
+/* Headline numbers never break mid-figure; js/utils/fit.js shrinks them to fit their card. */
+.figure, .stat-tile__value, .card__figure, .briefing-kpi__value { white-space: nowrap; }
+/* Long emails, names and references break inside their card instead of running past it. */
+.card { overflow-wrap: break-word; }
+
+/* ---- Tables on phones: one stacked block per row --------------------------------
+   js/utils/fit.js labels each cell with its column heading (data-label). Each
+   row becomes a block; each cell is "Label ........ value(s)", with a cell's
+   own lines (reference + receipt number, name + unit) stacked on the right. */
+@media (max-width: 640px) {
+  .table-wrap.table-wrap--stack { overflow: visible; margin: 0; }
+  .table-wrap--stack table.table--stack,
+  .table-wrap--stack .table--stack > tbody,
+  .table-wrap--stack .table--stack > tfoot,
+  .table-wrap--stack .table--stack > * > tr { display: block; width: auto; }
+  .table-wrap--stack .table--stack > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .table-wrap--stack .table--stack > * > tr {
+    padding: var(--space-3) var(--space-5);
+    border-bottom: 1px solid var(--color-line);
+  }
+  .table-wrap--stack .table--stack > tbody > tr:last-child { border-bottom: 0; }
+  .table-wrap--stack .table--stack > * > tr > td {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+    column-gap: var(--space-4);
+    align-items: baseline;
+    justify-items: end;
+    padding: 3px 0;
+    border: 0;
+    white-space: normal;
+    text-align: right;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .table-wrap--stack .table--stack > * > tr > td > * { grid-column: 2; min-width: 0; max-width: 100%; }
+  .table-wrap--stack .table--stack > * > tr > td::before {
+    content: attr(data-label);
+    grid-column: 1;
+    grid-row: 1 / span 8;
+    justify-self: start;
+    max-width: 9.5em;
+    text-align: left;
+    font-size: var(--text-xs);
+    color: var(--color-ink-3);
+  }
+  .table-wrap--stack .table--stack > * > tr > td[data-label=""] { grid-template-columns: minmax(0, 1fr); }
+  .table-wrap--stack .table--stack > * > tr > td[data-label=""]::before { content: none; }
+  .table-wrap--stack .table--stack > * > tr > td[data-label=""] > * { grid-column: 1; }
+  .table-wrap--stack .table--stack > * > tr > td:empty { display: none; }
+  /* The first column reads as the row's title. */
+  .table-wrap--stack .table--stack > tbody > tr > td:first-child { font-weight: var(--weight-medium); }
+}

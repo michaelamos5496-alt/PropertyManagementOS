@@ -119,6 +119,49 @@ html[data-signed-out] .skip-link { display: none; }
   .signin__pitch p { display: none; }
 }
 
+/* Phones: the whole sign-in fits one screen, no scrolling (iPhone SE and up). */
+.signin__demo-short { display: none; }
+@media (max-width: 600px) {
+  .signin {
+    grid-template-rows: minmax(min-content, 1fr) auto;
+    height: 100vh;
+    height: 100dvh;
+    overflow-y: auto;
+  }
+  .signin__art {
+    min-height: 0;
+    margin: 8px 8px 0;
+    padding: 16px 20px 18px;
+    gap: 10px;
+    justify-content: space-between;
+    border-radius: 22px;
+  }
+  .signin__art .signin__brand { position: static; font-size: 17px; gap: 8px; }
+  .signin__art .signin__mark { width: 34px; height: 34px; border-radius: 10px; }
+  .signin__headline { font-size: 19px; line-height: 1.2; margin: 0; }
+  .signin__pitch p { display: none; }
+  .signin__panel { justify-content: flex-start; padding: 16px 20px calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .signin__card { gap: 10px; }
+  .signin__title { font-size: 24px; }
+  .signin__lede { margin: -6px 0 2px; font-size: 14px; }
+  .signin__field { gap: 4px; }
+  .signin__field .input { height: 44px; }
+  .signin__row { font-size: 13px; }
+  .signin__submit { height: 46px; }
+  .signin__accounts summary { padding-top: 6px; padding-bottom: 6px; }
+  .signin__demo { margin-top: 0; padding: 9px 12px; font-size: 12px; line-height: 1.4; }
+  .signin__demo-short { display: inline; }
+  .signin__demo-long { display: none; }
+  .signin__foot { margin-top: 8px; font-size: 11px; }
+}
+/* Short phones (iPhone SE, landscape): drop the headline, keep the brand. */
+@media (max-width: 600px) and (max-height: 700px), (max-height: 520px) {
+  .signin__headline { display: none; }
+  .signin__art { padding: 12px 18px; }
+  .signin__lede { display: none; }
+  .signin__foot { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .splash, .splash__inner, .signin, .signin.is-leaving { animation: none; transition: none; }
   .splash__bar span { animation: none; width: 100%; opacity: 0.6; }

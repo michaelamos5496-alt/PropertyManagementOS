@@ -120,7 +120,7 @@ export function showSignIn(user, { check = () => user, accounts = [] } = {}) {
 
         <div class="signin__demo">
           ${icon('info', 16)}
-          <span><strong>Demonstration sign-in.</strong> There is no real authentication yet: any team member’s email signs in with any password, and nothing leaves this browser. Each person sees only what their role allows. Secure accounts arrive with Supabase Auth.</span>
+          <span class="signin__demo-short"><strong>Demonstration sign-in.</strong> Any team member’s email, any password; nothing leaves this browser.</span><span class="signin__demo-long"><strong>Demonstration sign-in.</strong> There is no real authentication yet: any team member’s email signs in with any password, and nothing leaves this browser. Each person sees only what their role allows. Secure accounts arrive with Supabase Auth.</span>
         </div>
       </form>
       <p class="signin__foot">© ${new Date().getFullYear()} FIE · Demonstration build</p>

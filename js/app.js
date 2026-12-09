@@ -29,6 +29,7 @@ import { closeActivePopover } from './components/popover.js';
 import { toast } from './components/toast.js';
 import { pageSkeleton, emptyState } from './components/ui.js';
 import { icon } from './components/icons.js';
+import { installFigureFit } from './utils/fit.js';
 
 const routes = [
   { path: '/', load: () => import('./pages/overview.js') },
@@ -433,6 +434,7 @@ mqMobile.addEventListener('change', () => {
 /* ---------------------------------------------------------------------- */
 
 async function boot() {
+  installFigureFit();
   session = await repo.getSession(currentDemoAuth()?.email);
   // Signed out, or the saved account was suspended or removed: show sign-in.
   if (!isSignedIn() || session.user.email !== currentDemoAuth()?.email?.toLowerCase()) {
