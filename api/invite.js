@@ -15,6 +15,17 @@
  *       adds the email to pilot_access AS THE CALLER; Row Level Security only
  *       allows that for pilot admins.
  * Only after that succeeds does the service key send the invitation email.
+ *
+ * Supabase only delivers its emails to outside addresses once it sends
+ * through your own domain (Authentication → Emails → SMTP). Until then
+ * (FIE_AUTH_EMAILS is not "on"), no email is attempted:
+ *   - member: someone with no FIE account can't be invited by email (the
+ *     invitation just made is withdrawn); the manager adds them with PIN
+ *     sign-in instead. A link here would let a manager set the password for
+ *     an address that may not be theirs. People who already have an account
+ *     are still added.
+ *   - participant (pilot admins only): the reply carries a one-time
+ *     invitation link, which the admin sends privately. Never stored.
  */
 
 const json = (status, body) => ({ status, body });
@@ -71,6 +82,22 @@ export async function handleInvite({ method, headers = {}, body }, env = process
   // Permission confirmed by the database. Now send the email.
   if (!service) return json(200, { status: outcome.status, emailed: false, reason: 'email_not_configured' });
   const redirect = String(env.FIE_SITE_URL || '').replace(/\/+$/, '');
+  if (env.FIE_AUTH_EMAILS !== 'on' && kind === 'member') {
+    await asCaller('/rest/v1/rpc/cancel_invite', { method: 'POST', body: JSON.stringify({ p_company: String(input.companyId), p_email: email }) }).catch(() => null);
+    return json(409, { error: 'email_invites_off' });
+  }
+  if (env.FIE_AUTH_EMAILS !== 'on') {
+    const gen = await fetch(`${url}/auth/v1/admin/generate_link`, {
+      method: 'POST',
+      headers: { apikey: service, Authorization: `Bearer ${service}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'invite', email, redirect_to: redirect ? `${redirect}/` : undefined }),
+    });
+    const data = await gen.json().catch(() => ({}));
+    const link = data?.action_link || data?.properties?.action_link || null;
+    if (gen.ok && link) return json(200, { status: outcome.status, emailed: false, link });
+    if (gen.status === 422 || /already/i.test(JSON.stringify(data))) return json(200, { status: outcome.status, emailed: false, reason: 'already_registered' });
+    return json(200, { status: outcome.status, emailed: false, reason: 'email_failed' });
+  }
   const invite = await fetch(`${url}/auth/v1/invite${redirect ? `?redirect_to=${encodeURIComponent(redirect + '/')}` : ''}`, {
     method: 'POST',
     headers: { apikey: service, Authorization: `Bearer ${service}`, 'Content-Type': 'application/json' },

@@ -232,5 +232,47 @@ t('removing needs a signed-in caller', r.status === 401);
 reset({ svc_is_admin: false });
 t('only the platform owner approves requests', (await post({ action: 'approve', requestId: REF }, { authorization: 'Bearer good-token' })).status === 403);
 
+// Approving a CEO before Supabase can email outside addresses
+const apFetch = async (url, init) => {
+  const path = url.replace('https://fake.supabase.co', '');
+  calls.push({ path, body: init.body ? JSON.parse(init.body) : undefined });
+  if (path === '/auth/v1/user') return reply(200, { id: USER, email: 'owner@example.com' });
+  const rpc = { svc_is_admin: true, svc_request: { status: 'pending', email: 'ama@example.com', ceo_name: 'Ama', company_name: 'Kwahu' }, svc_name_taken: false, svc_user_by_email: null, svc_approve_request: CO };
+  if (path.startsWith('/rest/v1/rpc/')) return reply(200, rpc[path.slice(13)] ?? null);
+  if (path.startsWith('/auth/v1/invite')) return reply(200, { id: OTHER });
+  if (path === '/auth/v1/admin/generate_link') return reply(200, { id: OTHER, action_link: 'https://fake.supabase.co/auth/v1/verify?token=t&type=invite' });
+  return reply(404, {});
+};
+const approveWith = (env) => { calls = []; return createAccess({ SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: SERVICE, ...env }, apFetch)({ method: 'POST', headers: { authorization: 'Bearer good-token' }, body: { action: 'approve', requestId: REF } }); };
+r = await approveWith({});
+t('without FIE’s own email domain, approving gives a one-time link instead of an email that wouldn’t arrive', r.status === 200 && !r.body.emailed && /type=invite/.test(r.body.link || '') && !calls.some((c) => c.path.startsWith('/auth/v1/invite')));
+r = await approveWith({ FIE_AUTH_EMAILS: 'on' });
+t('with FIE_AUTH_EMAILS=on, the CEO is emailed', r.status === 200 && r.body.emailed && !r.body.link);
+
+// Email invitations for staff (api/invite.js)
+{
+  const { handleInvite } = await import(P + '/api/invite.js');
+  const realFetch = globalThis.fetch;
+  let seen = [];
+  globalThis.fetch = async (url, init) => {
+    const path = url.replace('https://fake.supabase.co', '');
+    seen.push(path);
+    if (path === '/rest/v1/rpc/invite_member') return { ok: true, status: 200, json: async () => ({ status: 'invited' }), text: async () => '' };
+    if (path === '/rest/v1/rpc/cancel_invite') return { ok: true, status: 200, json: async () => null, text: async () => '' };
+    if (path === '/rest/v1/pilot_access?on_conflict=email') return { ok: true, status: 201, json: async () => null, text: async () => '' };
+    if (path === '/auth/v1/admin/generate_link') return { ok: true, status: 200, json: async () => ({ action_link: 'https://fake.supabase.co/auth/v1/verify?type=invite' }), text: async () => '' };
+    return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
+  };
+  const env = { SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: SERVICE };
+  const inv = (body) => handleInvite({ method: 'POST', headers: { authorization: 'Bearer good-token' }, body }, env);
+  let res = await inv({ kind: 'member', companyId: CO, email: 'kojo@example.com', role: 'manager' });
+  t('without email, a manager can’t invite someone new by email: told to use PIN sign-in', res.status === 409 && res.body.error === 'email_invites_off');
+  t('…the invitation is withdrawn and no link is made (a manager never sets someone else’s password)', seen.includes('/rest/v1/rpc/cancel_invite') && !seen.includes('/auth/v1/admin/generate_link') && !JSON.stringify(res.body).includes('verify'));
+  seen = [];
+  res = await inv({ kind: 'participant', email: 'ceo@example.com' });
+  t('the platform owner gets a one-time invitation link for a pilot participant', res.status === 200 && /type=invite/.test(res.body.link || '') && !res.body.emailed);
+  globalThis.fetch = realFetch;
+}
+
 console.log(`\n${ok} passed, ${bad} failed`);
 process.exit(bad ? 1 : 0);

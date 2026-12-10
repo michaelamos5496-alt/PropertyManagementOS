@@ -119,6 +119,7 @@ const ERRORS = {
   not_an_email_member: 'This person signs in with a PIN. Make them a new setup code instead.',
   link_failed: 'The reset link couldn’t be made. Try again in a few minutes.',
   link_not_found: 'This setup link is no longer valid. Ask your manager for a new one.',
+  email_invites_off: 'Email invitations can’t reach people yet (FIE’s email isn’t set up). Choose “Company name, their name and a PIN” for now: you’ll get a setup link and QR code to give them.',
   cannot_remove_self: 'You can’t remove yourself from the company.',
   already_decided: 'This request was already approved or rejected.',
   invite_failed: 'The CEO’s invitation couldn’t be created. Try again in a few minutes.',

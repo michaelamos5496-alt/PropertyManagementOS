@@ -163,6 +163,12 @@ People with email (usually CEOs and administrators) still sign in with email and
 
 **Forgotten password (email users).** "Forgot password?" sends a reset email. Until Supabase sends email through your own domain (see Authentication → Emails → SMTP), those emails don't reach people outside your Supabase team. Instead, a manager opens the person's page → **Password reset link**, or for a CEO you use Pilot administration → Companies → **Reset link**, and sends it to them privately. The link works once, expires after about an hour, and making it is written to the audit log.
 
+**Until FIE has its own email domain** (`FIE_AUTH_EMAILS` not set):
+- Approving a registration shows you a one-time link for the new CEO (they choose their password with it). Send it privately. If it expires, use Pilot administration → Companies → **Reset link**.
+- Adding a pilot participant shows the same kind of link.
+- Managers can't invite *new* people by email: FIE asks them to use PIN sign-in (setup link / QR) instead. People who already have an FIE account can still be added by email.
+- When the domain is set up in Supabase (Authentication → Emails → SMTP, e.g. with Resend), add `FIE_AUTH_EMAILS` = `on` in Vercel (config) and redeploy: invitations are then emailed.
+
 **Disable access:**
 
 | To stop… | Do this | Effect |

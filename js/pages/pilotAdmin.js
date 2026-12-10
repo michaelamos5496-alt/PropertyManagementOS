@@ -252,6 +252,7 @@ function openInvite(onDone) {
     try {
       const r = await repo.pilotAdmin.invite(form.elements.email.value, form.elements.note.value);
       dialog.close();
+      if (r.link) { openResetLinkDialog({ name: form.elements.email.value.trim(), email: form.elements.email.value.trim(), link: r.link, invite: true }); onDone(); return; }
       toast({
         tone: 'success',
         title: 'Participant added',

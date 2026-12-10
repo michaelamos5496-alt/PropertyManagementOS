@@ -355,13 +355,14 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
     let userId = await svc('svc_user_by_email', { p_email: request.email });
     let emailed = false;
     let link = null;
-    if (!userId) {
+    if (!userId && env.FIE_AUTH_EMAILS === 'on') {
       const invite = await call(`/auth/v1/invite${site ? `?redirect_to=${encodeURIComponent(`${site}/`)}` : ''}`, { method: 'POST', body: { email: request.email, data: { name: request.ceo_name } } });
       if (invite.ok && invite.data?.id) { userId = invite.data.id; emailed = true; }
     }
     if (!userId) {
-      // Email couldn't be sent (e.g. Supabase's email limit): make a one-time
-      // link the pilot admin can pass on themselves.
+      // No email (Supabase can't reach outside addresses until it sends
+      // through your own domain; FIE_AUTH_EMAILS=on once it does), or it
+      // failed: a one-time link the pilot admin sends on themselves.
       const gen = await call('/auth/v1/admin/generate_link', { method: 'POST', body: { type: 'invite', email: request.email, redirect_to: site ? `${site}/` : undefined } });
       userId = gen.data?.id || gen.data?.user?.id || null;
       link = gen.data?.action_link || gen.data?.properties?.action_link || null;

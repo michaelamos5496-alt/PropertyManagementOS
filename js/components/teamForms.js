@@ -189,6 +189,7 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
         onSaved?.(saved);
         return;
       }
+
       toast({
         tone: 'success',
         title: editing ? `${saved.name} updated` : repo.isCloud ? `${saved.name} added` : `${saved.name} can now sign in`,
@@ -321,9 +322,9 @@ function inviteNote(saved) {
  * A one-time password reset link, made when the reset email can't reach the
  * person. Shown once; whoever made it sends it to that person privately.
  */
-export function openResetLinkDialog({ name, email, link }) {
+export function openResetLinkDialog({ name, email, link, invite = false }) {
   const dialog = openModal({
-    title: `Password reset link for ${name}`,
+    title: invite ? `Invitation link for ${name}` : `Password reset link for ${name}`,
     subtitle: 'Send this link to them privately, e.g. in a direct WhatsApp message. It is shown only once.',
     body: html`
       <div class="setup-code">
@@ -332,10 +333,10 @@ export function openResetLinkDialog({ name, email, link }) {
       </div>
       <ol class="setup-steps">
         <li>They open the link on their phone or computer.</li>
-        <li>FIE asks them to choose a new password for <strong>${email}</strong>.</li>
+        <li>FIE asks them to choose ${invite ? 'a' : 'a new'} password for <strong>${email}</strong>.</li>
         <li>They’re signed in straight away.</li>
       </ol>
-      <p class="meta">The link works once and expires after about an hour. Anyone who has it can set this person’s password, so never post it in a group chat or open it yourself. Making it is recorded in the company’s audit log.</p>`,
+      <p class="meta">The link works once and expires after about an hour (make a new one if it runs out). Anyone who has it can set this person’s password, so never post it in a group chat or open it yourself.${invite ? '' : ' Making it is recorded in the company’s audit log.'}</p>`,
     footer: html`<button class="btn btn--primary" type="button" data-modal-close>Done</button>`,
   });
   dialog.element.querySelector('[data-copy]').addEventListener('click', async (event) => {
