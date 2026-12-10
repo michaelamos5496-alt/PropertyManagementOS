@@ -47,7 +47,7 @@ The current public demo site (the existing Vercel project, demo data in the brow
 
 In each project:
 
-1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`), each whole file, once.
+1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`), each whole file, once.
 2. **Make yourself a pilot admin.** Sign up once, or invite yourself under Authentication → Users, then run:
    ```sql
    insert into public.pilot_admins (user_id) select id from auth.users where email = 'you@yourdomain.com';
@@ -135,7 +135,7 @@ Don't invite testers until all five pass.
    - If the invitation email can't be sent, the approval screen shows a one-time link to pass on yourself.
 4. Two companies can't share a name (case and punctuation ignored): team members find their company by name.
 
-Only pilot admins can create a real company directly. **Pilot access** now only allows a person to open a demo company.
+Only pilot admins can create a real company directly. **Pilot access** now only allows a person to open a demo company. Once someone belongs to a real company, the demo is closed to them (the database refuses it, migration 0005); the platform owner keeps it, to show FIE to prospects.
 
 **Levels inside a company** (set in Team & access, enforced by the database):
 

@@ -91,7 +91,7 @@ const pickSection = (data, keys) => Object.fromEntries(keys.filter((k) => k in d
 
 async function main() {
   const migrated = await admin('/rest/v1/fie_migrations?select=name');
-  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff']) {
+  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists']) {
     if (!migrated.ok || !migrated.data.some((m) => m.name === name)) throw new Error(`migration ${name} has not been run on this project.`);
   }
 
@@ -137,6 +137,23 @@ async function main() {
   check('a request cannot be approved twice', again.status === 409, JSON.stringify(again.body));
   const ctxA = await rpc(A.token, 'my_context');
   check('the approved CEO sees their company as CEO', ctxA.ok && ctxA.data.companies.some((c) => c.id === coA && c.authority === 'ceo' && c.role === 'owner'), ctxA.code);
+  // No demo once someone belongs to a real company (migration 0005).
+  const demoNew = await rpc(A.token, 'create_company', { p_name: 'Sankofa Homes (Demo)', p_is_demo: true });
+  check('a CEO with a real company can’t open a new demo', !demoNew.ok && demoNew.code === 'demo_closed', demoNew.code);
+  const oldDemo = await admin('/rest/v1/companies', { method: 'POST', body: { name: `Iso Old Demo ${tag}`, is_demo: true, created_by: A.id }, headers: { Prefer: 'return=representation' } });
+  const oldDemoId = oldDemo.data?.[0]?.id;
+  createdCompanies.push(oldDemoId);
+  await admin('/rest/v1/company_members', { method: 'POST', body: { company_id: oldDemoId, user_id: A.id, email: A.email, role: 'owner', authority: 'ceo' }, headers: { Prefer: 'return=minimal' } });
+  await admin('/rest/v1/workspace_sections', { method: 'POST', body: { company_id: oldDemoId, section: 'settings', data: { note: 'sample' }, version: 1 }, headers: { Prefer: 'return=minimal' } });
+  const oldThere = await admin(`/rest/v1/workspace_sections?company_id=eq.${oldDemoId}&select=section`);
+  const oldRole = await rpc(A.token, 'company_role', { p_company: oldDemoId });
+  const oldRows = await select(A.token, 'workspace_sections', `company_id=eq.${oldDemoId}`);
+  check('a demo they made earlier is closed to them too (nothing in it can be read)', Boolean(oldDemoId) && oldThere.data?.length === 1 && oldRole.ok && oldRole.data === null && oldRows.ok && oldRows.data.length === 0, `${oldRole.code} ${JSON.stringify(oldRows.data)?.slice(0, 80)}`);
+  const ownerDemo = await rpc(D.token, 'create_company', { p_name: 'Sankofa Homes (Demo)', p_is_demo: true });
+  const ownerDemoId = ownerDemo.data?.id;
+  createdCompanies.push(ownerDemoId);
+  const ownerRole = await rpc(D.token, 'company_role', { p_company: ownerDemoId });
+  check('the platform owner keeps the demo (to show FIE to prospects)', ownerDemo.ok && ownerRole.data === 'owner', `${ownerDemo.code} ${ownerRole.code}`);
   const dupName = await api({ action: 'register', companyName: `iso  LETTINGS a ${tag}.`, ceoName: 'Copy Cat', email: `copy-${tag}@example.com` });
   requestEmails.push(`copy-${tag}@example.com`);
   const dupList = await rpc(D.token, 'admin_list_requests');
@@ -414,7 +431,7 @@ async function main() {
   check('the platform owner sees company counts', dov.ok && rowA?.counts?.tenants === 1 && rowA?.counts?.units === 2, dov.code);
   check('the overview contains no company records', dov.ok && !JSON.stringify(dov.data).includes('SECRET-A'));
   const dSec = await select(D.token, 'workspace_sections', 'select=company_id');
-  check('the platform owner cannot read company records directly', dSec.ok && dSec.data.length === 0);
+  check('the platform owner cannot read company records directly (only their own demo)', dSec.ok && dSec.data.every((r) => r.company_id === ownerDemoId) && !dSec.data.some((r) => r.company_id === coA));
   const bn = await rpc(D.token, 'admin_backup_now', { p_company: coA });
   check('the platform owner can take a backup', bn.ok, bn.code);
   w = (await rpc(A.token, 'load_workspace', { p_company: coA })).data;

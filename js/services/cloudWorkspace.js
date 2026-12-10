@@ -66,7 +66,14 @@ export const syncStatus = () => ({ status: persistence.status, error: persistenc
 /* ---------------------------------------------------------------------- */
 
 export async function loadContext() {
-  state.context = await sb.rpc('my_context');
+  const ctx = await sb.rpc('my_context');
+  // Once someone belongs to a real company, the demo is closed to them (the
+  // database refuses it too: migration 0005). The platform owner keeps it.
+  if (ctx && !ctx.isAdmin && (ctx.companies || []).some((c) => !c.isDemo)) {
+    ctx.companies = ctx.companies.filter((c) => !c.isDemo);
+    ctx.canCreateCompany = false;
+  }
+  state.context = ctx;
   return state.context;
 }
 export const context = () => state.context;
@@ -119,6 +126,7 @@ const ERRORS = {
   not_an_email_member: 'This person signs in with a PIN. Make them a new setup code instead.',
   link_failed: 'The reset link couldn’t be made. Try again in a few minutes.',
   link_not_found: 'This setup link is no longer valid. Ask your manager for a new one.',
+  demo_closed: 'The demo isn’t available once you belong to a company.',
   email_invites_off: 'Email invitations can’t reach people yet (FIE’s email isn’t set up). Choose “Company name, their name and a PIN” for now: you’ll get a setup link and QR code to give them.',
   cannot_remove_self: 'You can’t remove yourself from the company.',
   already_decided: 'This request was already approved or rejected.',

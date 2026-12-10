@@ -210,6 +210,7 @@ function mock(method, url, headers, raw) {
     }
     if (fn === 'create_company') {
       if (!body.p_is_demo && !state.admins.has(me.id)) return fail(400, 'registration_required');
+      if (body.p_is_demo && !state.admins.has(me.id) && state.members.some((m) => m.user_id === me.id && !state.companies.find((c) => c.id === m.company_id)?.is_demo)) return fail(400, 'demo_closed');
       if (!(state.access.has(me.email) || state.admins.has(me.id) || isCeo)) return fail(400, 'not_on_pilot');
       const id = uuid();
       state.companies.push({ id, name: body.p_name, city: body.p_city, currency: body.p_currency, is_demo: body.p_is_demo, status: 'active', created_by: me.id });
@@ -513,20 +514,19 @@ await step('conflict banner', async () => {
   await reloadApp();
 });
 
-await step('demo company', async () => {
-  await menuItem('add-demo');
-  await sleep(500);
-  await until(`document.querySelector('#view h1') && document.documentElement.innerText.includes('Sankofa')`, 'demo company open', 20000);
-  const demo = state.companies.find((c) => c.is_demo);
-  const data = demo ? JSON.stringify(docOf(demo.id)) : '{}';
-  check('the demo company is created separately with sample GHS data', demo && data.includes('Cantonments Court') && !data.includes('Osu Court') && !data.includes('"USD"'), `demo ${!!demo}`);
-  const real = JSON.stringify(docOf(state.companies[0].id));
-  check('the real company gained no sample records', !real.includes('Cantonments Court'));
-  check('the demo company is clearly labelled', /demo/i.test(await text('.sidebar')) || /demo/i.test(await text('#topbar')));
-  await shot('06-demo-company');
-  await send('Page.navigate', { url: `${BASE}#/settings` });
-  await until(`document.querySelector('#settings-data')`, 'settings');
-  check('a demo company offers a reset', await ev(`!!document.querySelector('[data-action=reset-data]')`));
+await step('no demo once you have a company', async () => {
+  // A demo Ama made before her company was approved: closed to her now.
+  const oldDemo = uuid();
+  state.companies.push({ id: oldDemo, name: 'Sankofa Homes (Demo)', city: 'Accra', currency: 'GHS', is_demo: true, status: 'active', created_by: state.users[0].id });
+  state.members.push({ company_id: oldDemo, user_id: state.users[0].id, email: state.users[0].email, role: 'owner', authority: 'ceo', sign_in: 'email', status: 'active' });
+  await reloadApp();
+  await click('[data-action=profile]');
+  await until(`document.querySelector('.popover')`, 'profile menu');
+  const menu = await ev(`document.querySelector('.popover')?.innerText || ''`);
+  check('a CEO with a company is offered no demo, and an earlier demo is not listed', !(await ev(`!!document.querySelector('[data-profile-action=add-demo]')`)) && !/Sankofa/.test(menu) && !/Sankofa/.test(await text('.sidebar')), menu.slice(0, 200));
+  await click('[data-action=profile]');
+  state.members = state.members.filter((m) => m.company_id !== oldDemo);
+  state.companies = state.companies.filter((c) => c.id !== oldDemo);
 });
 
 await step('pilot admin', async () => {
@@ -615,6 +615,17 @@ await step('demo first, then request my own company', async () => {
   await shot('11-request-or-demo');
   await click('[data-demo]');
   await until(`window.__fieBooted && document.querySelector('#view h1') && /Sankofa/.test(document.documentElement.innerText)`, 'demo company open', 25000);
+  await sleep(500);
+  const demo = state.companies.find((c) => c.is_demo);
+  const data = demo ? JSON.stringify(docOf(demo.id)) : '{}';
+  check('the demo company is created separately with sample GHS data', demo && data.includes('Cantonments Court') && !data.includes('Osu Court') && !data.includes('"USD"'), `demo ${!!demo}`);
+  check('the real companies gained no sample records', !JSON.stringify(docOf(state.companies[0].id)).includes('Cantonments Court'));
+  check('the demo company is clearly labelled', /demo/i.test(await text('.sidebar')) || /demo/i.test(await text('#topbar')) || /demo/i.test(await text('.demo-strip')));
+  await shot('06-demo-company');
+  await send('Page.navigate', { url: `${BASE}#/settings` });
+  await until(`document.querySelector('#settings-data')`, 'settings');
+  check('a demo company offers a reset', await ev(`!!document.querySelector('[data-action=reset-data]')`));
+  await send('Page.navigate', { url: `${BASE}#/` });
   await sleep(500);
   await menuItem('create-company');
   await until(`document.querySelector('#company-form')`, 'company form');
