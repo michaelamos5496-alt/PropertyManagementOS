@@ -13,7 +13,7 @@
 
 import { db, byId, latency, clone, newId, commit, saveQuietly } from './demoDatabase.js';
 import { ValidationError } from './errors.js';
-import { ROLES, MODULES, LEVELS, LEVEL_LABELS, TEAM_GROUPS } from '../data/team.js';
+import { ROLES, MODULES, LEVELS, LEVEL_LABELS, TEAM_GROUPS, AUTHORITIES, authorityOf, grantable } from '../data/team.js';
 import { actor, actorName, accessOf, assertCan, can } from './access.js';
 
 const fail = (message, field) => { throw new ValidationError(message, field); };
@@ -29,8 +29,13 @@ function describeMember(m) {
   const properties = m.scope === 'assigned'
     ? m.propertyIds.map((id) => byId(db.properties, id)).filter(Boolean).map((p) => ({ id: p.id, name: p.name, area: p.area, archived: Boolean(p.archivedAt) }))
     : [];
+  const authority = authorityOf(m);
   return {
     ...m,
+    authority,
+    authorityLabel: AUTHORITIES[authority].label,
+    authorityBlurb: AUTHORITIES[authority].blurb,
+    signIn: m.signIn || 'email',
     roleLabel: role.label,
     roleBlurb: role.blurb,
     groupLabel: TEAM_GROUPS[m.group] || TEAM_GROUPS.other,
@@ -51,8 +56,17 @@ export async function listRoles() {
     modules: MODULES,
     levels: LEVEL_LABELS,
     roles: Object.entries(ROLES).map(([id, r]) => ({ id, ...r })),
+    authorities: Object.entries(AUTHORITIES).map(([id, a]) => ({ id, ...a })),
     groups: TEAM_GROUPS,
   });
+}
+
+/** What the signed-in person may give `member` (or a new person): { authorities, roles }. */
+export async function grantableFor(memberId = null) {
+  await latency(5);
+  const me = actor();
+  if (!me) return { authorities: Object.keys(AUTHORITIES), roles: Object.keys(ROLES) };
+  return clone(grantable(me, memberId ? byId(db.team || [], memberId) : null));
 }
 
 export async function listTeam(orgId, { query = '', status = 'all' } = {}) {
@@ -88,25 +102,42 @@ export async function getCurrentMember() {
 function memberFields(orgId, input, existing) {
   const name = text(input.name, 80);
   if (name.length < 2) fail('Enter the person’s full name.', 'name');
-  const email = text(input.email, 120).toLowerCase();
-  if (!EMAIL.test(email)) fail('Enter a valid email address. It is the person’s sign-in.', 'email');
-  const clash = (db.team || []).find((m) => m.email.toLowerCase() === email && m.id !== existing?.id);
-  if (clash) fail(`${clash.name} already signs in with this email.`, 'email');
+  const signIn = existing ? (existing.signIn || 'email') : (input.signIn === 'pin' ? 'pin' : 'email');
+  const email = text(input.email ?? existing?.email, 120).toLowerCase();
+  if (signIn === 'email' || email) {
+    if (!EMAIL.test(email)) fail('Enter a valid email address. It is the person’s sign-in.', 'email');
+    const clash = (db.team || []).find((m) => m.email && m.email.toLowerCase() === email && m.id !== existing?.id);
+    if (clash) fail(`${clash.name} already signs in with this email.`, 'email');
+  }
   const phone = text(input.phone, 30).replace(/[\s-]/g, '');
   if (phone && !PHONE.test(phone)) fail('Enter a valid phone number, e.g. 024 123 4567.', 'phone');
-  const role = String(input.role || '');
-  if (!ROLES[role]) fail('Choose a role.', 'role');
+  // Authority (who they may manage) and job role (what they may use). A CEO
+  // always has the Owner role, and only a CEO does.
+  const authority = AUTHORITIES[input.authority] ? input.authority : authorityOf(existing || { role: input.role });
+  let role = String(input.role || '');
+  if (authority === 'ceo') role = 'owner';
+  else if (role === 'owner') role = 'manager';
+  if (!ROLES[role]) fail('Choose a job role.', 'role');
+  const me = actor();
+  if (me) {
+    const allowed = grantable(me, existing);
+    const changedAuthority = !existing || authority !== authorityOf(existing);
+    const changedRole = !existing || role !== existing.role;
+    if (changedAuthority && !allowed.authorities.includes(authority)) fail('You can only add or change people below your own level.', 'authority');
+    if (changedRole && authority !== 'ceo' && !allowed.roles.includes(role)) fail('You can only give a job role with no more access than your own.', 'role');
+  }
   const scope = input.scope === 'assigned' ? 'assigned' : 'all';
   const known = new Set(db.properties.filter((p) => p.organisationId === orgId).map((p) => p.id));
   const propertyIds = scope === 'assigned' ? [...new Set([].concat(input.propertyIds || []))].filter((id) => known.has(id)) : [];
   if (scope === 'assigned' && !propertyIds.length) fail('Choose at least one property this person is in charge of, or give them all properties.', 'propertyIds');
   if (['owner', 'manager'].includes(role) && scope === 'assigned') fail('Owners and portfolio managers always see every property.', 'scope');
   const group = TEAM_GROUPS[input.group] ? input.group : 'other';
-  return { name, email, phone, role, scope, propertyIds, group, jobTitle: text(input.jobTitle, 80) || ROLES[role].label };
+  return { name, email, phone, role, authority, signIn, scope, propertyIds, group, jobTitle: text(input.jobTitle, 80) || ROLES[role].label };
 }
 
 const describeChange = (before, after) => {
   const notes = [];
+  if (authorityOf(before) !== authorityOf(after)) notes.push(`level ${AUTHORITIES[authorityOf(before)].label} → ${AUTHORITIES[authorityOf(after)].label}`);
   if (before.role !== after.role) notes.push(`role ${ROLES[before.role]?.label} → ${ROLES[after.role]?.label}`);
   if (before.scope !== after.scope || before.propertyIds.join() !== after.propertyIds.join()) {
     notes.push(after.scope === 'all' ? 'clearance: all properties' : `clearance: ${after.propertyIds.length} ${after.propertyIds.length === 1 ? 'property' : 'properties'}`);
@@ -136,7 +167,7 @@ export async function createMember(orgId, input) {
     createdBy: actorName(),
     lastSignInAt: null,
   };
-  note(member, `Account created as ${ROLES[member.role].label}`);
+  note(member, `Account created: ${AUTHORITIES[member.authority].label}, ${ROLES[member.role].label}${member.signIn === 'pin' ? ', signs in with a PIN' : ''}`);
   db.team.push(member);
   commit({ type: 'team:created', id: member.id });
   return clone(describeMember(member));
@@ -153,6 +184,9 @@ export async function updateMember(id, input) {
   // Someone must always be able to manage the team.
   if (managesTeam(before) && !managesTeam(after) && !teamOf(m.organisationId).some((x) => x.id !== m.id && managesTeam(x))) {
     fail('At least one active owner or portfolio manager must remain.', 'role');
+  }
+  if (m.id === actor()?.id && (authorityOf(before) !== authorityOf(after) || before.role !== after.role)) {
+    fail('You can’t change your own level or role. Ask a CEO.', 'authority');
   }
   if (m.id === actor()?.id && managesTeam(before) && !managesTeam(after)) {
     fail('You can’t remove your own team access. Ask another owner to change your role.', 'role');

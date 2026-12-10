@@ -184,3 +184,21 @@ html[data-signed-out] .skip-link { display: none; }
   .onboard-steps { font-size: 13px; gap: 4px; }
   .signin__card--wide { max-width: 100%; }
 }
+
+/* Team sign-in: company → your name → PIN; registration request. */
+.signin__alt { margin: 0; text-align: center; }
+.signin__people { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: min(52vh, 420px); overflow-y: auto; }
+.signin__people li[hidden] { display: none; }
+.signin__person { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius-md, 12px); border: 1px solid var(--color-line, rgba(0,0,0,.08)); background: var(--color-surface, #fff); text-align: left; font-size: 16px; color: var(--color-ink); cursor: pointer; }
+.signin__person:hover, .signin__person:focus-visible { border-color: var(--color-accent, #3F5E4A); }
+.signin__person svg { margin-left: auto; color: var(--color-ink-3); flex: none; }
+.signin__avatar { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 600; color: #fff; background: linear-gradient(145deg, #7E9C8A, #3F5E4A); }
+.signin__person-name { min-width: 0; overflow-wrap: anywhere; }
+.signin__person-tag { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, #C9A27A 22%, transparent); color: #7a5634; }
+.signin__empty { margin: 0; }
+.signin__pin { letter-spacing: 0.5em; font-size: 22px !important; text-align: center; font-variant-numeric: tabular-nums; }
+.signin__code { letter-spacing: 0.18em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.signin__check { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm, 14px); }
+.signin__trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.signin__done { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: linear-gradient(145deg, #7E9C8A, #3F5E4A); }
+.signin textarea.input { min-height: 84px; padding-top: 10px; resize: vertical; font-size: 16px; }

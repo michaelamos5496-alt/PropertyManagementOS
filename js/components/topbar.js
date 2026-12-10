@@ -137,7 +137,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
         ${avatar(session.user.name, { size: 'lg', photo: session.user.photo })}
         <div style="min-width:0">
           <div class="popover__title">${session.user.name}</div>
-          <div class="meta truncate">${session.user.email}</div>
+          <div class="meta truncate">${session.user.email || session.user.jobTitle || ''}</div>
           ${session.user.roleLabel ? html`<div class="meta truncate">${session.user.roleLabel}${session.user.scope === 'assigned' ? ` · ${session.user.propertyIds.length} ${session.user.propertyIds.length === 1 ? 'property' : 'properties'}` : ' · All properties'}</div>` : ''}
         </div>
       </div>

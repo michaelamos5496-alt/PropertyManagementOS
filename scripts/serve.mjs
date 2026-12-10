@@ -13,6 +13,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { envScript, loadLocalEnv } from './build.mjs';
 import inviteHandler from '../api/invite.js';
+import accessHandler from '../api/access.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PORT = Number(process.env.PORT) || 4310;
@@ -56,9 +57,9 @@ const server = createServer(async (req, res) => {
 
     // The server-side invite function (as Vercel runs api/invite.js). It
     // reads SUPABASE_SERVICE_ROLE_KEY from .env.local, never sent to a page.
-    if (pathname === '/api/invite') {
+    if (pathname === '/api/invite' || pathname === '/api/access') {
       Object.assign(process.env, { ...(await loadLocalEnv()), ...process.env });
-      await inviteHandler(req, res);
+      await (pathname === '/api/invite' ? inviteHandler : accessHandler)(req, res);
       return;
     }
 

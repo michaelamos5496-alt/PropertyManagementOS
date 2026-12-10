@@ -11,7 +11,7 @@
  *   demoWorkspace()   the fictional GHS demo company, for exploring FIE
  */
 
-import { ROLES } from './team.js';
+import { ROLES, AUTHORITIES, defaultAuthority } from './team.js';
 import { generateDemoDatabase } from './generate.js';
 import { demoDataset } from './demoCompany.js';
 import { ymd } from '../utils/dates.js';
@@ -28,7 +28,7 @@ const AVATARS = [
 ];
 
 /** A team member record for a person who signs in with Supabase. */
-export function memberRecord({ userId, email, name, role, status = 'active', propertyIds = [] }, organisationId, now = new Date()) {
+export function memberRecord({ userId, email, name, role, authority, status = 'active', propertyIds = [], signIn = 'email', department = '', phone = '' }, organisationId, now = new Date()) {
   const r = ROLES[role] ? role : 'owner';
   return {
     id: `mem-${userId}`,
@@ -36,14 +36,17 @@ export function memberRecord({ userId, email, name, role, status = 'active', pro
     organisationId,
     name: name || String(email || '').split('@')[0] || 'Member',
     email: String(email || '').toLowerCase(),
-    jobTitle: ROLES[r].label,
+    authority: AUTHORITIES[authority] ? authority : defaultAuthority(r),
+    signIn,
+    department: department || '',
+    jobTitle: department || ROLES[r].label,
     group: r === 'owner' || r === 'manager' ? 'leadership' : r.startsWith('facilit') ? 'facilities' : 'administration',
     role: r,
     scope: ROLES[r].scope,
     propertyIds: [...propertyIds],
     status,
     photo: null,
-    phone: '',
+    phone: phone || '',
     demoAccount: false,
     source: 'pilot',
     createdAt: now.toISOString(),

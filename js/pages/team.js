@@ -32,13 +32,13 @@ export default async function teamPage(ctx) {
           <span class="member-row__name">${m.name}${m.isYou ? html` <span class="meta">(you)</span>` : ''}</span>
           <span class="member-row__sub">${m.jobTitle}</span>
         </span>
-        <span class="member-row__role">${badge(m.roleLabel, ['owner', 'manager'].includes(m.role) ? 'accent' : '')}</span>
+        <span class="member-row__role">${badge(m.authorityLabel, ['ceo', 'administrator'].includes(m.authority) ? 'accent' : '')} <span class="meta">${m.roleLabel}</span></span>
         <span class="member-row__scope">
           ${icon(m.scope === 'assigned' ? 'pin' : 'building', 14)}
           <span>${m.scope === 'assigned' && m.properties.length ? m.properties.map((p) => p.name).join(', ') : m.clearanceLabel}</span>
         </span>
         <span class="member-row__end">
-          ${m.status === 'suspended' ? badge('Suspended', 'danger') : html`<span class="meta">${m.lastSignInAt ? `Signed in ${timeAgo(m.lastSignInAt)}` : 'Not signed in yet'}</span>`}
+          ${m.status === 'suspended' ? badge('Suspended', 'danger') : m.locked ? badge('Locked', 'danger') : m.signIn === 'pin' && repo.isCloud && !m.pinSet ? badge('PIN not set', 'warning') : html`<span class="meta">${m.lastSignInAt ? `Signed in ${timeAgo(m.lastSignInAt)}` : 'Not signed in yet'}</span>`}
           ${icon('chevronRight', 16)}
         </span>
       </a>
@@ -78,7 +78,7 @@ export default async function teamPage(ctx) {
 
       <div class="summary-row" data-swipe="tiles" data-swipe-label="Team summary">
         <div class="card stat-tile"><div class="stat-tile__label">Active accounts</div><div class="stat-tile__value figure num">${number(active.length)}</div><div class="stat-tile__note">${number(team.length - active.length)} suspended</div></div>
-        <div class="card stat-tile"><div class="stat-tile__label">Full access</div><div class="stat-tile__value figure num">${number(active.filter((m) => ['owner', 'manager'].includes(m.role)).length)}</div><div class="stat-tile__note">owners &amp; portfolio managers</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">Manage people</div><div class="stat-tile__value figure num">${number(active.filter((m) => ['ceo', 'administrator', 'assistant'].includes(m.authority)).length)}</div><div class="stat-tile__note">CEOs, administrators &amp; assistants</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">Property-limited</div><div class="stat-tile__value figure num">${number(scoped.length)}</div><div class="stat-tile__note">see only their properties</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">Have signed in</div><div class="stat-tile__value figure num">${number(signedIn.length)}</div><div class="stat-tile__note">in this browser</div></div>
       </div>
@@ -97,10 +97,29 @@ export default async function teamPage(ctx) {
 
       <div class="stack gap-4" data-results>${results()}</div>
 
+      <section class="section" aria-labelledby="levels-title">
+        <div class="section__head">
+          <div>
+            <h2 class="section__title" id="levels-title">Levels</h2>
+            <p class="section__sub">Who can add and manage people. Each person also has a job role, below, for what they can use.</p>
+          </div>
+        </div>
+        <div class="role-grid" data-swipe data-swipe-label="Levels">
+          ${catalog.authorities.map((a) => html`
+            <article class="card role-summary">
+              <div class="role-summary__head">
+                <h3 class="card__title">${a.label}</h3>
+                <span class="meta">${pluralize(active.filter((m) => m.authority === a.id).length, 'person', 'people')}</span>
+              </div>
+              <p class="muted role-summary__blurb">${a.blurb}</p>
+            </article>`)}
+        </div>
+      </section>
+
       <section class="section" aria-labelledby="roles-title">
         <div class="section__head">
           <div>
-            <h2 class="section__title" id="roles-title">Roles</h2>
+            <h2 class="section__title" id="roles-title">Job roles</h2>
             <p class="section__sub">What each role can open and change. “View only” means they can look but not change anything.</p>
           </div>
         </div>
@@ -118,7 +137,7 @@ export default async function teamPage(ctx) {
         </div>
       </section>
 
-      <div class="notice" style="margin-top:var(--space-5)">${icon('shield', 16)}<span>${repo.isCloud ? 'Only people listed here can open this company’s workspace; FIE’s server checks every sign-in and save. Adding someone sends them an email invitation. A role decides what each person can change; clearance decides which properties they see.' : 'Demonstration: accounts and access rules live in this browser, so they shape what each person sees but are not security. With Supabase each person gets an email invitation and the database enforces their role and properties (Row Level Security).'}</span></div>`,
+      <div class="notice" style="margin-top:var(--space-5)">${icon('shield', 16)}<span>${repo.isCloud ? 'Only people listed here can open this company’s workspace; FIE’s server checks every sign-in and save. Staff sign in with the company’s name, their name and their own PIN; others by email. A level decides who someone can manage, a job role what they can change, and clearance which properties they see.' : 'Demonstration: accounts and access rules live in this browser, so they shape what each person sees but are not security. With Supabase each person gets an email invitation and the database enforces their role and properties (Row Level Security).'}</span></div>`,
     mount(root) {
       const cleanup = createCleanup();
       const out = $('[data-results]', root);

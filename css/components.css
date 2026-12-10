@@ -1213,3 +1213,10 @@ textarea.input { height: auto; min-height: 88px; padding: var(--space-3); resize
   .demo-strip { flex-wrap: wrap; }
   .demo-strip .btn { margin-left: 42px; }
 }
+
+/* Setup code for someone who signs in with a PIN (shown once). */
+.setup-code { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px 18px; border-radius: var(--radius-lg, 14px); background: color-mix(in srgb, var(--color-accent, #3F5E4A) 8%, transparent); margin-bottom: var(--space-4); }
+.setup-code__value { margin: 0; font-size: clamp(26px, 7vw, 34px); font-weight: 600; letter-spacing: 0.14em; color: var(--color-ink); }
+.setup-steps { margin: 0 0 var(--space-3); padding-left: 1.2em; display: grid; gap: 6px; }
+.role-cards--levels { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+.form-section[hidden], [data-role-section][hidden] { display: none; }

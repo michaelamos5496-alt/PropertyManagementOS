@@ -4,8 +4,10 @@
  * never in the browser or on Vercel).
  *
  *   node scripts/backup.mjs export
- *       Saves every company, member, workspace, feedback item and the pilot
- *       access list to backups/fie-<project>-<date>.json (git-ignored).
+ *       Saves every company, member, workspace (by section, since migration
+ *       0003), registration request, administrative audit entry, feedback item
+ *       and the pilot access list to backups/fie-<project>-<date>.json
+ *       (git-ignored).
  *
  *   node scripts/backup.mjs import <file> <companyId>
  *       Puts that company's data from an export back INTO THE DATABASE AS A
@@ -41,9 +43,13 @@ async function rest(path, { method = 'GET', body } = {}) {
 const [command, file, companyId] = process.argv.slice(2);
 
 if (command === 'export') {
-  const tables = ['companies', 'company_members', 'company_invites', 'workspaces', 'feedback', 'pilot_access', 'fie_migrations'];
+  const migrations = (await rest('fie_migrations?select=name')).map((m) => m.name);
+  const sectioned = migrations.includes('0003_access_and_sections');
+  const tables = ['companies', 'company_members', 'company_invites', 'workspaces', 'feedback', 'pilot_access', 'fie_migrations',
+    ...(sectioned ? ['workspace_sections', 'registration_requests', 'admin_audit'] : [])];
   const out = { exportedAt: new Date().toISOString(), project: URL_, tables: {} };
-  for (const t of tables) out.tables[t] = await rest(`${t}?select=*`);
+  // Before 0003 the records are in workspaces.data; after it, in workspace_sections.
+  for (const t of tables) out.tables[t] = await rest(`${t}?select=${t === 'workspaces' && sectioned ? 'company_id,version,updated_at' : '*'}`);
   const project = new URL(URL_).hostname.split('.')[0];
   const stamp = out.exportedAt.replace(/[:.]/g, '-').slice(0, 19);
   await mkdir(join(ROOT, 'backups'), { recursive: true });
@@ -58,13 +64,19 @@ if (command === 'export') {
   console.log('Keep this file somewhere safe and private: it contains tenants’ personal data.');
 } else if (command === 'import' && file && companyId) {
   const data = JSON.parse(await readFile(resolve(file), 'utf8'));
-  const ws = data.tables?.workspaces?.find((w) => w.company_id === companyId);
-  if (!ws) { console.error(`No workspace for company ${companyId} in ${file}.`); process.exit(1); }
+  // Rebuild the whole workspace from its sections (exports after 0003), or
+  // take it as it was saved (older exports).
+  const sections = (data.tables?.workspace_sections || []).filter((r) => r.company_id === companyId);
+  const row = data.tables?.workspaces?.find((w) => w.company_id === companyId);
+  const ws = sections.length
+    ? { version: row?.version ?? 0, data: Object.assign({}, ...sections.map((r) => r.data)) }
+    : row;
+  if (!ws?.data) { console.error(`No workspace for company ${companyId} in ${file}.`); process.exit(1); }
   const exists = await rest(`companies?select=id,name&id=eq.${companyId}`);
   if (!exists.length) { console.error(`Company ${companyId} does not exist in ${URL_}. Restore points can only be added to an existing company.`); process.exit(1); }
   if (ws.data?.organisations?.[0]?.id !== companyId) { console.error('That workspace does not belong to this company. Stopped.'); process.exit(1); }
-  const [row] = await rest('workspace_backups', { method: 'POST', body: { company_id: companyId, version: ws.version, data: ws.data, reason: 'imported' } });
-  console.log(`Added restore point ${row.id} for ${exists[0].name} (version ${ws.version}, exported ${data.exportedAt}).`);
+  const [point] = await rest('workspace_backups', { method: 'POST', body: { company_id: companyId, version: ws.version, data: ws.data, reason: 'imported' } });
+  console.log(`Added restore point ${point.id} for ${exists[0].name} (version ${ws.version}, exported ${data.exportedAt}).`);
   console.log('Open Pilot administration → Companies → Backups to restore it.');
 } else {
   console.log('Usage:\n  node scripts/backup.mjs export\n  node scripts/backup.mjs import <file> <companyId>');

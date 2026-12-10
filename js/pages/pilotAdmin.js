@@ -16,18 +16,19 @@ import { toast } from '../components/toast.js';
 import { openModal, confirmDialog } from '../components/modal.js';
 import { field, setBusy, applyServerError, formErrorBanner } from '../components/formKit.js';
 
-const TABS = { companies: 'Companies', access: 'Pilot access', feedback: 'Feedback', errors: 'Errors' };
+const TABS = { requests: 'Requests', companies: 'Companies', access: 'Pilot access', feedback: 'Feedback', errors: 'Errors' };
 const FEEDBACK_STATUS = { new: ['New', 'warning'], reviewing: ['Reviewing', ''], planned: ['Planned', 'accent'], fixed: ['Fixed', 'success'], closed: ['Closed', ''] };
 
 export default async function pilotAdminPage(ctx) {
   const admin = repo.pilotAdmin;
-  let tab = TABS[ctx.query.tab] ? ctx.query.tab : 'companies';
   let overview = await admin.overview();
+  let tab = TABS[ctx.query.tab] ? ctx.query.tab : (overview.pendingRequests ? 'requests' : 'companies');
+  let requests = null;
   let feedback = null;
   let events = null;
 
   const memberEmail = (userId) => {
-    for (const c of overview.companies) { const m = c.members.find((x) => x.userId === userId); if (m) return m.email; }
+    for (const c of overview.companies) { const m = c.members.find((x) => x.userId === userId); if (m) return m.name || m.email || 'Team member'; }
     return 'Unknown';
   };
 
@@ -53,10 +54,10 @@ export default async function pilotAdminPage(ctx) {
         </dl>
         <div class="table-wrap table-wrap--flat">
           <table class="table table--compact">
-            <thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th scope="col">Person</th><th scope="col">Level · role</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
             <tbody>${c.members.map((m) => html`
               <tr>
-                <td>${m.email}</td><td>${m.role}</td>
+                <td>${m.name || m.email || 'Team member'}<span class="table__sub">${m.signIn === 'pin' ? 'PIN sign-in' : m.email || ''}</span></td><td>${m.authority || ''} · ${m.role}</td>
                 <td>${m.status === 'active' ? badge('Active', 'success') : badge('Suspended', 'danger')}</td>
                 <td><button class="btn btn--ghost btn--sm" type="button" data-act="member-status" data-id="${c.id}" data-user="${m.userId}" data-to="${m.status === 'active' ? 'suspended' : 'active'}">${m.status === 'active' ? 'Suspend' : 'Reactivate'}</button></td>
               </tr>`)}
@@ -65,6 +66,41 @@ export default async function pilotAdminPage(ctx) {
           </table>
         </div>
       </article>`);
+  };
+
+  const requestsView = () => {
+    if (!requests) return html`<div class="card"><p class="meta">Loading requests…</p></div>`;
+    const pending = requests.filter((r) => r.status === 'pending');
+    const decided = requests.filter((r) => r.status !== 'pending');
+    return html`
+      ${pending.length ? pending.map((r) => html`
+        <article class="card" data-request="${r.id}">
+          ${cardHead(html`${r.company_name} ${badge('Waiting', 'warning')}`, html`
+            <button class="btn btn--ghost btn--sm" type="button" data-act="reject" data-id="${r.id}">Reject</button>
+            <button class="btn btn--primary btn--sm" type="button" data-act="approve" data-id="${r.id}">${icon('check', 14)} Approve</button>`)}
+          <dl class="kv admin-counts">
+            <dt>CEO</dt><dd>${r.ceo_name}</dd>
+            <dt>Email</dt><dd>${r.email}</dd>
+            <dt>Phone</dt><dd class="num">${r.phone || '—'}</dd>
+            <dt>City</dt><dd>${r.city || '—'}</dd>
+            <dt>Currency</dt><dd>${r.currency}</dd>
+            <dt>Properties</dt><dd>${r.properties_estimate || '—'}</dd>
+            <dt>Asked</dt><dd>${timeAgo(r.created_at)}</dd>
+          </dl>
+          ${r.message ? html`<p style="white-space:pre-wrap">${r.message}</p>` : ''}
+        </article>`) : html`<div class="card">${emptyState({ iconName: 'check', title: 'No requests waiting', text: 'Companies that ask to join FIE appear here. You also get an email when one arrives (if email is set up).' })}</div>`}
+      ${decided.length ? html`
+        <article class="card card--flush">
+          ${cardHead('Decided')}
+          <div class="table-wrap table-wrap--flat"><table class="table table--compact">
+            <thead><tr><th scope="col">Company</th><th scope="col">CEO</th><th scope="col">Decision</th><th scope="col">When</th></tr></thead>
+            <tbody>${decided.map((r) => html`<tr>
+              <td>${r.company_name}</td><td>${r.ceo_name}<span class="table__sub">${r.email}</span></td>
+              <td>${r.status === 'approved' ? badge('Approved', 'success') : badge('Rejected', 'danger')}${r.decision_note ? html`<span class="table__sub">${r.decision_note}</span>` : ''}</td>
+              <td class="num nowrap">${r.reviewed_at ? date(r.reviewed_at) : ''}</td>
+            </tr>`)}</tbody>
+          </table></div>
+        </article>` : ''}`;
   };
 
   const accessView = () => html`
@@ -127,10 +163,10 @@ export default async function pilotAdminPage(ctx) {
 
   const body = () => html`
     <div class="segmented" role="group" aria-label="Pilot administration" style="margin-bottom:var(--space-4);max-width:100%;overflow-x:auto">
-      ${Object.entries(TABS).map(([id, label]) => html`<button class="segmented__option" type="button" aria-pressed="${id === tab}" data-tab="${id}">${label}</button>`)}
+      ${Object.entries(TABS).map(([id, label]) => html`<button class="segmented__option" type="button" aria-pressed="${id === tab}" data-tab="${id}">${label}${id === 'requests' && overview.pendingRequests ? html` <span class="badge badge--warning">${overview.pendingRequests}</span>` : ''}</button>`)}
     </div>
     <div class="stack" style="display:grid;gap:var(--space-4)">
-      ${tab === 'companies' ? companiesView() : tab === 'access' ? accessView() : tab === 'feedback' ? feedbackView() : errorsView()}
+      ${tab === 'requests' ? requestsView() : tab === 'companies' ? companiesView() : tab === 'access' ? accessView() : tab === 'feedback' ? feedbackView() : errorsView()}
     </div>`;
 
   const real = overview.companies.filter((c) => !c.isDemo);
@@ -139,7 +175,7 @@ export default async function pilotAdminPage(ctx) {
     breadcrumbs: [{ label: 'Overview', href: '#/' }, { label: 'Pilot administration' }],
     html: html`
       <div class="page-head"><div>
-        <p class="page-head__meta">${pluralize(real.length, 'company', 'companies')} · ${pluralize(overview.access.filter((a) => a.status === 'active').length, 'participant')} allowed</p>
+        <p class="page-head__meta">${pluralize(real.length, 'company', 'companies')} · ${pluralize(overview.pendingRequests || 0, 'request')} waiting</p>
         <h1 class="display">Pilot administration</h1>
       </div></div>
       <div data-admin-body>${body()}</div>`,
@@ -147,9 +183,10 @@ export default async function pilotAdminPage(ctx) {
       const cleanup = createCleanup();
       const host = $('[data-admin-body]', root);
       const render = () => mount(host, body());
-      const refresh = async () => { overview = await admin.overview(); render(); };
+      const refresh = async () => { overview = await admin.overview(); requests = tab === 'requests' ? await admin.requests() : null; render(); };
       const load = async () => {
         try {
+          if (tab === 'requests' && !requests) { requests = await admin.requests(); render(); }
           if (tab === 'feedback' && !feedback) { feedback = await admin.feedback(); render(); }
           if (tab === 'errors' && !events) { events = await admin.events(); render(); }
         } catch (e) { toast({ title: 'Couldn’t load', text: e.message, tone: 'danger' }); }
@@ -180,6 +217,8 @@ export default async function pilotAdminPage(ctx) {
           await refresh();
         }
         if (act === 'invite') openInvite(refresh);
+        if (act === 'approve') openApprove(requests.find((r) => r.id === el.dataset.id), refresh);
+        if (act === 'reject') openReject(requests.find((r) => r.id === el.dataset.id), refresh);
         if (act === 'backups') openBackups(overview.companies.find((c) => c.id === el.dataset.id), refresh);
       }));
       load();
@@ -243,6 +282,73 @@ async function openBackups(company, onDone) {
       const ok = await confirmDialog({ title: 'Restore this backup?', text: `${company.name} will go back to this point. Anyone using it will be asked to reload. The current data is kept as a backup first, so this can be undone.`, confirmLabel: 'Restore', tone: 'danger' });
       if (!ok) return;
       try { await repo.pilotAdmin.restoreBackup(Number(restore.dataset.restore)); toast({ title: 'Restored', text: 'Ask the company’s users to reload.', tone: 'success' }); dialog.close(); onDone(); } catch (e) { toast({ title: 'Restore failed', text: e.message, tone: 'danger' }); }
+    }
+  });
+}
+
+/** Approve a registration request: create the company and invite its CEO. */
+function openApprove(request, onDone) {
+  if (!request) return;
+  const dialog = openModal({
+    title: `Approve ${request.company_name}?`,
+    subtitle: `FIE creates the company with ${request.ceo_name} as its CEO and emails ${request.email} a link to choose a password.`,
+    body: html`<form class="form" id="approve-form" novalidate>
+      ${formErrorBanner()}
+      ${field({ name: 'companyName', label: 'Company name', hint: 'Staff type this name to sign in. Correct it if needed (it must be unique on FIE).', control: html`<input class="input" name="companyName" maxlength="120" value="${request.company_name}" required>` })}
+    </form>`,
+    footer: html`<button class="btn btn--ghost" type="button" data-modal-close>Cancel</button><button class="btn btn--primary" type="submit" form="approve-form" data-submit>Approve and invite</button>`,
+  });
+  const form = $('#approve-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    setBusy(submit, true, 'Approve and invite');
+    try {
+      const r = await repo.pilotAdmin.approve(request.id, form.elements.companyName.value.trim());
+      dialog.close();
+      if (r.link) {
+        openModal({
+          title: 'Approved: send this link yourself',
+          subtitle: `The invitation email couldn’t be sent. Send ${request.ceo_name} this one-time link privately (it lets them choose a password).`,
+          body: html`<p class="setup-code__link" style="overflow-wrap:anywhere">${r.link}</p>`,
+          footer: html`<button class="btn btn--primary" type="button" data-modal-close>Done</button>`,
+        });
+      } else {
+        toast({ tone: 'success', title: `${form.elements.companyName.value.trim()} approved`, text: r.emailed ? `An invitation is on its way to ${request.email}.` : `${request.email} already has an FIE account: the company appears when they sign in.` });
+      }
+      onDone();
+    } catch (error) {
+      setBusy(submit, false, 'Approve and invite');
+      applyServerError(form, error);
+    }
+  });
+}
+
+/** Reject a registration request, with an optional note. */
+function openReject(request, onDone) {
+  if (!request) return;
+  const dialog = openModal({
+    title: `Reject ${request.company_name}?`,
+    subtitle: 'Nothing is created. The request stays in the list as rejected. Let them know yourself if you’d like to.',
+    body: html`<form class="form" id="reject-form" novalidate>
+      ${formErrorBanner()}
+      ${field({ name: 'note', label: 'Reason', optional: true, control: html`<input class="input" name="note" maxlength="500" placeholder="e.g. Not a property company">` })}
+    </form>`,
+    footer: html`<button class="btn btn--ghost" type="button" data-modal-close>Cancel</button><button class="btn btn--danger" type="submit" form="reject-form" data-submit>Reject</button>`,
+  });
+  const form = $('#reject-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    setBusy(submit, true, 'Reject');
+    try {
+      await repo.pilotAdmin.reject(request.id, form.elements.note.value.trim());
+      dialog.close();
+      toast({ tone: 'success', title: 'Request rejected' });
+      onDone();
+    } catch (error) {
+      setBusy(submit, false, 'Reject');
+      applyServerError(form, error);
     }
   });
 }

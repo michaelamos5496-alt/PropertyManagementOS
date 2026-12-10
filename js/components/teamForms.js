@@ -31,10 +31,17 @@ export function accessList(access, { modules, levels }) {
 
 export async function openMemberForm({ orgId, member = null, onSaved }) {
   const editing = Boolean(member);
-  const [catalog, properties] = await Promise.all([repo.listRoles(), repo.listProperties(orgId)]);
-  const m = member || { role: 'facility_officer', scope: 'assigned', propertyIds: [], group: 'facilities' };
+  const [catalog, properties, allowed] = await Promise.all([repo.listRoles(), repo.listProperties(orgId), repo.grantableFor(member?.id || null)]);
+  const m = member || { role: 'facility_officer', authority: 'member', scope: 'assigned', propertyIds: [], group: 'facilities', signIn: isCloud ? 'pin' : 'email' };
   const selected = new Set(m.propertyIds || []);
   const roleOf = (id) => catalog.roles.find((r) => r.id === id);
+  const currentAuthority = m.authority || 'member';
+  // Levels and job roles this person may give (the server checks again).
+  const authorities = catalog.authorities.filter((a) => allowed.authorities.includes(a.id) || a.id === currentAuthority);
+  const roles = catalog.roles.filter((r) => r.id !== 'owner' && (allowed.roles.includes(r.id) || r.id === m.role));
+  const canPickAuthority = (id) => allowed.authorities.includes(id) || id === currentAuthority;
+  const canPickRole = (id) => allowed.roles.includes(id) || id === m.role;
+  const pin = (editing ? m.signIn : (isCloud ? 'pin' : 'email')) === 'pin';
 
   const dialog = openModal({
     title: editing ? `Edit ${member.name}` : 'Add a team member',
@@ -53,16 +60,34 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
             ${field({ name: 'group', label: 'Team', control: html`<select class="input" name="group">${options(Object.entries(catalog.groups), m.group)}</select>` })}
           </div>`)}
 
-        ${section('Role', html`
-          <div class="role-cards" role="radiogroup" aria-label="Role">
-            ${catalog.roles.map((r) => html`
+        ${isCloud && !editing ? section('Sign-in', html`
+          <div class="scope-options" role="radiogroup" aria-label="How they sign in">
+            <label class="scope-option"><input type="radio" name="signIn" value="pin" checked><span>${icon('lock', 16)} Company name, their name and a PIN</span></label>
+            <label class="scope-option"><input type="radio" name="signIn" value="email"><span>${icon('mail', 16)} Email and password</span></label>
+          </div>`, { lede: 'Staff usually sign in with a PIN: you get a one-time setup code to give them, and they choose their own 6-digit PIN. Email suits people who also sign in to other companies.' }) : ''}
+
+        ${section('Level', html`
+          <div class="role-cards role-cards--levels" role="radiogroup" aria-label="Level">
+            ${authorities.map((a) => html`
               <label class="role-card">
-                <input type="radio" name="role" value="${r.id}" ${m.role === r.id ? 'checked' : ''}>
+                <input type="radio" name="authority" value="${a.id}" ${currentAuthority === a.id ? 'checked' : ''} ${canPickAuthority(a.id) ? '' : 'disabled'}>
+                <span class="role-card__title">${a.label}</span>
+                <span class="role-card__text">${a.blurb}</span>
+              </label>`)}
+          </div>`, { lede: 'Who they can add and manage. You can give levels below your own.' })}
+
+        <div data-role-section>
+        ${section('Job role', html`
+          <div class="role-cards" role="radiogroup" aria-label="Job role">
+            ${roles.map((r) => html`
+              <label class="role-card">
+                <input type="radio" name="role" value="${r.id}" ${m.role === r.id ? 'checked' : ''} ${canPickRole(r.id) ? '' : 'disabled'}>
                 <span class="role-card__title">${r.label}</span>
                 <span class="role-card__text">${r.blurb}</span>
               </label>`)}
           </div>
-          <div class="role-preview" data-role-preview></div>`, { lede: 'The role decides which parts of FIE they can open, and whether they can change things or only look.' })}
+          <div class="role-preview" data-role-preview></div>`, { lede: 'The job role decides which parts of FIE they can open, and whether they can change things or only look.' })}
+        </div>
 
         ${section('Clearance', html`
           ${group({
@@ -90,7 +115,7 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
             })}
           </div>`)}
 
-        <div class="notice">${icon('shield', 16)}<span>${isCloud ? 'They’ll get an email invitation to set a password. Their role and clearance apply from their first sign-in, and FIE’s server enforces them.' : 'Demonstration: the account is a record in this browser and the access rules run here. With Supabase the person gets an email invitation, and the database enforces the same role and clearance (Row Level Security).'}</span></div>
+        <div class="notice">${icon('shield', 16)}<span data-signin-note>${isCloud ? (pin ? 'You’ll see a one-time setup code to give them. Their level, job role and clearance apply from their first sign-in, and FIE’s server enforces them.' : 'They’ll get an email invitation to set a password. Their level, job role and clearance apply from their first sign-in, and FIE’s server enforces them.') : 'Demonstration: the account is a record in this browser and the access rules run here. With Supabase the person gets an email invitation, and the database enforces the same role and clearance (Row Level Security).'}</span></div>
       </form>`,
     footer: html`
       <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
@@ -103,8 +128,20 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
   const pick = $('[data-scope-pick]', form);
   const count = $('[data-pick-count]', form);
 
+  const emailField = form.querySelector('[data-email-field]') || form.elements.email?.closest('.field');
+  const roleSection = $('[data-role-section]', form);
+  const signInNote = $('[data-signin-note]', dialog.element);
   const sync = () => {
-    const role = roleOf(form.elements.role.value);
+    const usesPin = isCloud && (editing ? m.signIn === 'pin' : form.querySelector('input[name="signIn"]:checked')?.value === 'pin');
+    if (emailField) emailField.hidden = usesPin;
+    if (isCloud && signInNote && !editing) {
+      signInNote.textContent = usesPin
+        ? 'You’ll see a one-time setup code to give them. Their level, job role and clearance apply from their first sign-in, and FIE’s server enforces them.'
+        : 'They’ll get an email invitation to set a password. Their level, job role and clearance apply from their first sign-in, and FIE’s server enforces them.';
+    }
+    const ceo = form.querySelector('input[name="authority"]:checked')?.value === 'ceo';
+    roleSection.hidden = ceo;
+    const role = ceo ? roleOf('owner') : roleOf(form.elements.role.value);
     const fullRole = ['owner', 'manager'].includes(role?.id);
     // Owners and portfolio managers always see every property.
     form.querySelectorAll('input[name="scope"]').forEach((input) => { input.disabled = fullRole && input.value === 'assigned'; });
@@ -128,9 +165,10 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
   });
   sync();
 
+  const usesPinNow = () => isCloud && (editing ? m.signIn === 'pin' : form.querySelector('input[name="signIn"]:checked')?.value === 'pin');
   const validate = bindValidation(form, {
     name: (v) => (v.trim().length >= 2 ? '' : 'Enter the person’s full name.'),
-    email: (v) => (v ? rules.email(v) : 'Enter their email address. It is their sign-in.'),
+    email: (v) => (usesPinNow() ? (v ? rules.email(v) : '') : (v ? rules.email(v) : 'Enter their email address. It is their sign-in.')),
     phone: (v) => (!v || /^(\+233|0)\d{9}$|^\+\d{7,15}$/.test(v.replace(/[\s-]/g, '')) ? '' : 'Enter a valid phone number, e.g. 024 412 3456.'),
   });
 
@@ -141,8 +179,15 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
     const label = submit.textContent;
     setBusy(submit, true, label);
     try {
+      if (form.querySelector('input[name="authority"]:checked')?.value === 'ceo') data.role = 'owner';
       const saved = editing ? await repo.updateMember(member.id, data) : await repo.createMember(orgId, data);
       dialog.close();
+      const setup = !editing && repo.lastSetupCode();
+      if (setup) {
+        openSetupCodeDialog(setup);
+        onSaved?.(saved);
+        return;
+      }
       toast({
         tone: 'success',
         title: editing ? `${saved.name} updated` : repo.isCloud ? `${saved.name} added` : `${saved.name} can now sign in`,
@@ -265,4 +310,33 @@ function inviteNote(saved) {
   if (outcome?.emailed) return `An invitation email is on its way to ${saved.email}.`;
   if (outcome?.reason === 'already_registered') return `${saved.email} already has an FIE account: they can sign in now.`;
   return `Their access is saved, but no invitation email could be sent. Ask the FIE pilot team to send ${saved.email} an invitation.`;
+}
+
+/**
+ * The one-time setup code for someone who signs in with a PIN. Shown once:
+ * only a hash is kept, so it can't be looked up again (make a new one instead).
+ */
+export function openSetupCodeDialog({ name, code, expiresAt }) {
+  const company = repo.currentCompanyName?.() || 'your company';
+  const until = new Date(expiresAt);
+  const dialog = openModal({
+    title: `Setup code for ${name}`,
+    subtitle: 'Give this code to them in person or by phone. It is shown only once.',
+    body: html`
+      <div class="setup-code">
+        <p class="setup-code__value num" aria-label="Setup code ${[...code].join(' ')}">${code}</p>
+        <button class="btn btn--secondary btn--sm" type="button" data-copy>${icon('copy', 14)} Copy code</button>
+      </div>
+      <ol class="setup-steps">
+        <li>On their phone or computer, they open FIE and type <strong>${company}</strong>.</li>
+        <li>They choose their name: <strong>${name}</strong>.</li>
+        <li>They enter this code and choose their own 6-digit PIN.</li>
+      </ol>
+      <p class="meta">The code works once and expires ${until.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. If it’s lost, open their profile and make a new one. Never send PINs or codes in a group chat.</p>`,
+    footer: html`<button class="btn btn--primary" type="button" data-modal-close>Done</button>`,
+  });
+  dialog.element.querySelector('[data-copy]').addEventListener('click', async (event) => {
+    try { await navigator.clipboard.writeText(code); event.currentTarget.textContent = 'Copied'; } catch { /* the code is on screen */ }
+  });
+  return dialog;
 }

@@ -1,21 +1,29 @@
 #!/usr/bin/env node
 /**
- * Live cross-company isolation test against a real Supabase project.
+ * Live access and isolation test against a real Supabase project
+ * (migrations 0001–0003).
  *
  *   npm run test:cloud -- --dev
  *
  * Reads SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY from
- * .env.local (or the environment). The service key is used HERE ONLY, to
- * create and delete throwaway test users (…@example.com); every check below
- * is made with an ordinary user's sign-in, exactly as the browser would.
+ * .env.local (or the environment). The service key is used HERE to create and
+ * delete throwaway test users (…@example.com) and by api/access.js exactly as
+ * on the server; every check is made with an ordinary user's sign-in (or
+ * signed out), as a browser would.
+ *
+ * Covers: registration → approval; company isolation; authority levels
+ * (CEO / Administrator / Assistant / Team member); server-enforced module
+ * permissions per section and property clearance; the company → name → PIN
+ * sign-in with setup codes and lockout; internal functions not callable from
+ * a browser; backups and restore.
  *
  * Run it against the DEVELOPMENT project only. It refuses without --dev, and
  * refuses if SUPABASE_URL equals PILOT_SUPABASE_URL or PRODUCTION_SUPABASE_URL.
- *
- * Every check is reported. Exit code 1 if any fails.
+ * Exit code 1 if any check fails.
  */
 
 import { loadLocalEnv } from '../../scripts/build.mjs';
+import { createAccess } from '../../api/access.js';
 
 const env = { ...(await loadLocalEnv()), ...process.env };
 const URL_ = String(env.SUPABASE_URL || '').replace(/\/+$/, '');
@@ -30,6 +38,7 @@ for (const other of [env.PILOT_SUPABASE_URL, env.PRODUCTION_SUPABASE_URL]) {
 
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok }); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${detail && !ok ? `  (${detail})` : ''}`); };
+const section = (title) => console.log(`\n— ${title}`);
 
 async function http(path, { method = 'GET', token, key = ANON, body, headers = {} } = {}) {
   const res = await fetch(URL_ + path, {
@@ -39,7 +48,7 @@ async function http(path, { method = 'GET', token, key = ANON, body, headers = {
   });
   const text = await res.text();
   let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  return { ok: res.ok, status: res.status, data, code: data?.message || data?.code || data?.error || '' };
+  return { ok: res.ok, status: res.status, data, code: data?.message || data?.code || data?.error || '', hint: data?.hint || '' };
 }
 const admin = (path, opts = {}) => http(path, { ...opts, key: SERVICE, token: SERVICE });
 const rpc = (token, name, args = {}) => http(`/rest/v1/rpc/${name}`, { method: 'POST', token, body: args });
@@ -47,202 +56,349 @@ const select = (token, table, query = 'select=*') => http(`/rest/v1/${table}?${q
 const insert = (token, table, row) => http(`/rest/v1/${table}`, { method: 'POST', token, body: row, headers: { Prefer: 'return=minimal' } });
 const patch = (token, table, filter, row) => http(`/rest/v1/${table}?${filter}`, { method: 'PATCH', token, body: row, headers: { Prefer: 'return=representation' } });
 
+// The server endpoint, exactly as Vercel runs it, from a test network address.
+const access = createAccess({ SUPABASE_URL: URL_, SUPABASE_ANON_KEY: ANON, SUPABASE_SERVICE_ROLE_KEY: SERVICE, FIE_SITE_URL: '' });
 const tag = Math.random().toString(36).slice(2, 8);
+const ip = `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
+const api = (body, token = null) => access({ method: 'POST', headers: { 'x-forwarded-for': ip, ...(token ? { authorization: `Bearer ${token}` } : {}) }, body });
+
 const PASSWORD = `Iso-${tag}-Test-2026`;
 const people = {};
 const createdCompanies = [];
+const createdUsers = [];
+const requestEmails = [];
 
 async function makeUser(name) {
   const email = `fie-iso-${name}-${tag}@example.com`;
   const r = await admin('/auth/v1/admin/users', { method: 'POST', body: { email, password: PASSWORD, email_confirm: true } });
   if (!r.ok) throw new Error(`could not create test user ${email}: ${r.status} ${JSON.stringify(r.data)}`);
+  createdUsers.push(r.data.id);
   const s = await http('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password: PASSWORD } });
   if (!s.ok) throw new Error(`could not sign in ${email}: ${s.status}`);
   people[name] = { id: r.data.id, email, token: s.data.access_token };
   return people[name];
 }
-const workspaceFor = (companyId, extra = {}) => ({ organisations: [{ id: companyId, name: 'Test' }], properties: [], units: [], tenants: [], leases: [], payments: [], expenses: [], team: [], ...extra });
+
+const doc = (companyId, extra = {}) => ({
+  organisations: [{ id: companyId, name: 'Test' }],
+  properties: [{ id: 'p1', name: 'One' }, { id: 'p2', name: 'Two' }],
+  units: [{ id: 'u1', propertyId: 'p1', label: '1A', status: 'vacant' }, { id: 'u2', propertyId: 'p2', label: '2A', status: 'vacant' }],
+  tenants: [], leases: [], charges: [], payments: [], expenses: [], maintenance: [], team: [],
+  auditLog: [{ id: 'aud-1', action: 'seed', summary: 'first' }],
+  ...extra,
+});
+const pickSection = (data, keys) => Object.fromEntries(keys.filter((k) => k in data).map((k) => [k, data[k]]));
 
 async function main() {
   const migrated = await admin('/rest/v1/fie_migrations?select=name');
-  if (!migrated.ok || !migrated.data.some((m) => m.name === '0001_pilot_workspaces')) throw new Error('migration 0001_pilot_workspaces has not been run on this project.');
+  if (!migrated.ok || !migrated.data.some((m) => m.name === '0003_access_and_sections')) throw new Error('migration 0003_access_and_sections has not been run on this project.');
 
-  const A = await makeUser('a'); const B = await makeUser('b'); const C = await makeUser('c'); const D = await makeUser('admin');
-  await admin('/rest/v1/pilot_access', { method: 'POST', body: [{ email: A.email }, { email: B.email }], headers: { Prefer: 'return=minimal' } });
+  const A = await makeUser('ceo-a'); const B = await makeUser('ceo-b'); const C = await makeUser('outsider');
+  const D = await makeUser('admin'); const M = await makeUser('manager-a'); const S = await makeUser('assistant-a');
   await admin('/rest/v1/pilot_admins', { method: 'POST', body: { user_id: D.id }, headers: { Prefer: 'return=minimal' } });
 
-  // --- Companies ---------------------------------------------------------------
-  const ca = await rpc(A.token, 'create_company', { p_name: `Iso A ${tag}`, p_city: 'Accra', p_currency: 'GHS', p_is_demo: false, p_display_name: 'Tester A' });
-  const cb = await rpc(B.token, 'create_company', { p_name: `Iso B ${tag}`, p_city: 'Kumasi', p_currency: 'GHS', p_is_demo: false, p_display_name: 'Tester B' });
-  check('participant A can create a company', ca.ok, ca.code);
-  check('participant B can create a company', cb.ok, cb.code);
-  const coA = ca.data?.id; const coB = cb.data?.id;
+  // --------------------------------------------------------------------------
+  section('Registration and approval');
+  const regA = await api({ action: 'register', companyName: `Iso Lettings A ${tag}`, city: 'Accra', ceoName: 'Ama Ceo', email: A.email, phone: '0244123456', estimate: '1–5' });
+  const regB = await api({ action: 'register', companyName: `Iso Homes B ${tag}`, city: 'Kumasi', ceoName: 'Kofi Ceo', email: B.email });
+  requestEmails.push(A.email, B.email);
+  check('a CEO can submit a registration request (signed out)', regA.status === 200 && regB.status === 200, JSON.stringify(regA.body));
+  const regDup = await api({ action: 'register', companyName: 'Anything', ceoName: 'Ama Ceo', email: A.email });
+  check('a repeat request gets the same answer (no probing)', regDup.status === 200 && regDup.body.ok);
+  const regBot = await api({ action: 'register', companyName: 'Spam Co', ceoName: 'Bot', email: `bot-${tag}@example.com`, website: 'http://spam' });
+  const botRow = await admin(`/rest/v1/registration_requests?select=id&email=eq.bot-${tag}@example.com`);
+  check('the spam trap stores nothing', regBot.status === 200 && botRow.data.length === 0);
+  const regBad = await api({ action: 'register', companyName: 'X', ceoName: 'Y', email: 'not-an-email' });
+  check('a request with a bad email is refused', regBad.status === 400);
+  const anonReq = await select(null, 'registration_requests', 'select=id');
+  check('signed-out people cannot read registration requests', !anonReq.ok || anonReq.data.length === 0, `${anonReq.status}`);
+  const cReq = await rpc(C.token, 'admin_list_requests');
+  check('an ordinary user cannot list registration requests', !cReq.ok && cReq.code === 'no_access', cReq.code);
+  const selfCo = await rpc(C.token, 'create_company', { p_name: 'Self Service Ltd', p_is_demo: false });
+  check('nobody can activate a company without approval', !selfCo.ok && selfCo.code === 'registration_required', selfCo.code);
+
+  const list = await rpc(D.token, 'admin_list_requests');
+  const reqA = list.data?.find((r) => r.email === A.email);
+  const reqB = list.data?.find((r) => r.email === B.email);
+  check('the platform owner sees both requests', list.ok && reqA?.status === 'pending' && reqB?.status === 'pending', list.code);
+  const cApprove = await api({ action: 'approve', requestId: reqA?.id }, C.token);
+  check('an ordinary user cannot approve a request', cApprove.status === 403, JSON.stringify(cApprove.body));
+  const anonApprove = await api({ action: 'approve', requestId: reqA?.id });
+  check('approving needs a signed-in platform owner', anonApprove.status === 401);
+  const apA = await api({ action: 'approve', requestId: reqA?.id }, D.token);
+  const apB = await api({ action: 'approve', requestId: reqB?.id }, D.token);
+  check('the platform owner approves A (existing account: no email needed)', apA.status === 200 && apA.body.existingAccount, JSON.stringify(apA.body));
+  check('the platform owner approves B', apB.status === 200, JSON.stringify(apB.body));
+  const coA = apA.body.companyId; const coB = apB.body.companyId;
   createdCompanies.push(coA, coB);
-  const cc = await rpc(C.token, 'create_company', { p_name: 'Not allowed', p_is_demo: false });
-  check('someone not on the pilot cannot create a company', !cc.ok && cc.code === 'not_on_pilot', cc.code);
-  if (cc.ok) createdCompanies.push(cc.data.id);
+  const again = await api({ action: 'approve', requestId: reqA?.id }, D.token);
+  check('a request cannot be approved twice', again.status === 409, JSON.stringify(again.body));
+  const ctxA = await rpc(A.token, 'my_context');
+  check('the approved CEO sees their company as CEO', ctxA.ok && ctxA.data.companies.some((c) => c.id === coA && c.authority === 'ceo' && c.role === 'owner'), ctxA.code);
+  const dupName = await api({ action: 'register', companyName: `iso  LETTINGS a ${tag}.`, ceoName: 'Copy Cat', email: `copy-${tag}@example.com` });
+  requestEmails.push(`copy-${tag}@example.com`);
+  const dupList = await rpc(D.token, 'admin_list_requests');
+  const dupReq = dupList.data?.find((r) => r.email === `copy-${tag}@example.com`);
+  const dupApprove = await api({ action: 'approve', requestId: dupReq?.id }, D.token);
+  check('a second company with the same name (any case/punctuation) is refused', dupName.status === 200 && dupApprove.status === 409 && dupApprove.body.error === 'company_name_taken', JSON.stringify(dupApprove.body));
+  const rej = await rpc(D.token, 'admin_reject_request', { p_request: dupReq?.id, p_note: 'duplicate' });
+  check('the platform owner can reject a request', rej.ok, rej.code);
 
-  // Seed both workspaces with a recognisable record.
-  const sa = await rpc(A.token, 'save_workspace', { p_company: coA, p_data: workspaceFor(coA, { tenants: [{ id: 't-a', name: 'SECRET-A' }] }), p_expected_version: 0 });
-  const sb = await rpc(B.token, 'save_workspace', { p_company: coB, p_data: workspaceFor(coB, { tenants: [{ id: 't-b', name: 'SECRET-B' }] }), p_expected_version: 0 });
-  check('A can save its own workspace', sa.ok && sa.data === 1, sa.code);
-  check('B can save its own workspace', sb.ok && sb.data === 1, sb.code);
+  // --------------------------------------------------------------------------
+  section('First open and isolation between companies');
+  const bSetupA = await rpc(B.token, 'setup_workspace', { p_company: coA, p_data: doc(coA) });
+  check('another company’s CEO cannot set up A', !bSetupA.ok && bSetupA.code === 'no_access', bSetupA.code);
+  const setA = await rpc(A.token, 'setup_workspace', { p_company: coA, p_data: doc(coA, { tenants: [{ id: 't-a', name: 'SECRET-A' }], charges: [{ id: 'c-a', amount: 100, note: 'MONEY-A' }] }) });
+  const setB = await rpc(B.token, 'setup_workspace', { p_company: coB, p_data: doc(coB, { tenants: [{ id: 't-b', name: 'SECRET-B' }] }) });
+  check('each CEO sets up their own workspace', setA.ok && setB.ok, `${setA.code} ${setB.code}`);
+  const setAgain = await rpc(A.token, 'setup_workspace', { p_company: coA, p_data: doc(coA) });
+  check('a workspace can’t be set up twice (no overwrite)', !setAgain.ok && setAgain.code === 'workspace_conflict', setAgain.code);
 
-  // --- A against B: every route refused -----------------------------------------
   const lw = await rpc(A.token, 'load_workspace', { p_company: coB });
-  check('A cannot load B’s workspace (RPC)', !lw.ok && lw.code === 'no_access', lw.code);
-  const sw = await rpc(A.token, 'save_workspace', { p_company: coB, p_data: workspaceFor(coB), p_expected_version: 1 });
-  check('A cannot overwrite B’s workspace (RPC)', !sw.ok && sw.code === 'no_access', sw.code);
-  const hijack = await rpc(A.token, 'save_workspace', { p_company: coA, p_data: workspaceFor(coB), p_expected_version: 1 });
-  check('A cannot save a document labelled as B into its own company', !hijack.ok && hijack.code === 'invalid_workspace', hijack.code);
-  const ws = await select(A.token, 'workspaces', 'select=company_id,data');
-  check('A reads only its own workspace rows (RLS)', ws.ok && ws.data.length === 1 && ws.data[0].company_id === coA, JSON.stringify(ws.data?.map((w) => w.company_id)));
-  check('no B record appears in anything A can read', !JSON.stringify(ws.data).includes('SECRET-B'));
-  const comp = await select(A.token, 'companies', 'select=id');
-  check('A sees only its own company (RLS)', comp.ok && comp.data.length === 1 && comp.data[0].id === coA);
-  const mem = await select(A.token, 'company_members', `select=*&company_id=eq.${coB}`);
-  check('A cannot list B’s members (RLS)', mem.ok && mem.data.length === 0);
-  const directWrite = await patch(A.token, 'workspaces', `company_id=eq.${coB}`, { data: workspaceFor(coB) });
-  check('A cannot write B’s workspace table directly', !directWrite.ok || (Array.isArray(directWrite.data) && directWrite.data.length === 0), `${directWrite.status}`);
-  const ownDirect = await patch(A.token, 'workspaces', `company_id=eq.${coA}`, { version: 99 });
-  check('A cannot bypass save_workspace even for its own row', !ownDirect.ok || (Array.isArray(ownDirect.data) && ownDirect.data.length === 0), `${ownDirect.status}`);
-  const inv = await rpc(A.token, 'invite_member', { p_company: coB, p_email: 'intruder@example.com', p_role: 'manager' });
-  check('A cannot invite people into B', !inv.ok && inv.code === 'no_access', inv.code);
-  const selfInvite = await rpc(A.token, 'invite_member', { p_company: coB, p_email: A.email, p_role: 'manager' });
-  check('A cannot add itself to B (NULL-role regression)', !selfInvite.ok && selfInvite.code === 'no_access', selfInvite.code);
-  const aInB = await rpc(A.token, 'load_workspace', { p_company: coB });
-  check('…and still cannot open B afterwards', !aInB.ok && aInB.code === 'no_access', aInB.code);
-  const setB = await rpc(A.token, 'set_member', { p_company: coB, p_user: B.id, p_role: 'facility_officer', p_status: null });
-  check('A cannot change roles in B', !setB.ok && setB.code === 'no_access', setB.code);
-  const suspB = await rpc(A.token, 'set_member', { p_company: coB, p_user: B.id, p_role: null, p_status: 'suspended' });
-  check('A cannot suspend people in B', !suspB.ok && suspB.code === 'no_access', suspB.code);
-  const cancelB = await rpc(A.token, 'cancel_invite', { p_company: coB, p_email: 'anyone@example.com' });
-  check('A cannot cancel B’s invitations', !cancelB.ok && cancelB.code === 'no_access', cancelB.code);
-  const resetB = await rpc(A.token, 'reset_demo_workspace', { p_company: coB, p_data: workspaceFor(coB) });
-  check('A cannot reset B', !resetB.ok && resetB.code === 'no_access', resetB.code);
-  const nullVersion = await rpc(A.token, 'save_workspace', { p_company: coA, p_data: workspaceFor(coA), p_expected_version: null });
-  check('a save without a version is refused (no blind overwrite)', !nullVersion.ok && nullVersion.code === 'workspace_conflict', nullVersion.code);
-  const reset = await rpc(A.token, 'reset_demo_workspace', { p_company: coA, p_data: workspaceFor(coA) });
-  check('a real company cannot be reset as a demo', !reset.ok && reset.code === 'not_a_demo_company', reset.code);
+  check('A cannot load B’s workspace', !lw.ok && lw.code === 'no_access', lw.code);
+  const sw = await rpc(A.token, 'save_sections', { p_company: coB, p_sections: { tenancy: { tenants: [] } }, p_versions: { tenancy: 1 } });
+  check('A cannot save into B', !sw.ok && sw.code === 'no_access', sw.code);
+  const loadA = await rpc(A.token, 'load_workspace', { p_company: coA });
+  const v = loadA.data?.sections || {};
+  const hijack = await rpc(A.token, 'save_sections', { p_company: coA, p_sections: { settings: { organisations: [{ id: coB, name: 'B' }] } }, p_versions: { settings: v.settings } });
+  check('A cannot label its workspace as B', !hijack.ok && hijack.code === 'invalid_workspace', hijack.code);
+  const smuggle = await rpc(A.token, 'save_sections', { p_company: coA, p_sections: { maintenance: { charges: [] } }, p_versions: { maintenance: v.maintenance } });
+  check('a section can’t carry another section’s records', !smuggle.ok && smuggle.code === 'invalid_workspace', smuggle.code);
+  const secs = await select(A.token, 'workspace_sections', 'select=company_id,data');
+  check('A reads only its own sections (RLS)', secs.ok && secs.data.length > 0 && secs.data.every((r) => r.company_id === coA) && !JSON.stringify(secs.data).includes('SECRET-B'));
+  const oldData = await select(A.token, 'workspaces', 'select=data');
+  check('the old whole-workspace column can’t be read from a browser', !oldData.ok, `${oldData.status}`);
+  const version = await select(A.token, 'workspaces', 'select=company_id,version');
+  check('the workspace version is still readable (for update checks)', version.ok && version.data.length === 1 && version.data[0].company_id === coA);
+  const directSec = await patch(A.token, 'workspace_sections', `company_id=eq.${coB}`, { data: {} });
+  check('A cannot write sections directly', !directSec.ok || (Array.isArray(directSec.data) && directSec.data.length === 0), `${directSec.status}`);
+  const ownDirect = await patch(A.token, 'workspace_sections', `company_id=eq.${coA}`, { data: {} });
+  check('…not even its own (only through checked functions)', !ownDirect.ok || (Array.isArray(ownDirect.data) && ownDirect.data.length === 0), `${ownDirect.status}`);
+  const oldSave = await rpc(A.token, 'save_workspace', { p_company: coA, p_data: doc(coA), p_expected_version: 1 });
+  check('the old save is refused with “reload” (out-of-date browsers)', !oldSave.ok && oldSave.code === 'app_updated', oldSave.code);
+  const noVersion = await rpc(A.token, 'save_sections', { p_company: coA, p_sections: { tenancy: { tenants: [] } }, p_versions: {} });
+  check('a save without a version is refused (no blind overwrite)', !noVersion.ok && noVersion.code === 'workspace_conflict', noVersion.code);
 
-  // --- Optimistic save ---------------------------------------------------------
-  const stale = await rpc(A.token, 'save_workspace', { p_company: coA, p_data: workspaceFor(coA), p_expected_version: 0 });
+  section('Internal functions are not callable from a browser');
+  const internal = await rpc(A.token, 'write_all_sections', { p_company: coB, p_doc: doc(coB) });
+  check('write_all_sections is refused', !internal.ok && internal.status !== 200, `${internal.status} ${internal.code}`);
+  const docB = await rpc(A.token, 'workspace_doc', { p_company: coB });
+  check('workspace_doc is refused', !docB.ok, `${docB.status}`);
+  const svcA = await rpc(A.token, 'svc_lookup_company', { p_name: `Iso Homes B ${tag}` });
+  check('server-only functions are refused for signed-in users', !svcA.ok, `${svcA.status}`);
+  const svcAnon = await rpc(null, 'svc_member_for_signin', { p_company: coA, p_ref: coA });
+  check('server-only functions are refused when signed out', !svcAnon.ok, `${svcAnon.status}`);
+  const pc = await rpc(A.token, 'people_check', { p_company: coA, p_actor: A.id, p_authority: 'member', p_role: 'accounts' });
+  check('people_check is internal', !pc.ok, `${pc.status}`);
+  const codes = await select(A.token, 'member_setup_codes', 'select=*');
+  check('setup codes are never readable', !codes.ok || codes.data.length === 0, `${codes.status}`);
+  const attempts = await select(null, 'auth_attempts', 'select=*');
+  check('sign-in attempt records are never readable', !attempts.ok || attempts.data.length === 0, `${attempts.status}`);
+
+  // --------------------------------------------------------------------------
+  section('Levels: CEO, Administrator, Assistant, Team member');
+  const addM = await rpc(A.token, 'invite_member', { p_company: coA, p_email: M.email, p_role: 'manager', p_authority: 'administrator' });
+  check('the CEO adds an Administrator', addM.ok && addM.data?.status === 'added', addM.code);
+  const addS = await rpc(M.token, 'invite_member', { p_company: coA, p_email: S.email, p_role: 'administration', p_authority: 'assistant' });
+  check('the Administrator adds an Assistant', addS.ok, addS.code);
+  const mAdmin = await rpc(M.token, 'invite_member', { p_company: coA, p_email: `peer-${tag}@example.com`, p_role: 'manager', p_authority: 'administrator' });
+  check('an Administrator cannot add another Administrator', !mAdmin.ok && mAdmin.code === 'authority_too_high', mAdmin.code);
+  const mCeo = await rpc(M.token, 'set_member', { p_company: coA, p_user: S.id, p_authority: 'ceo' });
+  check('an Administrator cannot make anyone a CEO', !mCeo.ok && mCeo.code === 'authority_too_high', mCeo.code);
+  const mTouchCeo = await rpc(M.token, 'set_member', { p_company: coA, p_user: A.id, p_status: 'suspended' });
+  check('an Administrator cannot suspend the CEO', !mTouchCeo.ok && mTouchCeo.code === 'authority_too_high', mTouchCeo.code);
+  const sAdmin = await rpc(S.token, 'invite_member', { p_company: coA, p_email: `x-${tag}@example.com`, p_role: 'administration', p_authority: 'assistant' });
+  check('an Assistant cannot add another Assistant', !sAdmin.ok && sAdmin.code === 'authority_too_high', sAdmin.code);
+  const sMoney = await api({ action: 'add-member', companyId: coA, name: 'Too Much', role: 'accounts', authority: 'member' }, S.token);
+  check('an Assistant cannot give a job role with more access than theirs', sMoney.status === 403 && sMoney.body.error === 'role_too_high', JSON.stringify(sMoney.body));
+  const selfUp = await rpc(M.token, 'set_member', { p_company: coA, p_user: M.id, p_authority: 'ceo' });
+  check('nobody can raise their own level', !selfUp.ok && ['cannot_change_self', 'authority_too_high'].includes(selfUp.code), selfUp.code);
+
+  // Team members who sign in with a PIN.
+  const addO = await api({ action: 'add-member', companyId: coA, name: 'Yaw Mensah', role: 'facility_officer', authority: 'member', department: 'Facilities', phone: '0244000000' }, S.token);
+  check('the Assistant adds a Team member with a PIN sign-in', addO.status === 200 && /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(addO.body.code || ''), JSON.stringify(addO.body));
+  const officer = { id: addO.body.userId, ref: addO.body.memberRef, code: addO.body.code };
+  if (officer.id) createdUsers.push(officer.id);
+  const addO2 = await api({ action: 'add-member', companyId: coA, name: 'Efua Boateng', role: 'facility_officer', authority: 'member' }, M.token);
+  check('the Administrator adds another Team member', addO2.status === 200, JSON.stringify(addO2.body));
+  if (addO2.body.userId) createdUsers.push(addO2.body.userId);
+  const oInvite = await api({ action: 'add-member', companyId: coA, name: 'Nope', role: 'facility_officer', authority: 'member' }, B.token);
+  check('another company’s CEO cannot add people to A', oInvite.status === 403 && oInvite.body.error === 'no_access', JSON.stringify(oInvite.body));
+  const codeRow = await admin(`/rest/v1/member_setup_codes?select=code_hash&user_id=eq.${officer.id}`);
+  check('the setup code is stored only as a hash', codeRow.ok && codeRow.data.length === 1 && codeRow.data[0].code_hash.length === 64 && !codeRow.data[0].code_hash.includes(officer.code.replace('-', '')));
+  const auditRows = await admin(`/rest/v1/admin_audit?select=action,detail,target&company_id=eq.${coA}`);
+  check('administrative actions are in the server audit log', auditRows.ok && ['registration.approved', 'member.added'].every((a) => auditRows.data.some((r) => r.action === a)));
+  check('the audit log holds no codes or PINs', !JSON.stringify(auditRows.data).includes(officer.code) && !JSON.stringify(auditRows.data).includes(officer.code.replace('-', '')));
+  const auditForAsst = await rpc(S.token, 'company_audit', { p_company: coA });
+  check('an Assistant cannot read the company audit log', !auditForAsst.ok && auditForAsst.code === 'no_access', auditForAsst.code);
+  const auditForCeo = await rpc(A.token, 'company_audit', { p_company: coA });
+  check('the CEO can read the company audit log', auditForCeo.ok && auditForCeo.data.length >= 2, auditForCeo.code);
+
+  // --------------------------------------------------------------------------
+  section('Company → name → PIN sign-in');
+  const look = await api({ action: 'lookup', company: `iso lettings a ${tag}` });
+  check('the company is found by name (any case)', look.status === 200 && look.body.companyId === coA, JSON.stringify(look.body));
+  const person = look.body.members?.find((p) => p.ref === officer.ref);
+  check('the team list shows first name and initial only', Boolean(person) && person.label === 'Yaw M.' && person.needsSetup === true, JSON.stringify(look.body.members));
+  check('the team list shows no emails, phones or account ids', !JSON.stringify(look.body).match(/@|0244000000|members\.fie|user/i), JSON.stringify(look.body));
+  check('email-only people are not listed', !look.body.members.some((p) => /ama|kofi/i.test(p.label)));
+  const lookB = await api({ action: 'lookup', company: `Iso Homes B ${tag}` });
+  check('another company’s list never includes A’s people', lookB.status === 200 && !lookB.body.members.some((p) => p.ref === officer.ref));
+  const lookNone = await api({ action: 'lookup', company: `Nonexistent ${tag}` });
+  check('an unknown company name is not found', lookNone.status === 404);
+  const lookDemo = await api({ action: 'lookup', company: 'Sankofa Homes (Demo)' });
+  check('demo companies can’t be found', lookDemo.status === 404);
+
+  const early = await api({ action: 'signin', companyId: coA, ref: officer.ref, pin: '482913' });
+  check('before setup, a PIN sign-in asks for the setup code', early.status === 409 && early.body.error === 'needs_setup', JSON.stringify(early.body));
+  const wrongCode = await api({ action: 'setup', companyId: coA, ref: officer.ref, code: 'AAAA-BBBB', pin: '482913' });
+  check('a wrong setup code is refused', wrongCode.status === 401 && wrongCode.body.error === 'invalid_code', JSON.stringify(wrongCode.body));
+  const crossCode = await api({ action: 'setup', companyId: coB, ref: officer.ref, code: officer.code, pin: '482913' });
+  check('the code can’t be used against another company', crossCode.status === 401, JSON.stringify(crossCode.body));
+  const weak = await api({ action: 'setup', companyId: coA, ref: officer.ref, code: officer.code, pin: '123456' });
+  check('an easy PIN (123456) is refused', weak.status === 400 && weak.body.error === 'weak_pin', JSON.stringify(weak.body));
+  const setup = await api({ action: 'setup', companyId: coA, ref: officer.ref, code: officer.code.toLowerCase(), pin: '482913' });
+  check('the right code sets the PIN and signs them in', setup.status === 200 && Boolean(setup.body.session?.access_token), JSON.stringify(setup.body).slice(0, 200));
+  check('the hidden sign-in address is not in the sign-in response', !JSON.stringify(setup.body).includes('members.fie'));
+  const reuse = await api({ action: 'setup', companyId: coA, ref: officer.ref, code: officer.code, pin: '583920' });
+  check('a setup code works only once', reuse.status === 401, JSON.stringify(reuse.body));
+  const pinOk = await api({ action: 'signin', companyId: coA, ref: officer.ref, pin: '482913' });
+  check('the Team member signs in with company, name and PIN', pinOk.status === 200 && Boolean(pinOk.body.session?.access_token), JSON.stringify(pinOk.body).slice(0, 200));
+  const O = { id: officer.id, token: pinOk.body.session?.access_token };
+  const wrongCo = await api({ action: 'signin', companyId: coB, ref: officer.ref, pin: '482913' });
+  check('the PIN does not work through another company', wrongCo.status === 401, JSON.stringify(wrongCo.body));
+
+  // --------------------------------------------------------------------------
+  section('Module permissions, enforced by the server');
+  // The CEO gives the officer property p1 only (team section).
+  let w = (await rpc(A.token, 'load_workspace', { p_company: coA })).data;
+  const team = [{ id: 'm-o', userId: O.id, name: 'Yaw Mensah', role: 'facility_officer', scope: 'assigned', propertyIds: ['p1'] }];
+  const t1 = await rpc(A.token, 'save_sections', { p_company: coA, p_sections: { team: { team } }, p_versions: { team: w.sections.team } });
+  check('the CEO saves the officer’s clearance', t1.ok, t1.code);
+  const ow = await rpc(O.token, 'load_workspace', { p_company: coA });
+  check('the officer can open company A', ow.ok, ow.code);
+  check('finance is not sent to a facility officer at all', ow.ok && !ow.data.readable.includes('finance') && !JSON.stringify(ow.data.data).includes('MONEY-A') && !('charges' in ow.data.data), JSON.stringify(ow.data?.readable));
+  const finRows = await select(O.token, 'workspace_sections', `select=section&company_id=eq.${coA}&section=eq.finance`);
+  check('…nor readable directly (RLS)', finRows.ok && finRows.data.length === 0);
+  const sv = ow.data.sections;
+  const mOk = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { maintenance: { maintenance: [{ id: 'mx1', propertyId: 'p1', title: 'Leak' }] } }, p_versions: { maintenance: sv.maintenance } });
+  check('the officer logs maintenance at their property', mOk.ok, mOk.code);
+  const mOut = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { maintenance: { maintenance: [{ id: 'mx1', propertyId: 'p1', title: 'Leak' }, { id: 'mx2', propertyId: 'p2', title: 'Elsewhere' }] } }, p_versions: { maintenance: mOk.data?.sections?.maintenance } });
+  check('…but not at a property outside their clearance', !mOut.ok && mOut.code === 'outside_clearance', mOut.code);
+  const fin = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { finance: { charges: [] } }, p_versions: { finance: 1 } });
+  check('the officer cannot change finance records', !fin.ok && fin.code === 'section_not_allowed' && fin.hint === 'finance', `${fin.code} ${fin.hint}`);
+  const ten = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { tenancy: { tenants: [] } }, p_versions: { tenancy: sv.tenancy } });
+  check('the officer cannot change tenants or leases', !ten.ok && ten.code === 'section_not_allowed', ten.code);
+  const st = ow.data.data;
+  const unitsHold = st.units.map((u) => (u.id === 'u1' ? { ...u, status: 'maintenance', heldByMaintenance: true } : u));
+  const hold = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { structure: { ...pickSection(st, ['properties', 'buildings', 'floors', 'variants']), units: unitsHold } }, p_versions: { structure: sv.structure } });
+  check('the officer can take their unit off the market for repairs', hold.ok, hold.code);
+  const rename = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { structure: { ...pickSection(st, ['properties', 'buildings', 'floors', 'variants']), units: unitsHold.map((u) => ({ ...u, label: 'Renamed' })) } }, p_versions: { structure: hold.data?.sections?.structure } });
+  check('…but cannot otherwise change units', !rename.ok && rename.code === 'section_not_allowed', rename.code);
+  const otherUnit = st.units.map((u) => (u.id === 'u2' ? { ...u, status: 'maintenance', heldByMaintenance: true } : u.id === 'u1' ? { ...u, status: 'maintenance', heldByMaintenance: true } : u));
+  const hold2 = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { structure: { ...pickSection(st, ['properties', 'buildings', 'floors', 'variants']), units: otherUnit } }, p_versions: { structure: hold.data?.sections?.structure } });
+  check('…nor units at other properties', !hold2.ok && hold2.code === 'outside_clearance', hold2.code);
+  const teamEdit = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { team: { team: [{ ...team[0], scope: 'all' }] } }, p_versions: { team: t1.data?.sections?.team } });
+  check('a Team member cannot change the team list (or their own clearance)', !teamEdit.ok && teamEdit.code === 'section_not_allowed', teamEdit.code);
+  const act = (await rpc(O.token, 'load_workspace', { p_company: coA })).data;
+  const added = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { activity: { auditLog: [{ id: 'aud-2', action: 'maintenance', summary: 'logged' }, ...act.data.auditLog] } }, p_versions: { activity: act.sections.activity } });
+  check('anyone may add to the audit trail', added.ok, added.code);
+  const forged = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { activity: { auditLog: [{ id: 'aud-2', action: 'maintenance', summary: 'logged' }, { id: 'aud-1', action: 'seed', summary: 'EDITED' }] } }, p_versions: { activity: added.data?.sections?.activity } });
+  check('nobody can alter an existing audit entry', !forged.ok && forged.code === 'audit_locked', forged.code);
+  const erased = await rpc(O.token, 'save_sections', { p_company: coA, p_sections: { activity: { auditLog: [] } }, p_versions: { activity: added.data?.sections?.activity } });
+  check('nobody can erase the audit trail', !erased.ok && erased.code === 'audit_locked', erased.code);
+  const sw2 = await rpc(S.token, 'load_workspace', { p_company: coA });
+  check('an Assistant (Administration role) reads finance', sw2.ok && sw2.data.readable.includes('finance'));
+  const sSettings = await rpc(S.token, 'save_sections', { p_company: coA, p_sections: { settings: pickSection(sw2.data.data, ['organisations', 'user']) }, p_versions: { settings: sw2.data.sections.settings } });
+  check('an Assistant cannot change company settings', !sSettings.ok && sSettings.code === 'section_not_allowed', sSettings.code);
+  const stale = await rpc(A.token, 'save_sections', { p_company: coA, p_sections: { maintenance: { maintenance: [] } }, p_versions: { maintenance: sv.maintenance } });
   check('a stale save is refused as a conflict', !stale.ok && stale.code === 'workspace_conflict', stale.code);
 
-  // --- Feedback ----------------------------------------------------------------
-  const fb = await insert(B.token, 'feedback', { company_id: coB, user_id: B.id, category: 'bug', module: 'payments', description: 'FEEDBACK-B private text' });
-  check('B can send feedback for its company', fb.ok, fb.code);
-  const fbA = await select(A.token, 'feedback', 'select=id,description');
-  check('A cannot read B’s feedback', fbA.ok && !JSON.stringify(fbA.data).includes('FEEDBACK-B'));
-  const fbForge = await insert(A.token, 'feedback', { company_id: coB, user_id: A.id, category: 'bug', description: 'forged into B' });
-  check('A cannot file feedback into B', !fbForge.ok, `${fbForge.status}`);
-  const fbStatus = await patch(B.token, 'feedback', `company_id=eq.${coB}`, { status: 'closed' });
-  check('participants cannot change feedback status', !fbStatus.ok || (Array.isArray(fbStatus.data) && fbStatus.data.length === 0), `${fbStatus.status}`);
+  // --------------------------------------------------------------------------
+  section('Lockout, unlock and forgotten PINs');
+  let last = null;
+  for (let i = 0; i < 5; i += 1) last = await api({ action: 'signin', companyId: coA, ref: officer.ref, pin: '000999' });
+  check('five wrong PINs lock the account', last.status === 423 && last.body.error === 'locked', JSON.stringify(last.body));
+  const whileLocked = await api({ action: 'signin', companyId: coA, ref: officer.ref, pin: '482913' });
+  check('the right PIN is refused while locked', whileLocked.status === 423, JSON.stringify(whileLocked.body));
+  const oUnlock = await rpc(O.token, 'unlock_member', { p_company: coA, p_user: O.id });
+  check('a Team member cannot unlock anyone', !oUnlock.ok && oUnlock.code === 'no_access', oUnlock.code);
+  const unlock = await rpc(S.token, 'unlock_member', { p_company: coA, p_user: O.id });
+  check('the Assistant unlocks them', unlock.ok, unlock.code);
+  const afterUnlock = await api({ action: 'signin', companyId: coA, ref: officer.ref, pin: '482913' });
+  check('…and the right PIN works again', afterUnlock.status === 200, JSON.stringify(afterUnlock.body).slice(0, 120));
+  const fresh = await api({ action: 'new-code', companyId: coA, userId: O.id }, S.token);
+  check('a forgotten PIN: the Assistant makes a new setup code', fresh.status === 200 && Boolean(fresh.body.code), JSON.stringify(fresh.body));
+  const oldPin = await api({ action: 'signin', companyId: coA, ref: officer.ref, pin: '482913' });
+  check('the old PIN stops working at once', oldPin.status !== 200, JSON.stringify(oldPin.body));
+  const reset = await api({ action: 'setup', companyId: coA, ref: officer.ref, code: fresh.body.code, pin: '730415' });
+  check('the new code sets a new PIN', reset.status === 200, JSON.stringify(reset.body).slice(0, 120));
+  const bCode = await api({ action: 'new-code', companyId: coA, userId: O.id }, B.token);
+  check('another company cannot make codes for A’s people', bCode.status === 403, JSON.stringify(bCode.body));
+  const susp = await rpc(S.token, 'set_member', { p_company: coA, p_user: O.id, p_status: 'suspended' });
+  const suspSignin = await api({ action: 'signin', companyId: coA, ref: officer.ref, pin: '730415' });
+  const suspLook = await api({ action: 'lookup', company: `Iso Lettings A ${tag}` });
+  check('a suspended Team member can’t sign in and isn’t listed', susp.ok && suspSignin.status === 401 && !suspLook.body.members.some((p) => p.ref === officer.ref), `${susp.code} ${suspSignin.status}`);
+  const oAfter = await rpc(O.token, 'load_workspace', { p_company: coA });
+  check('…and their open session can no longer read the company', !oAfter.ok && oAfter.code === 'no_access', oAfter.code);
 
-  // --- Monitoring events ------------------------------------------------------
-  const evForge = await insert(A.token, 'app_events', { company_id: coB, user_id: A.id, kind: 'client_error', detail: 'x' });
-  check('A cannot log events against B', !evForge.ok, `${evForge.status}`);
-  const evRead = await select(A.token, 'app_events', 'select=id');
-  check('participants cannot read monitoring events', evRead.ok && evRead.data.length === 0);
-
-  // --- Admin functions -----------------------------------------------------
-  const ov = await rpc(A.token, 'admin_overview');
-  check('a participant cannot open pilot administration', !ov.ok && ov.code === 'no_access', ov.code);
-  const pa = await insert(A.token, 'pilot_access', { email: 'friend@example.com' });
-  check('a participant cannot add people to the pilot', !pa.ok, `${pa.status}`);
-  const bk = await select(A.token, 'workspace_backups', 'select=id');
-  check('a participant cannot read backups', bk.ok && bk.data.length === 0);
-
-  // --- Anonymous (signed out) ------------------------------------------------------
+  // --------------------------------------------------------------------------
+  section('The last CEO; signed-out access');
+  const lastCeo = await rpc(A.token, 'set_member', { p_company: coA, p_user: A.id, p_status: 'suspended' });
+  check('the CEO cannot suspend themselves', !lastCeo.ok && lastCeo.code === 'cannot_suspend_self', lastCeo.code);
   const anonCtx = await rpc(null, 'my_context');
   check('signed-out requests cannot call FIE functions', !anonCtx.ok);
-  const anonWs = await select(null, 'workspaces', 'select=company_id');
-  check('signed-out requests cannot read workspaces', !anonWs.ok || anonWs.data.length === 0, `${anonWs.status}`);
-  const anonFb = await select(null, 'feedback', 'select=id');
-  check('signed-out requests cannot read feedback', !anonFb.ok || anonFb.data.length === 0, `${anonFb.status}`);
+  const anonSec = await select(null, 'workspace_sections', 'select=company_id');
+  check('signed-out requests cannot read company data', !anonSec.ok || anonSec.data.length === 0, `${anonSec.status}`);
 
-  // --- Membership changes ------------------------------------------------------
-  const add = await rpc(A.token, 'invite_member', { p_company: coA, p_email: B.email, p_role: 'accounts' });
-  check('A (owner) can add B to company A', add.ok && add.data?.status === 'added', add.code);
-  const bLoads = await rpc(B.token, 'load_workspace', { p_company: coA });
-  check('B can then open company A', bLoads.ok && JSON.stringify(bLoads.data).includes('SECRET-A'), bLoads.code);
-  const bAdmin = await rpc(B.token, 'invite_member', { p_company: coA, p_email: 'x@example.com', p_role: 'manager' });
-  check('B (accounts role) cannot invite in company A', !bAdmin.ok && bAdmin.code === 'no_access', bAdmin.code);
-  const susp = await rpc(A.token, 'set_member', { p_company: coA, p_user: B.id, p_role: null, p_status: 'suspended' });
-  check('A can suspend B in company A', susp.ok, susp.code);
-  const bAfter = await rpc(B.token, 'load_workspace', { p_company: coA });
-  check('suspended B can no longer open company A', !bAfter.ok && bAfter.code === 'no_access', bAfter.code);
-  const bWsAfter = await select(B.token, 'workspaces', 'select=company_id');
-  check('suspended B no longer reads company A’s rows', bWsAfter.ok && !bWsAfter.data.some((w) => w.company_id === coA));
-  const bOwn = await rpc(B.token, 'load_workspace', { p_company: coB });
-  check('B still opens its own company', bOwn.ok, bOwn.code);
-  const lastOwner = await rpc(A.token, 'set_member', { p_company: coA, p_user: A.id, p_role: 'manager', p_status: null });
-  check('the last owner cannot demote themselves', !lastOwner.ok && lastOwner.code === 'last_owner', lastOwner.code);
-
-  // --- Pilot admin: counts, not records; backups and restore ---------------------
+  // --------------------------------------------------------------------------
+  section('Platform owner: counts, backups, restore');
   const dov = await rpc(D.token, 'admin_overview');
   const rowA = dov.data?.companies?.find((c) => c.id === coA);
-  check('the pilot admin sees company counts', dov.ok && rowA?.counts?.tenants === 1, dov.code);
+  check('the platform owner sees company counts', dov.ok && rowA?.counts?.tenants === 1 && rowA?.counts?.units === 2, dov.code);
   check('the overview contains no company records', dov.ok && !JSON.stringify(dov.data).includes('SECRET-A'));
-  const dws = await select(D.token, 'workspaces', 'select=company_id');
-  check('the pilot admin cannot read company records directly', dws.ok && dws.data.length === 0);
+  const dSec = await select(D.token, 'workspace_sections', 'select=company_id');
+  check('the platform owner cannot read company records directly', dSec.ok && dSec.data.length === 0);
   const bn = await rpc(D.token, 'admin_backup_now', { p_company: coA });
-  check('the pilot admin can take a backup', bn.ok, bn.code);
-  const s2 = await rpc(A.token, 'save_workspace', { p_company: coA, p_data: workspaceFor(coA, { tenants: [] }), p_expected_version: 1 });
-  check('A changes its data after the backup', s2.ok, s2.code);
-  const list = await rpc(D.token, 'admin_list_backups', { p_company: coA });
-  const manual = list.data?.find((b) => b.reason === 'manual');
-  check('the backup is listed', list.ok && Boolean(manual), list.code);
+  check('the platform owner can take a backup', bn.ok, bn.code);
+  w = (await rpc(A.token, 'load_workspace', { p_company: coA })).data;
+  const wipe = await rpc(A.token, 'save_sections', { p_company: coA, p_sections: { tenancy: { tenants: [], leases: [] } }, p_versions: { tenancy: w.sections.tenancy } });
+  check('A changes its data after the backup', wipe.ok, wipe.code);
+  const backups = await rpc(D.token, 'admin_list_backups', { p_company: coA });
+  const manual = backups.data?.find((b) => b.reason === 'manual');
   const rs = await rpc(D.token, 'admin_restore_backup', { p_backup: manual?.id });
-  check('the pilot admin can restore it', rs.ok, rs.code);
   const after = await rpc(A.token, 'load_workspace', { p_company: coA });
-  check('restored data is back', after.ok && JSON.stringify(after.data.data).includes('SECRET-A'), after.code);
-  const list2 = await rpc(D.token, 'admin_list_backups', { p_company: coA });
-  check('the pre-restore state was kept as a backup', list2.ok && list2.data.some((b) => b.reason === 'before restore'));
-  const staleAfterRestore = await rpc(A.token, 'save_workspace', { p_company: coA, p_data: workspaceFor(coA), p_expected_version: 2 });
-  check('an open copy older than the restore must reload (conflict)', !staleAfterRestore.ok && staleAfterRestore.code === 'workspace_conflict', staleAfterRestore.code);
-
-  // Off-site recovery: what scripts/backup.mjs import does (service key adds a
-  // restore point), then the admin restores it through the same function.
-  const exported = (await admin(`/rest/v1/workspaces?select=version,data&company_id=eq.${coA}`)).data?.[0];
-  await rpc(A.token, 'save_workspace', { p_company: coA, p_data: workspaceFor(coA, { tenants: [{ id: 't-x', name: 'CHANGED-AFTER-EXPORT' }] }), p_expected_version: exported.version });
-  const imp = await admin('/rest/v1/workspace_backups', { method: 'POST', body: { company_id: coA, version: exported.version, data: exported.data, reason: 'imported' }, headers: { Prefer: 'return=representation' } });
-  const impId = imp.data?.[0]?.id;
-  const rs2 = await rpc(D.token, 'admin_restore_backup', { p_backup: impId });
-  const back = await rpc(A.token, 'load_workspace', { p_company: coA });
-  check('an off-site export can be imported and restored', imp.ok && rs2.ok && JSON.stringify(back.data?.data).includes('SECRET-A') && !JSON.stringify(back.data?.data).includes('CHANGED-AFTER-EXPORT'), `${imp.status} ${rs2.code}`);
-
-  const wrong = await admin('/rest/v1/workspace_backups', { method: 'POST', body: { company_id: coA, version: 1, data: workspaceFor(coB), reason: 'imported' }, headers: { Prefer: 'return=representation' } });
+  check('restoring brings the data back', rs.ok && JSON.stringify(after.data?.data).includes('SECRET-A'), rs.code);
+  const staleAfter = await rpc(A.token, 'save_sections', { p_company: coA, p_sections: { tenancy: { tenants: [] } }, p_versions: { tenancy: wipe.data?.sections?.tenancy } });
+  check('a copy opened before the restore must reload (conflict)', !staleAfter.ok && staleAfter.code === 'workspace_conflict', staleAfter.code);
+  const wrong = await admin('/rest/v1/workspace_backups', { method: 'POST', body: { company_id: coA, version: 1, data: doc(coB), reason: 'imported' }, headers: { Prefer: 'return=representation' } });
   const rsWrong = await rpc(D.token, 'admin_restore_backup', { p_backup: wrong.data?.[0]?.id });
   check('a restore point holding another company’s data is refused', !rsWrong.ok && rsWrong.code === 'invalid_workspace', rsWrong.code);
-
-  // --- Disabling a company -------------------------------------------------------
   const dis = await rpc(D.token, 'admin_set_company_status', { p_company: coB, p_status: 'disabled' });
-  check('the pilot admin can disable a company', dis.ok, dis.code);
   const bDisabled = await rpc(B.token, 'load_workspace', { p_company: coB });
-  check('nobody can open a disabled company', !bDisabled.ok && bDisabled.code === 'no_access', bDisabled.code);
-  const dis2 = await rpc(D.token, 'admin_set_company_status', { p_company: coB, p_status: 'active' });
-  const bBack = await rpc(B.token, 'load_workspace', { p_company: coB });
-  check('re-enabling restores access, nothing lost', dis2.ok && bBack.ok && JSON.stringify(bBack.data.data).includes('SECRET-B'), bBack.code);
+  const lookDisabled = await api({ action: 'lookup', company: `Iso Homes B ${tag}` });
+  check('a disabled company can’t be opened or found', dis.ok && !bDisabled.ok && lookDisabled.status === 404, `${bDisabled.code} ${lookDisabled.status}`);
 }
 
 async function cleanup() {
   for (const id of createdCompanies.filter(Boolean)) await admin(`/rest/v1/companies?id=eq.${id}`, { method: 'DELETE' });
+  for (const email of requestEmails) await admin(`/rest/v1/registration_requests?email=eq.${encodeURIComponent(email)}`, { method: 'DELETE' });
   await admin(`/rest/v1/pilot_access?email=like.fie-iso-*-${tag}@example.com`, { method: 'DELETE' });
-  for (const p of Object.values(people)) {
-    await admin(`/rest/v1/app_events?user_id=eq.${p.id}`, { method: 'DELETE' });
-    await admin(`/rest/v1/pilot_admins?user_id=eq.${p.id}`, { method: 'DELETE' });
-    await admin(`/auth/v1/admin/users/${p.id}`, { method: 'DELETE' });
+  await admin(`/rest/v1/admin_audit?target=like.*${tag}*`, { method: 'DELETE' });
+  for (const id of createdUsers) {
+    await admin(`/rest/v1/app_events?user_id=eq.${id}`, { method: 'DELETE' });
+    await admin(`/rest/v1/pilot_admins?user_id=eq.${id}`, { method: 'DELETE' });
+    await admin(`/auth/v1/admin/users/${id}`, { method: 'DELETE' });
   }
 }
 
 try {
   await main();
 } catch (e) {
-  check('test run completed', false, e.message);
+  check('test run completed', false, e.stack || e.message);
 } finally {
   await cleanup().catch((e) => console.error('cleanup:', e.message));
 }
 const failed = results.filter((r) => !r.ok).length;
-console.log(`\n${results.length - failed}/${results.length} isolation checks passed`);
+console.log(`\n${results.length - failed}/${results.length} access and isolation checks passed`);
 process.exit(failed ? 1 : 0);

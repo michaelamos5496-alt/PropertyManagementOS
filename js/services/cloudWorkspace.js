@@ -3,12 +3,17 @@
  *
  * After sign-in, the person's company workspace is loaded into the same
  * in-memory dataset the demo uses (demoDatabase.db), so every FIE rule and
- * screen works unchanged. Each change is saved back to Supabase:
+ * screen works unchanged. The workspace is stored in SECTIONS (settings,
+ * structure, tenancy, finance, maintenance, team, activity) and each change
+ * is saved back to the sections it touched:
  *
- *   - saves are batched (a short pause after the last change) and the
- *     whole workspace is sent to save_workspace(), which checks the person
- *     is an active member of this company and that nobody else saved in
- *     between (version check);
+ *   - saves are batched (a short pause after the last change) and sent to
+ *     save_sections(), which checks on the server that the person's role may
+ *     change each of those sections (a facility officer can save
+ *     maintenance, never finance) and that nobody else saved them in between
+ *     (version check);
+ *   - sections the person's role can't read (finance, for roles without
+ *     money access) are never sent to their browser at all;
  *   - if someone else did save first, nothing is overwritten: the person is
  *     asked to reload (status 'conflict');
  *   - if the connection drops, saving is retried; leaving the page while a
@@ -20,7 +25,7 @@
 import * as sb from './supabase.js';
 import { db, replaceData, setRemoteSaver, persistence, notifyExternalChange } from './demoDatabase.js';
 import { emptyWorkspace, demoWorkspace, memberRecord } from '../data/workspace.js';
-import { ROLES } from '../data/team.js';
+import { ROLES, LEVELS, AUTHORITIES } from '../data/team.js';
 import { environment } from './environment.js';
 import { config } from '../config.js';
 
@@ -31,7 +36,11 @@ const state = {
   context: null,      // my_context()
   company: null,      // { id, name, city, currency, isDemo }
   role: null,
-  version: 0,
+  authority: null,
+  version: 0,         // the company's overall version (any save bumps it)
+  sections: {},       // section → version this copy was loaded or saved at
+  readable: new Set(),
+  snapshot: {},       // section → JSON last loaded or saved (to find changes)
   dirty: false,
   saving: null,
   timer: null,
@@ -91,10 +100,43 @@ const ERRORS = {
   not_signed_in: 'Your session has ended. Please sign in again.',
   invalid_request: 'That request wasn’t valid.',
   server_error: 'FIE’s server had a problem. Please try again.',
+  app_updated: 'FIE was updated. Reload the page to keep working.',
+  registration_required: 'New companies join FIE through a registration request, approved by the FIE team.',
+  company_name_taken: 'A company with this name is already on FIE. Use its full registered name.',
+  setup_by_ceo: 'Your company’s CEO hasn’t opened FIE yet. Once they have, you can sign in.',
+  section_not_allowed: 'Your role can’t change this part of FIE, so the change wasn’t saved.',
+  outside_clearance: 'That change touches a property outside your clearance, so it wasn’t saved.',
+  audit_locked: 'Audit entries can’t be changed or removed.',
+  invalid_authority: 'Choose what this person can manage.',
+  authority_too_high: 'You can only add or change people below your own level.',
+  role_too_high: 'You can only give a job role with no more access than your own.',
+  role_authority_mismatch: 'A CEO always has the Owner role, and only a CEO does.',
+  cannot_change_self: 'You can’t change your own level or role. Ask a CEO.',
+  invite_as_ceo: 'Add them first; a CEO can make them a CEO once they have joined.',
+  not_found: 'That person or request no longer exists.',
+  invalid_name: 'Enter the person’s full name.',
+  not_a_pin_member: 'This person signs in with email, not a PIN.',
+  already_decided: 'This request was already approved or rejected.',
+  invite_failed: 'The CEO’s invitation couldn’t be created. Try again in a few minutes.',
+  too_many_attempts: 'Too many attempts from this network. Wait a few minutes, then try again.',
+  not_configured: 'FIE’s server isn’t fully set up yet. Contact the FIE team.',
+  company_not_found: 'We couldn’t find a company with that name. Type it as your company writes it, e.g. “Kwahu Lettings Ltd”.',
+  signin_failed: 'That PIN isn’t right. Try again.',
+  locked: 'Too many wrong PINs, so this account is locked for a while.',
+  needs_setup: 'You haven’t set up your PIN yet. Enter the setup code you were given.',
+  invalid_code: 'That setup code isn’t right. Check it with the person who added you.',
+  code_expired: 'This setup code has expired. Ask the person who added you for a new one.',
+  code_blocked: 'Too many wrong codes. Ask the person who added you for a new setup code.',
+  invalid_pin_format: 'Enter your 6-digit PIN.',
 };
 export const explain = (e) => ERRORS[e?.code] || e?.message || 'Something went wrong.';
 const wrap = async (fn) => {
-  try { return await fn(); } catch (e) { const err = new Error(explain(e)); err.code = e?.code; err.field = e?.field; throw err; }
+  try { return await fn(); } catch (e) {
+    // The server's own wording wins for a weak PIN (it says why).
+    const err = new Error(e?.code === 'weak_pin' ? e.message : explain(e));
+    Object.assign(err, { code: e?.code, field: e?.field, hint: e?.hint, until: e?.until, attemptsLeft: e?.attemptsLeft });
+    throw err;
+  }
 };
 
 /** Create a company workspace (real, or a demo copy) and return its id. */
@@ -115,55 +157,121 @@ export async function createCompany({ name, city = '', currency = 'GHS', demo = 
 /** Bring the workspace's team list in line with who really has access. */
 function syncTeam(data, companyId, members) {
   data.team ||= [];
-  const byEmail = new Map(data.team.map((m) => [String(m.email).toLowerCase(), m]));
+  const byUser = new Map(data.team.filter((m) => m.userId).map((m) => [m.userId, m]));
+  const byEmail = new Map(data.team.filter((m) => m.email).map((m) => [String(m.email).toLowerCase(), m]));
   const live = new Set();
   for (const s of members) {
-    const email = String(s.email).toLowerCase();
-    live.add(email);
-    const m = byEmail.get(email);
+    const email = String(s.email || '').toLowerCase();
+    live.add(s.userId);
+    const m = byUser.get(s.userId) || (email && byEmail.get(email));
+    const server = {
+      userId: s.userId,
+      ...(ROLES[s.role] ? { role: s.role } : {}),
+      ...(AUTHORITIES[s.authority] ? { authority: s.authority } : {}),
+      status: s.status, signIn: s.signIn || 'email', pinSet: Boolean(s.pinSet), locked: Boolean(s.locked), invited: false,
+    };
     if (m) {
-      Object.assign(m, { userId: s.userId, role: ROLES[s.role] ? s.role : m.role, status: s.status, invited: false });
+      Object.assign(m, server);
+      if (!m.email && email) m.email = email;
       if (['owner', 'manager'].includes(m.role)) { m.scope = 'all'; m.propertyIds = []; }
     } else {
-      data.team.push(memberRecord({ userId: s.userId, email, name: s.name || '', role: s.role, status: s.status }, companyId));
+      data.team.push(Object.assign(memberRecord({ userId: s.userId, email, name: s.name || '', role: s.role, authority: s.authority, status: s.status, signIn: s.signIn, department: s.department || '', phone: s.phone || '' }, companyId), server));
     }
   }
   // Anyone in the list without a real membership can't sign in.
   for (const m of data.team) {
-    if (!live.has(String(m.email).toLowerCase()) && m.status === 'active' && !m.invited) m.status = 'suspended';
+    const real = m.userId ? live.has(m.userId) : false;
+    if (!real && m.status === 'active' && !m.invited) m.status = 'suspended';
   }
 }
 
+/* Sections: which top-level key of the workspace lives where. Mirrors
+   section_of() in database/migrations/0003_access_and_sections.sql. */
+export const SECTIONS = ['settings', 'structure', 'tenancy', 'finance', 'maintenance', 'team', 'activity'];
+const SECTION_KEYS = {
+  structure: ['properties', 'buildings', 'floors', 'variants', 'units'],
+  tenancy: ['tenants', 'leases'],
+  finance: ['charges', 'adjustments', 'payments', 'allocations', 'deposits', 'depositTransactions', 'expenses', 'followUps', 'finance'],
+  maintenance: ['maintenance'],
+  team: ['team'],
+  activity: ['auditLog', 'activities', 'notifications', 'documents', 'sequences', 'feedback'],
+};
+const KEY_SECTION = new Map(Object.entries(SECTION_KEYS).flatMap(([section, keys]) => keys.map((k) => [k, section])));
+export const sectionOf = (key) => KEY_SECTION.get(key) || 'settings';
+const LOCAL_ONLY = new Set(['pendingInvites']);
+
+function pick(data, section) {
+  const out = {};
+  for (const key of Object.keys(data)) if (!LOCAL_ONLY.has(key) && sectionOf(key) === section) out[key] = data[key];
+  return out;
+}
+
 /**
- * Load a company into memory. A new workspace is set up first (empty, or
- * the demo company's records). Returns { company, role }.
+ * May this person change a section? Mirrors section_write_problem() on the
+ * server, which has the final say (structure is partly allowed for lease and
+ * maintenance work: only a unit's occupancy fields).
+ */
+export function canWriteSection(section, role = state.role, authority = state.authority) {
+  const level = (module) => LEVELS[ROLES[role]?.access?.[module]] ?? 0;
+  const rank = AUTHORITIES[authority]?.rank ?? 0;
+  switch (section) {
+    case 'settings': return rank >= 3;
+    case 'structure': return Math.max(level('properties'), level('maintenance'), level('leases')) >= 2;
+    case 'tenancy': return Math.max(level('tenants'), level('leases')) >= 2;
+    case 'finance': return Math.max(level('finance'), level('leases')) >= 2;
+    case 'maintenance': return level('maintenance') >= 2;
+    case 'team': return rank >= 2;
+    case 'activity': return true;
+    default: return false;
+  }
+}
+
+/** Remember what the server has, so the next save sends only what changed. */
+function takeSnapshot() {
+  state.snapshot = {};
+  for (const section of SECTIONS) if (state.readable.has(section)) state.snapshot[section] = JSON.stringify(pick(db, section));
+}
+
+function adopt(w) {
+  state.company = w.company;
+  state.role = w.role;
+  state.authority = w.authority;
+  state.version = w.version;
+  state.sections = { ...(w.sections || {}) };
+  state.readable = new Set(w.readable || SECTIONS);
+}
+
+/**
+ * Load a company into memory. A new workspace is set up first by its CEO
+ * (empty, or the demo company's records). Returns { company, role, authority }.
  */
 export async function openWorkspace(companyId, owner) {
   return wrap(async () => {
     const w = await sb.rpc('load_workspace', { p_company: companyId });
     const me = (w.members || []).find((m) => m.userId === owner.userId);
-    owner = { ...owner, name: owner.name || me?.name || String(owner.email).split('@')[0] };
-    let data = w.data;
-    let version = w.version;
-    if (!data || !data.organisations?.length) {
-      // First open: set the workspace up (version 0 → 1).
+    owner = { ...owner, name: owner.name || me?.name || String(owner.email || '').split('@')[0] };
+    let data = w.data || {};
+    adopt(w);
+    if (!data.organisations?.length) {
+      // First open: the CEO sets the workspace up.
+      if (w.authority !== 'ceo') { const e = new Error(ERRORS.setup_by_ceo); e.code = 'setup_by_ceo'; throw e; }
       const company = { ...w.company, isDemo: w.company.isDemo };
       data = w.company.isDemo ? demoWorkspace(company, owner) : emptyWorkspace(company, owner);
-      version = await sb.rpc('save_workspace', { p_company: companyId, p_data: data, p_expected_version: version });
+      const r = await sb.rpc('setup_workspace', { p_company: companyId, p_data: data });
+      state.version = r.version;
+      state.sections = { ...r.sections };
     }
     syncTeam(data, companyId, w.members || []);
     data.pendingInvites = w.invites || [];
     replaceData(data);
-    state.company = w.company;
-    state.role = w.role;
-    state.version = version;
+    takeSnapshot();
     state.dirty = false;
     rememberCompany(companyId);
     setRemoteSaver(scheduleSave);
     setStatus('saved');
     installUnloadGuard();
     installUpdateCheck();
-    return { company: w.company, role: w.role };
+    return { company: w.company, role: w.role, authority: w.authority };
   });
 }
 
@@ -179,25 +287,54 @@ function scheduleSave() {
   state.timer = setTimeout(flush, SAVE_DELAY);
 }
 
+/** The sections changed since the last load or save that this person may save. */
+function changedSections() {
+  const sections = {};
+  const versions = {};
+  const texts = {};
+  for (const section of SECTIONS) {
+    if (!state.readable.has(section) || !canWriteSection(section)) continue;
+    const text = JSON.stringify(pick(db, section));
+    if (text === state.snapshot[section]) continue;
+    sections[section] = JSON.parse(text);
+    versions[section] = state.sections[section] ?? 0;
+    texts[section] = text;
+  }
+  return { sections, versions, texts };
+}
+
+const REFUSED = new Set(['section_not_allowed', 'outside_clearance', 'audit_locked', 'invalid_workspace']);
+
 /** Save now (also used before signing out or switching company). */
 export async function flush() {
   clearTimeout(state.timer);
   if (state.saving) { await state.saving.catch(() => {}); }
   if (!state.dirty || !state.company || persistence.status === 'conflict') return;
   state.dirty = false;
-  const payload = JSON.parse(JSON.stringify(db));
-  delete payload.pendingInvites;
+  const { sections, versions, texts } = changedSections();
+  if (!Object.keys(sections).length) { setStatus('saved'); return; }
   state.saving = (async () => {
     try {
-      state.version = await sb.rpc('save_workspace', { p_company: state.company.id, p_data: payload, p_expected_version: state.version });
+      const r = await sb.rpc('save_sections', { p_company: state.company.id, p_sections: sections, p_versions: versions });
+      state.version = r.version;
+      Object.assign(state.sections, r.sections);
+      Object.assign(state.snapshot, texts);
       state.retry = 0;
       setStatus(state.dirty ? 'saving' : 'saved');
     } catch (e) {
       if (e.code === 'workspace_conflict') {
         setStatus('conflict', ERRORS.workspace_conflict);
-        logEvent('save_conflict', `version ${state.version}`);
-      } else if (e.code === 'no_access' || e.status === 401) {
-        setStatus('error', e.code === 'no_access' ? ERRORS.no_access : 'Your session has ended. Sign in again to keep saving.');
+        logEvent('save_conflict', `version ${state.version} ${e.hint || ''}`);
+      } else if (REFUSED.has(e.code)) {
+        // The server refused one section for this person's role. Keep it out
+        // of later saves and say so; the rest is saved on the next attempt.
+        const section = SECTIONS.includes(e.hint) ? e.hint : null;
+        if (section) state.snapshot[section] = texts[section];
+        logEvent('save_failed', `${e.code} ${e.hint || ''}`);
+        setStatus('error', `${ERRORS[e.code] || e.message} Reload to see the latest.`);
+        if (section && Object.keys(sections).length > 1) { state.dirty = true; state.timer = setTimeout(flush, 50); }
+      } else if (e.code === 'no_access' || e.code === 'app_updated' || e.status === 401) {
+        setStatus('error', ERRORS[e.code] || 'Your session has ended. Sign in again to keep saving.');
       } else {
         state.dirty = true;
         state.retry += 1;
@@ -237,9 +374,9 @@ export async function checkForUpdates() {
       if (state.dirty || state.saving || !w?.data?.organisations?.length) return false; // they started editing meanwhile
       syncTeam(w.data, state.company.id, w.members || []);
       w.data.pendingInvites = w.invites || [];
+      adopt(w);
       replaceData(w.data);
-      state.version = w.version;
-      state.role = w.role;
+      takeSnapshot();
       notifyExternalChange('server');
       return true;
     } catch {
@@ -277,7 +414,9 @@ export async function resetDemoCompany(owner) {
   return wrap(async () => {
     if (!state.company?.isDemo) { const e = new Error(ERRORS.not_a_demo_company); e.code = 'not_a_demo_company'; throw e; }
     const data = demoWorkspace(state.company, owner);
-    state.version = await sb.rpc('reset_demo_workspace', { p_company: state.company.id, p_data: data });
+    await sb.rpc('reset_demo_workspace', { p_company: state.company.id, p_data: data });
+    const w = await sb.rpc('load_workspace', { p_company: state.company.id });
+    adopt(w);
     state.dirty = false;
   });
 }
@@ -287,20 +426,66 @@ export async function resetDemoCompany(owner) {
 /* ---------------------------------------------------------------------- */
 
 /**
- * Add someone to the open company. /api/invite checks permission as the
- * caller, records the invitation and emails them. If that function isn't
- * deployed (e.g. a plain static preview) the invitation is still recorded and
- * the person can be told to sign up / sign in with that email.
+ * Add someone who signs in with their email. /api/invite checks permission
+ * as the caller, records the invitation and emails them. If that function
+ * isn't deployed (e.g. a plain static preview) the invitation is still
+ * recorded and the person can be told to sign up / sign in with that email.
  * Resolves to { status: 'added' | 'invited', emailed: boolean, reason? }.
  */
-export const inviteMember = (email, role) => wrap(async () => {
-  const sent = await sb.callServer('/api/invite', { kind: 'member', companyId: state.company.id, email, role });
+export const inviteMember = (email, role, authority = null) => wrap(async () => {
+  const sent = await sb.callServer('/api/invite', { kind: 'member', companyId: state.company.id, email, role, authority });
   if (sent) return sent;
-  const r = await sb.rpc('invite_member', { p_company: state.company.id, p_email: email, p_role: role });
+  const r = await sb.rpc('invite_member', { p_company: state.company.id, p_email: email, p_role: role, p_authority: authority });
   return { ...r, emailed: false, reason: 'email_not_configured' };
 });
-export const setMemberAccess = (userId, { role = null, status = null } = {}) => wrap(() => sb.rpc('set_member', { p_company: state.company.id, p_user: userId, p_role: role, p_status: status }));
+
+/**
+ * Add someone who signs in with the company's name, their name and a PIN.
+ * The server creates their account and a one-time setup code, shown once.
+ * Resolves to { userId, memberRef, code, expiresAt }.
+ */
+export const addPinMember = ({ name, role, authority, department = '', phone = '' }) => wrap(async () => {
+  const r = await sb.callServer('/api/access', { action: 'add-member', companyId: state.company.id, name, role, authority, department, phone });
+  if (!r) { const e = new Error(ERRORS.not_configured); e.code = 'not_configured'; throw e; }
+  return r;
+});
+
+/** A new one-time setup code for a PIN member (forgotten PIN). Their old PIN stops working. */
+export const newSetupCode = (userId) => wrap(async () => {
+  const r = await sb.callServer('/api/access', { action: 'new-code', companyId: state.company.id, userId });
+  if (!r) { const e = new Error(ERRORS.not_configured); e.code = 'not_configured'; throw e; }
+  return r;
+});
+
+export const setMemberAccess = (userId, { role = null, status = null, authority = null } = {}) => wrap(() => sb.rpc('set_member', {
+  p_company: state.company.id, p_user: userId, p_role: role, p_status: status, p_authority: authority,
+}));
+export const unlockMember = (userId) => wrap(() => sb.rpc('unlock_member', { p_company: state.company.id, p_user: userId }));
 export const cancelInvite = (email) => wrap(() => sb.rpc('cancel_invite', { p_company: state.company.id, p_email: email }));
+/** Administrative actions in the open company (CEOs and Administrators). */
+export const companyAudit = () => wrap(() => sb.rpc('company_audit', { p_company: state.company.id, p_limit: 100 }));
+export const myAuthority = () => state.authority;
+
+/* ---------------------------------------------------------------------- */
+/* Before sign-in: registration requests and the team PIN sign-in          */
+/* ---------------------------------------------------------------------- */
+
+export const publicAccess = {
+  /** Ask for a company workspace. Always the same answer (no probing). */
+  register: (form) => wrap(() => sb.callPublic('/api/access', { action: 'register', ...form })),
+  /** The company's id and the names on its team, or code 'company_not_found'. */
+  lookup: (company) => wrap(() => sb.callPublic('/api/access', { action: 'lookup', company })),
+  /** Sign in with a PIN; stores the session like an email sign-in. */
+  signIn: (companyId, ref, pin, { remember = true } = {}) => wrap(async () => {
+    const r = await sb.callPublic('/api/access', { action: 'signin', companyId, ref, pin });
+    return sb.adoptSession(r.session, { remember });
+  }),
+  /** First sign-in (or after a reset): setup code + new PIN. */
+  setUp: (companyId, ref, code, pin, { remember = true } = {}) => wrap(async () => {
+    const r = await sb.callPublic('/api/access', { action: 'setup', companyId, ref, code, pin });
+    return sb.adoptSession(r.session, { remember });
+  }),
+};
 
 /* ---------------------------------------------------------------------- */
 /* Feedback and monitoring                                                 */
@@ -375,5 +560,13 @@ export const admin = {
   feedback: () => wrap(() => sb.select('feedback', 'select=*,companies(name)&order=created_at.desc&limit=500')),
   setFeedbackStatus: (id, status, note) => wrap(() => sb.update('feedback', `id=eq.${id}`, { status, ...(note !== undefined ? { admin_note: note } : {}) })),
   events: (kind = '') => wrap(() => sb.select('app_events', `select=*,companies(name)&order=at.desc&limit=300${kind ? `&kind=eq.${kind}` : ''}`)),
+  requests: () => wrap(() => sb.rpc('admin_list_requests')),
+  /** Approve: creates the company and invites its CEO by email. Resolves to { companyId, emailed, existingAccount, link }. */
+  approve: (requestId, companyName = '') => wrap(async () => {
+    const r = await sb.callServer('/api/access', { action: 'approve', requestId, companyName });
+    if (!r) { const e = new Error(ERRORS.not_configured); e.code = 'not_configured'; throw e; }
+    return r;
+  }),
+  reject: (requestId, note = '') => wrap(() => sb.rpc('admin_reject_request', { p_request: requestId, p_note: note })),
 };
 

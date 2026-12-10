@@ -42,14 +42,14 @@ export {
 export { ValidationError } from './errors.js';
 export { suggestAllocation } from './ledger.js';
 export { isCloud } from './environment.js';
-import { setActorByEmail, actor, actorName, accessOf, assertCan, can, moduleOfPath, canSeeRecord, PermissionError, withChannel } from './access.js';
+import { setActorByEmail, setActorByUserId, actor, actorName, accessOf, assertCan, can, moduleOfPath, canSeeRecord, PermissionError, withChannel } from './access.js';
 import { audit } from './audit.js';
 import { saveQuietly } from './demoDatabase.js';
 import { isCloud } from './environment.js';
 import * as cloud from './cloudWorkspace.js';
 import { ValidationError } from './errors.js';
 import * as team from './teamService.js';
-import { ROLES } from '../data/team.js';
+import { ROLES, AUTHORITIES, authorityOf } from '../data/team.js';
 import { noteSignIn } from './teamService.js';
 import * as portfolio from './portfolioService.js';
 import * as tenancy from './tenancyService.js';
@@ -218,28 +218,68 @@ async function withServer(localChange, serverChange) {
 const memberOf = (id) => byId(db.team, id);
 
 const cloudCreateMember = async (orgId, input = {}) => {
-  if (isCloud && input.role === 'owner') throw new ValidationError('Invite them as portfolio manager. Once they have joined, an owner can make them an owner too.', 'role');
+  if (isCloud && (input.role === 'owner' || input.authority === 'ceo')) {
+    throw new ValidationError('Add them as an Administrator first. Once they have joined, a CEO can make them a CEO too.', 'authority');
+  }
+  lastInvite = null;
+  lastSetup = null;
   return withServer(() => team.createMember(orgId, input), async (m) => {
-    lastInvite = await cloud.inviteMember(m.email, m.role);
     const rec = memberOf(m.id);
-    if (rec) { rec.invited = true; commit({ type: 'team:invited', id: m.id }); }
+    if (m.signIn === 'pin') {
+      // The server creates their account and a one-time setup code.
+      const r = await cloud.addPinMember({ name: m.name, role: m.role, authority: m.authority, department: m.jobTitle, phone: m.phone });
+      lastSetup = { name: m.name, code: r.code, expiresAt: r.expiresAt };
+      if (rec) Object.assign(rec, { userId: r.userId, pinSet: false });
+    } else {
+      lastInvite = await cloud.inviteMember(m.email, m.role, m.authority);
+      if (rec) rec.invited = true;
+    }
+    if (rec) commit({ type: 'team:invited', id: m.id });
   });
 };
 let lastInvite = null;
+let lastSetup = null;
 /** What happened to the last invitation: { status: 'added'|'invited', emailed, reason }. */
 export const lastInviteOutcome = () => lastInvite;
+/** The setup code made for the last PIN member added: { name, code, expiresAt } (shown once). */
+export const lastSetupCode = () => lastSetup;
+
+/** A new one-time setup code for someone who signs in with a PIN (their old PIN stops working). */
+export async function newSetupCode(memberId) {
+  assertCan('team');
+  const m = memberOf(memberId);
+  if (!m?.userId) throw new ValidationError('This person hasn’t got an account yet.');
+  if (m.signIn !== 'pin') throw new ValidationError('This person signs in with email. They can reset their password from the sign-in page.');
+  const r = await cloud.newSetupCode(m.userId);
+  Object.assign(m, { pinSet: false, locked: false });
+  commit({ type: 'team:setup-code', id: memberId });
+  return { name: m.name, code: r.code, expiresAt: r.expiresAt };
+}
+
+/** Unlock someone locked out after too many wrong PINs. */
+export async function unlockMember(memberId) {
+  assertCan('team');
+  const m = memberOf(memberId);
+  if (!m?.userId) throw new ValidationError('This person hasn’t got an account yet.');
+  await cloud.unlockMember(m.userId);
+  m.locked = false;
+  commit({ type: 'team:unlocked', id: memberId });
+}
 const cloudUpdateMember = async (id, input = {}) => {
   const prev = memberOf(id) ? { ...memberOf(id) } : null;
-  if (isCloud && prev?.userId && input.email && String(input.email).trim().toLowerCase() !== prev.email) {
+  if (isCloud && prev?.userId && prev.signIn !== 'pin' && input.email && String(input.email).trim().toLowerCase() !== prev.email) {
     throw new ValidationError('This is the email they sign in with. They can change it from their own account.', 'email');
   }
   return withServer(() => team.updateMember(id, input), async (m) => {
     if (!prev) return;
+    const prevAuthority = prev.authority || authorityOf(prev);
     if (prev.userId) {
-      if (m.role !== prev.role) await cloud.setMemberAccess(prev.userId, { role: m.role });
-    } else if (m.role !== prev.role || m.email !== prev.email) {
+      if (m.role !== prev.role || m.authority !== prevAuthority) {
+        await cloud.setMemberAccess(prev.userId, { role: m.role !== prev.role ? m.role : null, authority: m.authority !== prevAuthority ? m.authority : null });
+      }
+    } else if (m.role !== prev.role || m.email !== prev.email || m.authority !== prevAuthority) {
       if (m.email !== prev.email) await cloud.cancelInvite(prev.email);
-      await cloud.inviteMember(m.email, m.role === 'owner' ? 'manager' : m.role);
+      await cloud.inviteMember(m.email, m.role === 'owner' ? 'manager' : m.role, m.authority === 'ceo' ? 'administrator' : m.authority);
     }
   });
 };
@@ -249,7 +289,7 @@ const cloudSetMemberStatus = async (id, status, opts) => {
     if (!prev || prev.status === status) return;
     if (prev.userId) await cloud.setMemberAccess(prev.userId, { status });
     else if (status === 'suspended') await cloud.cancelInvite(prev.email);
-    else await cloud.inviteMember(prev.email, prev.role === 'owner' ? 'manager' : prev.role);
+    else await cloud.inviteMember(prev.email, prev.role === 'owner' ? 'manager' : prev.role, prev.authority === 'ceo' ? 'administrator' : (prev.authority || null));
   });
 };
 
@@ -282,10 +322,10 @@ const { PROPERTY_TYPES, UNIT_TYPES } = catalogData;
  * user.access lists the member's level per module; user.scope is 'all' or
  * 'assigned' (only user.propertyIds).
  */
-export async function getSession(email) {
+export async function getSession(email, { userId = null } = {}) {
   await latency(40);
-  const member = (email && setActorByEmail(email)) || actor();
-  if (member && email) noteSignIn(member.id);
+  const member = (userId && setActorByUserId(userId)) || (!userId && email && setActorByEmail(email)) || (userId ? null : actor());
+  if (member && (email || userId)) noteSignIn(member.id);
   const role = ROLES[member?.role];
   const organisations = member
     ? [{ ...byId(db.organisations, member.organisationId), role: role?.label || member.role }]
@@ -294,6 +334,7 @@ export async function getSession(email) {
     ? {
       id: member.id, name: member.name, email: member.email, photo: member.photo, jobTitle: member.jobTitle,
       role: member.role, roleLabel: role?.label, scope: member.scope, propertyIds: [...member.propertyIds],
+      userId: member.userId || null, authority: authorityOf(member), authorityLabel: AUTHORITIES[authorityOf(member)].label, signIn: member.signIn || 'email',
       access: accessOf(member), demoAccount: member.demoAccount,
     }
     : db.user;
@@ -693,6 +734,10 @@ export async function getSetupProgress(orgId) {
 
 /** Pilot administration (cloud only). Every call is checked by the database. */
 export const isPilotAdmin = () => isCloud && Boolean(cloud.context()?.isAdmin);
+/** The open company's name (for instructions such as the setup code). */
+export const currentCompanyName = () => (isCloud ? cloud.currentCompany()?.name : db.organisations?.[0]?.name) || '';
+/** Administrative actions in the open company (CEOs and Administrators; cloud only). */
+export const companyAudit = () => (isCloud ? cloud.companyAudit() : Promise.resolve([]));
 export const pilotAdmin = cloud.admin;
 export const FEEDBACK_MODULES = {
   overview: 'Overview', properties: 'Properties & rooms', tenants: 'Tenants', leases: 'Leases', finance: 'Rent & payments',

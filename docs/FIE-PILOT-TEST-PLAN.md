@@ -1,6 +1,6 @@
 # FIE pilot test plan and results
 
-**Version:** 0.5.0 (pilot preparation) · **Results recorded:** 9 December 2026
+**Version:** 0.6.0 (access and team sign-in) · **Results recorded:** 10 December 2026
 
 A result is marked **Passed** only if the test was actually executed and passed. Tests that are written but could not be run yet are marked **Not run**, with the reason.
 
@@ -8,12 +8,12 @@ A result is marked **Passed** only if the test was actually executed and passed.
 
 | Suite | Command | What it exercises | Status |
 |---|---|---|---|
-| Business rules (11 suites, 216 checks) | `npm test` | The real service layer in Node: properties, tenancies, finance, permissions, audit, data integrity. Includes `pilot-workflow`, which runs in **cloud mode** with an empty company workspace. | **Passed: 11/11 suites** |
-| Cloud UI smoke (37 checks) | `node tests/browser/cloud-smoke.mjs` | The real app in headless Chrome, cloud mode, with Supabase answered by an in-memory mock. Covers sign-in, onboarding, saving, reload, feedback, Settings, conflicts, the demo company, admin, recovery and phone widths. | **Passed: 37/37** |
+| Business rules (12 suites) | `npm test` | The real service layer in Node: properties, tenancies, finance, permissions, audit, data integrity. Includes `pilot-workflow` (cloud mode, empty workspace) and `access-api-test` (the registration / PIN sign-in endpoint against a fake Supabase: input checks, PIN rules, setup-code hashing, rate limits, lockout replies, caller verification). | **Passed: 12/12 suites** (access-api-test: 52 checks) |
+| Cloud UI smoke (51 checks) | `node tests/browser/cloud-smoke.mjs` | The real app in headless Chrome, cloud mode, with Supabase answered by an in-memory mock. Covers the sign-in choice, an approved CEO's first open, saving by section, reload, feedback, Settings, conflicts, the demo company, admin and registration requests, recovery, requesting a company, the company → name → PIN sign-in (setup code, weak PIN, wrong PIN), and phone widths. | **Passed: 51/51** |
 | Demo regression sweep | `node tests/browser/pages.mjs` | Every main page and detail page in the existing demo mode | **Passed: 16 pages, no errors** |
 | Layout fit | `node tests/browser/fit.mjs <email> <width> …` | Text spilling out of boxes, sideways scrolling | **Passed: 10 pages at 390, 768 and 1280 px** |
 | Role sweep | `node tests/browser/rolesweep.mjs <email>` | What each role can open | **Passed: facility officers (2 accounts)** |
-| **Live isolation (60 checks)** | `npm run test:cloud -- --dev` | Real Supabase: RLS and the checked functions, with real user tokens | **Not run: no Supabase project yet** |
+| **Live access and isolation (110 checks)** | `npm run test:cloud -- --dev` | Real Supabase (dev) after migration 0003: registration → approval, isolation between companies, the four levels, section permissions and property clearance, PIN sign-in, setup codes, lockout and unlock, internal functions closed to browsers, backups and restore | **Passed: 110/110 on dev, 10 December 2026** (test users and companies removed afterwards) |
 
 The mock in the cloud UI test proves the **app** behaves correctly. It does **not** prove the **database** enforces isolation. Only the live isolation test proves that, and it must pass before the pilot opens.
 

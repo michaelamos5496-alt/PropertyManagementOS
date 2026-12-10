@@ -5,10 +5,12 @@
  *
  * Serves FIE in cloud mode (port 4320) pointed at a fake project, and answers
  * the browser's Supabase requests from a small in-memory mock (Chrome DevTools
- * request interception). It exercises the real app code end to end: sign-in,
- * onboarding, empty workspace, saving, reload persistence, feedback, Settings,
- * the conflict banner, the demo company, pilot admin and sign-out, on desktop
- * and phone widths.
+ * request interception). It exercises the real app code end to end: the
+ * sign-in choice, an approved CEO's first open (setup_workspace), saving by
+ * section, reload persistence, feedback, Settings, the conflict banner, the
+ * demo company, pilot admin with registration requests, sign-out, password
+ * recovery, a registration request from a signed-in person, and the team
+ * company → name → PIN sign-in, on desktop and phone widths.
  *
  * The mock is NOT a security test: database isolation is tested against a
  * real project by tests/cloud/isolation.mjs.
@@ -26,29 +28,104 @@ mkdirSync(SHOTS, { recursive: true });
 const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 /* ------------------------------------------------------------------ mock */
+// Ama is the CEO of an approved company (Kwahu Lettings) whose workspace has
+// not been opened yet; Yaw is a team member there who signs in with a PIN.
+const AMA = '00000000-0000-4000-8000-000000000001';
+const YAW = '00000000-0000-4000-8000-000000000003';
+const KWAHU = '10000000-0000-4000-8000-000000000001';
+const SECTIONS = ['settings', 'structure', 'tenancy', 'finance', 'maintenance', 'team', 'activity'];
+const SECTION_KEYS = {
+  structure: ['properties', 'buildings', 'floors', 'variants', 'units'],
+  tenancy: ['tenants', 'leases'],
+  finance: ['charges', 'adjustments', 'payments', 'allocations', 'deposits', 'depositTransactions', 'expenses', 'followUps', 'finance'],
+  maintenance: ['maintenance'], team: ['team'],
+  activity: ['auditLog', 'activities', 'notifications', 'documents', 'sequences', 'feedback'],
+};
+const sectionOf = (key) => Object.entries(SECTION_KEYS).find(([, keys]) => keys.includes(key))?.[0] || 'settings';
+const emptySections = () => Object.fromEntries(SECTIONS.map((s) => [s, { data: {}, version: 0 }]));
+const newWorkspace = () => ({ sections: emptySections(), version: 0, updatedAt: new Date().toISOString() });
 const state = {
-  users: [{ id: '00000000-0000-4000-8000-000000000001', email: 'ama@example.com', password: 'Correct-horse-1' }],
-  access: new Set(['ama@example.com']),
+  users: [
+    { id: AMA, email: 'ama@example.com', password: 'Correct-horse-1' },
+    { id: YAW, email: 'pin.0a1b2c3d4e5f60718293a4b5@members.fie.invalid', password: null },
+  ],
+  access: new Set(),
   admins: new Set(),
-  companies: [], members: [], workspaces: {}, feedback: [], events: [], saves: 0,
+  companies: [{ id: KWAHU, name: 'Kwahu Lettings', city: 'Accra', currency: 'GHS', is_demo: false, status: 'active', created_by: AMA }],
+  members: [
+    { company_id: KWAHU, user_id: AMA, email: 'ama@example.com', display_name: 'Ama Mensah', role: 'owner', authority: 'ceo', sign_in: 'email', status: 'active' },
+    { company_id: KWAHU, user_id: YAW, email: null, display_name: 'Yaw Boateng', role: 'facility_officer', authority: 'member', sign_in: 'pin', pin_set: false, member_ref: '20000000-0000-4000-8000-000000000003', status: 'active' },
+  ],
+  setupCode: 'ABCD-EFGH',
+  workspaces: { [KWAHU]: newWorkspace() },
+  requests: [{ id: '30000000-0000-4000-8000-000000000001', company_name: 'Adenta Rentals', city: 'Accra', ceo_name: 'Esi Owusu', email: 'esi@example.com', phone: '', estimate: '6–20', message: '', status: 'pending', created_at: new Date().toISOString() }],
+  feedback: [], events: [], saves: 0, setups: 0,
 };
 const uuid = () => crypto.randomUUID();
 const userOf = (auth) => state.users.find((u) => auth === `Bearer tok-${u.id}`);
-const roleIn = (user, companyId) => {
+const memberOf = (user, companyId) => {
   const c = state.companies.find((x) => x.id === companyId);
   const m = state.members.find((x) => x.company_id === companyId && x.user_id === user?.id);
-  return c?.status === 'active' && m?.status === 'active' ? m.role : null;
+  return c?.status === 'active' && m?.status === 'active' ? m : null;
 };
+const roleIn = (user, companyId) => memberOf(user, companyId)?.role || null;
+/** The whole workspace as one document (what a CEO sees). */
+const docOf = (companyId) => Object.assign({}, ...SECTIONS.map((s) => state.workspaces[companyId].sections[s].data));
+const readableFor = (role) => SECTIONS.filter((s) => s !== 'finance' || !['facilities_lead', 'facility_officer'].includes(role));
 const fail = (status, message) => ({ status, body: { message, code: 'P0001' } });
+const session = (user) => ({ access_token: `tok-${user.id}`, refresh_token: `ref-${user.id}`, expires_in: 3600, user: { id: user.id, email: '' } });
+function writeDoc(companyId, data) {
+  const w = state.workspaces[companyId];
+  const split = Object.fromEntries(SECTIONS.map((s) => [s, {}]));
+  for (const [k, v] of Object.entries(data)) if (k !== 'pendingInvites') split[sectionOf(k)][k] = v;
+  for (const s of SECTIONS) { w.sections[s].data = split[s]; w.sections[s].version += 1; }
+  w.version += 1; w.updatedAt = new Date().toISOString();
+}
+const versionsOf = (companyId) => Object.fromEntries(SECTIONS.map((s) => [s, state.workspaces[companyId].sections[s].version]));
+
+/** /api/access, as api/access.js answers it. */
+function accessApi(body, me) {
+  const pinMember = (companyId, ref) => state.members.find((m) => m.company_id === companyId && m.member_ref === ref && m.sign_in === 'pin' && m.status === 'active');
+  if (body.action === 'register') {
+    state.requests.push({ id: uuid(), company_name: body.companyName, city: body.city || '', ceo_name: body.ceoName, email: body.email, phone: body.phone || '', status: 'pending', created_at: new Date().toISOString() });
+    return { status: 200, body: { ok: true } };
+  }
+  if (body.action === 'lookup') {
+    const key = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const c = state.companies.find((x) => !x.is_demo && x.status === 'active' && key(x.name) === key(body.company));
+    if (!c) return { status: 404, body: { error: 'company_not_found' } };
+    const members = state.members.filter((m) => m.company_id === c.id && m.sign_in === 'pin' && m.status === 'active')
+      .map((m) => { const [first, last = ''] = m.display_name.split(' '); return { ref: m.member_ref, label: `${first}${last ? ` ${last[0]}.` : ''}`, needsSetup: !m.pin_set }; });
+    return { status: 200, body: { companyId: c.id, name: c.name, members } };
+  }
+  if (body.action === 'setup') {
+    const m = pinMember(body.companyId, body.ref);
+    if (!m || String(body.code).toUpperCase() !== state.setupCode) return { status: 401, body: { error: 'invalid_code', field: 'code' } };
+    if (body.pin === '123456') return { status: 400, body: { error: 'weak_pin', message: 'That PIN is too easy to guess. Choose six digits without an obvious pattern.', field: 'pin' } };
+    const user = state.users.find((u) => u.id === m.user_id);
+    user.password = body.pin; m.pin_set = true; state.setupCode = null;
+    return { status: 200, body: { session: session(user), name: m.display_name } };
+  }
+  if (body.action === 'signin') {
+    const m = pinMember(body.companyId, body.ref);
+    const user = m && state.users.find((u) => u.id === m.user_id);
+    if (!user || user.password !== body.pin) return { status: 401, body: { error: 'signin_failed', attemptsLeft: 4 } };
+    return { status: 200, body: { session: session(user), name: m.display_name } };
+  }
+  if (!me) return { status: 401, body: { error: 'not_signed_in' } };
+  return { status: 400, body: { error: 'invalid_request' } };
+}
+
 function mock(method, url, headers, raw) {
   const u = new URL(url);
   const body = raw ? JSON.parse(raw) : {};
   const me = userOf(headers.Authorization || headers.authorization);
   const path = u.pathname;
+  if (path === '/api/access') return accessApi(body, me);
   if (path === '/auth/v1/token') {
     const grant = u.searchParams.get('grant_type');
     const user = grant === 'password'
-      ? state.users.find((x) => x.email === String(body.email).toLowerCase() && x.password === body.password)
+      ? state.users.find((x) => x.email === String(body.email).toLowerCase() && x.password && x.password === body.password)
       : state.users.find((x) => body.refresh_token === `ref-${x.id}`);
     if (!user) return { status: 400, body: { error: 'invalid_grant', error_description: 'Invalid login credentials' } };
     return { status: 200, body: { access_token: `tok-${user.id}`, refresh_token: `ref-${user.id}`, expires_in: 3600, user: { id: user.id, email: user.email } } };
@@ -61,55 +138,86 @@ function mock(method, url, headers, raw) {
   if (path === '/auth/v1/recover') { state.recoverRequests = [...(state.recoverRequests || []), body.email]; return { status: 200, body: {} }; }
   if (path === '/auth/v1/user') return me ? { status: 200, body: { id: me.id, email: me.email } } : { status: 401, body: { msg: 'invalid JWT' } };
   if (path === '/auth/v1/logout') return { status: 204, body: null };
-  if (path === '/auth/v1/recover') return { status: 200, body: {} };
   if (!me) return { status: 401, body: { message: 'JWT expired' } };
 
   if (path.startsWith('/rest/v1/rpc/')) {
     const fn = path.slice('/rest/v1/rpc/'.length);
+    const isCeo = state.members.some((m) => m.user_id === me.id && m.authority === 'ceo' && m.status === 'active');
     if (fn === 'my_context') {
       return { status: 200, body: {
-        userId: me.id, email: me.email, isAdmin: state.admins.has(me.id), canCreateCompany: state.access.has(me.email) || state.admins.has(me.id),
-        companies: state.members.filter((m) => m.user_id === me.id).map((m) => { const c = state.companies.find((x) => x.id === m.company_id); return { id: c.id, name: c.name, city: c.city, currency: c.currency, isDemo: c.is_demo, status: c.status, role: m.role, memberStatus: m.status }; }),
+        userId: me.id, email: me.email, isAdmin: state.admins.has(me.id),
+        canCreateCompany: state.access.has(me.email) || state.admins.has(me.id) || isCeo,
+        canCreateOwnCompany: state.admins.has(me.id),
+        companies: state.members.filter((m) => m.user_id === me.id).map((m) => { const c = state.companies.find((x) => x.id === m.company_id); return { id: c.id, name: c.name, city: c.city, currency: c.currency, isDemo: c.is_demo, status: c.status, role: m.role, authority: m.authority, memberStatus: m.status }; }),
       } };
     }
     if (fn === 'create_company') {
-      if (!state.access.has(me.email)) return fail(400, 'not_on_pilot');
+      if (!body.p_is_demo && !state.admins.has(me.id)) return fail(400, 'registration_required');
+      if (!(state.access.has(me.email) || state.admins.has(me.id) || isCeo)) return fail(400, 'not_on_pilot');
       const id = uuid();
       state.companies.push({ id, name: body.p_name, city: body.p_city, currency: body.p_currency, is_demo: body.p_is_demo, status: 'active', created_by: me.id });
-      state.members.push({ company_id: id, user_id: me.id, email: me.email, display_name: body.p_display_name, role: 'owner', status: 'active' });
-      state.workspaces[id] = { data: {}, version: 0, updatedAt: new Date().toISOString() };
+      state.members.push({ company_id: id, user_id: me.id, email: me.email, display_name: body.p_display_name, role: 'owner', authority: 'ceo', sign_in: 'email', status: 'active' });
+      state.workspaces[id] = newWorkspace();
       return { status: 200, body: { id, version: 0 } };
     }
     if (fn === 'load_workspace') {
-      const role = roleIn(me, body.p_company);
-      if (!role) return fail(400, 'no_access');
+      const m = memberOf(me, body.p_company);
+      if (!m) return fail(400, 'no_access');
       const c = state.companies.find((x) => x.id === body.p_company); const w = state.workspaces[c.id];
-      return { status: 200, body: { company: { id: c.id, name: c.name, city: c.city, currency: c.currency, isDemo: c.is_demo }, role, version: w.version, updatedAt: w.updatedAt, data: w.data,
-        members: state.members.filter((m) => m.company_id === c.id).map((m) => ({ userId: m.user_id, email: m.email, name: m.display_name, role: m.role, status: m.status })), invites: [] } };
+      const readable = readableFor(m.role);
+      return { status: 200, body: { company: { id: c.id, name: c.name, city: c.city, currency: c.currency, isDemo: c.is_demo }, role: m.role, authority: m.authority,
+        version: w.version, updatedAt: w.updatedAt, readable, sections: versionsOf(c.id),
+        data: Object.assign({}, ...readable.map((s) => w.sections[s].data)),
+        members: state.members.filter((x) => x.company_id === c.id).map((x) => ({ userId: x.user_id, email: x.email, name: x.display_name, role: x.role, authority: x.authority, signIn: x.sign_in, status: x.status })), invites: [] } };
     }
-    if (fn === 'save_workspace' || fn === 'reset_demo_workspace') {
-      if (!roleIn(me, body.p_company)) return fail(400, 'no_access');
+    if (fn === 'setup_workspace') {
+      const m = memberOf(me, body.p_company);
+      if (!m) return fail(400, 'no_access');
+      if (m.authority !== 'ceo') return fail(400, 'setup_by_ceo');
+      if (state.workspaces[body.p_company].version > 0) return fail(400, 'workspace_conflict');
       if (body.p_data?.organisations?.[0]?.id !== body.p_company) return fail(400, 'invalid_workspace');
+      writeDoc(body.p_company, body.p_data); state.setups += 1;
+      return { status: 200, body: { version: state.workspaces[body.p_company].version, sections: versionsOf(body.p_company) } };
+    }
+    if (fn === 'save_sections') {
+      const m = memberOf(me, body.p_company);
+      if (!m) return fail(400, 'no_access');
       const w = state.workspaces[body.p_company];
-      if (fn === 'save_workspace' && w.version !== body.p_expected_version) return fail(400, 'workspace_conflict');
-      if (fn === 'reset_demo_workspace' && !state.companies.find((x) => x.id === body.p_company).is_demo) return fail(400, 'not_a_demo_company');
-      w.data = body.p_data; w.version += 1; w.updatedAt = new Date().toISOString(); state.saves += 1;
-      return { status: 200, body: w.version };
+      for (const [s, data] of Object.entries(body.p_sections || {})) {
+        if (!SECTIONS.includes(s)) return fail(400, 'invalid_section');
+        if (Object.keys(data).some((k) => sectionOf(k) !== s)) return fail(400, 'invalid_workspace');
+        if (s === 'finance' && !readableFor(m.role).includes('finance')) return fail(400, 'section_not_allowed');
+        if (s === 'settings' && data.organisations?.[0]?.id !== body.p_company) return fail(400, 'invalid_workspace');
+        if (w.sections[s].version !== body.p_versions?.[s]) return { status: 400, body: { message: 'workspace_conflict', code: 'P0001', hint: s } };
+      }
+      const out = {};
+      for (const [s, data] of Object.entries(body.p_sections)) { w.sections[s].data = data; w.sections[s].version += 1; out[s] = w.sections[s].version; }
+      w.version += 1; w.updatedAt = new Date().toISOString(); state.saves += 1;
+      return { status: 200, body: { version: w.version, sections: out } };
+    }
+    if (fn === 'save_workspace') return fail(400, 'app_updated');
+    if (fn === 'reset_demo_workspace') {
+      if (!roleIn(me, body.p_company)) return fail(400, 'no_access');
+      if (!state.companies.find((x) => x.id === body.p_company).is_demo) return fail(400, 'not_a_demo_company');
+      writeDoc(body.p_company, body.p_data);
+      return { status: 200, body: { version: state.workspaces[body.p_company].version, sections: versionsOf(body.p_company) } };
     }
     if (fn.startsWith('admin_')) {
       if (!state.admins.has(me.id)) return fail(400, 'no_access');
       if (fn === 'admin_overview') return { status: 200, body: {
-        companies: state.companies.map((c) => { const d = state.workspaces[c.id].data; const n = (k) => (d[k] || []).length;
-          return { id: c.id, name: c.name, city: c.city, isDemo: c.is_demo, status: c.status, createdAt: new Date().toISOString(), members: state.members.filter((m) => m.company_id === c.id).map((m) => ({ userId: m.user_id, email: m.email, role: m.role, status: m.status })), invites: 0,
+        pendingRequests: state.requests.filter((r) => r.status === 'pending').length,
+        companies: state.companies.map((c) => { const d = docOf(c.id); const n = (k) => (d[k] || []).length;
+          return { id: c.id, name: c.name, city: c.city, isDemo: c.is_demo, status: c.status, createdAt: new Date().toISOString(), members: state.members.filter((m) => m.company_id === c.id).map((m) => ({ userId: m.user_id, email: m.email, name: m.display_name, role: m.role, authority: m.authority, status: m.status })), invites: 0,
             counts: { properties: n('properties'), units: n('units'), tenants: n('tenants'), leases: n('leases'), payments: n('payments'), expenses: n('expenses') }, version: state.workspaces[c.id].version, updatedAt: state.workspaces[c.id].updatedAt, sizeKb: 1, lastSignIn: null, signIns7d: 1, errors7d: 0, feedback: state.feedback.filter((f) => f.company_id === c.id).length, backups: 0 }; }),
         access: [...state.access].map((email) => ({ email, note: '', status: 'active', added_at: new Date().toISOString() })),
       } };
+      if (fn === 'admin_list_requests') return { status: 200, body: state.requests.map((r) => ({ id: r.id, companyName: r.company_name, company_name: r.company_name, city: r.city, ceoName: r.ceo_name, ceo_name: r.ceo_name, email: r.email, phone: r.phone, estimate: r.estimate, message: r.message, status: r.status, createdAt: r.created_at, created_at: r.created_at })) };
       if (fn === 'admin_list_backups') return { status: 200, body: [] };
       return { status: 200, body: null };
     }
     return fail(400, `unknown_function_${fn}`);
   }
-  if (path === '/rest/v1/workspaces' && method === 'GET') { // RLS: active members only
+  if (path === '/rest/v1/workspaces' && method === 'GET') { // RLS: active members only; version column only
     const id = (u.searchParams.get('company_id') || '').replace(/^eq\./, '');
     return { status: 200, body: Object.entries(state.workspaces).filter(([cid]) => (!id || cid === id) && roleIn(me, cid)).map(([cid, w]) => ({ company_id: cid, version: w.version })) };
   }
@@ -193,30 +301,26 @@ await viewport(1440, 960);
 await send('Page.navigate', { url: BASE });
 
 await step('sign-in screen', async () => {
-  await until(`document.querySelector('.signin form [name=password]')`, 'sign-in form');
-  check('signed out: the sign-in screen is shown, not the app', await ev(`!document.querySelector('#view h1')`));
-  await shot('01-signin-desktop');
+  await until(`document.querySelector('.signin form [name=company]')`, 'team sign-in form');
+  check('signed out: the team sign-in (company name) is shown first, not the app', await ev(`!document.querySelector('#view h1')`) && /Company name/.test(await text('.signin')));
+  await shot('01-signin-team-desktop');
+  await click('[data-email]');
+  await until(`document.querySelector('.signin form [name=password]')`, 'email sign-in form');
+  await shot('01b-signin-email-desktop');
   await type('[name=email]', 'ama@example.com'); await type('[name=password]', 'wrong-password');
   await click('.signin__submit');
   await until(`!document.querySelector('.signin__error').hidden`, 'sign-in error');
   check('a wrong password shows a clear error', /don’t match|incorrect|invalid/i.test(await text('.signin__error')), await text('.signin__error'));
 });
 
-await step('onboarding', async () => {
+await step('an approved CEO opens their company for the first time', async () => {
   await type('[name=password]', 'Correct-horse-1');
   await click('.signin__submit');
-  await until(`document.querySelector('.signin [name=displayName]')`, 'onboarding form');
-  check('first sign-in: onboarding welcome with steps', /welcome|set up/i.test(await text('.signin')) && (await ev(`document.querySelectorAll('.onboard-steps li').length`)) >= 3);
-  await shot('02-onboarding-desktop');
-  await click('.signin__submit');
-  await until(`!document.querySelector('.signin__error').hidden`, 'onboarding validation');
-  check('onboarding validates the company name', /company/i.test(await text('.signin__error')));
-  await type('[name=name]', 'Kwahu Lettings'); await type('[name=displayName]', 'Ama Mensah'); await type('[name=city]', 'Accra');
-  await click('.signin__submit');
-  await until(`document.querySelector('#view h1')`, 'app shell after onboarding', 15000);
-  check('a company is created and the empty workspace opens', state.companies.length === 1 && state.saves >= 1, `companies ${state.companies.length}, saves ${state.saves}`);
+  await until(`document.querySelector('#view h1')`, 'app shell after first sign-in', 15000);
+  check('the approved company’s empty workspace is set up once, by its CEO', state.companies.length === 1 && state.setups === 1 && docOf(KWAHU).organisations?.[0]?.id === KWAHU, `companies ${state.companies.length}, setups ${state.setups}`);
+  check('it is saved in sections on the server', state.workspaces[KWAHU].sections.structure.version === 1 && 'properties' in state.workspaces[KWAHU].sections.structure.data && !('properties' in state.workspaces[KWAHU].sections.settings.data));
   const org = await ev(`(async()=>{const m=await import('/js/services/demoDatabase.js'); return {id:m.db.organisations[0]?.id, props:m.db.properties.length, tenants:m.db.tenants.length, team:m.db.team.length}})()`);
-  check('the workspace is this company’s and starts empty', org.id === state.companies[0].id && org.props === 0 && org.tenants === 0 && org.team === 1, JSON.stringify(org));
+  check('the workspace is this company’s and starts empty (CEO and the PIN team member listed)', org.id === state.companies[0].id && org.props === 0 && org.tenants === 0 && org.team === 2, JSON.stringify(org));
   await sleep(1500);
   await shot('03-overview-empty');
   check('a new company sees a Get started checklist with its first step', /Get started/.test(await text('#view')) && await ev(`!!document.querySelector('.get-started__step.is-next [data-action=add-property]')`));
@@ -229,7 +333,7 @@ await step('saving and persistence', async () => {
     const p = await r.createProperty(org, { name:'Osu Court', type:'apartments', address:'12 Oxford Street', area:'Osu', city:'Accra', region:'Greater Accra', owner:'Kwahu Lettings', manager:'Ama Mensah', ownershipType:'company' }).catch(e=>({error:e.message}));
     return p?.error ? p.error : p?.id || 'no id'})()`);
   await sleep(1600);
-  check('a new property is saved to the server', state.saves > before && JSON.stringify(state.workspaces[state.companies[0].id].data).includes('Osu Court'), `result ${created}, saves ${state.saves}`);
+  check('a new property is saved to the server', state.saves > before && JSON.stringify(docOf(state.companies[0].id)).includes('Osu Court'), `result ${created}, saves ${state.saves}`);
   await reloadApp();
   const afterReload = await ev(`(async()=>{const d=(await import('/js/services/demoDatabase.js')).db; return {names:d.properties.map(p=>p.name), org:d.organisations[0]?.id, h1:document.querySelector('#view h1')?.innerText, hash:location.hash}})()`);
   check('after a refresh the session and the property are still there', afterReload?.names?.includes('Osu Court'), JSON.stringify(afterReload));
@@ -259,8 +363,9 @@ await step('settings', async () => {
 await step('changes by a colleague appear without reloading', async () => {
   // A colleague (another device) saves: the server copy moves ahead.
   const w = state.workspaces[state.companies[0].id];
-  w.data = JSON.parse(JSON.stringify(w.data).replace('Osu Court', 'Osu Court Annex'));
-  w.version += 1;
+  const st = w.sections.structure;
+  st.data = JSON.parse(JSON.stringify(st.data).replace('Osu Court', 'Osu Court Annex'));
+  st.version += 1; w.version += 1;
   await send('Page.navigate', { url: `${BASE}#/properties` });
   await sleep(800);
   await ev(`window.dispatchEvent(new Event('focus')); 1`); // as when the person comes back to the tab
@@ -269,12 +374,12 @@ await step('changes by a colleague appear without reloading', async () => {
   const saves = state.saves;
   await ev(`(async()=>{const r=await import('/js/services/repository.js'); const org=(await import('/js/services/demoDatabase.js')).db.organisations[0].id; await r.createProperty(org,{ name:'Dzorwulu House', type:'house', address:'4 Dzorwulu Road', area:'Dzorwulu', city:'Accra', region:'Greater Accra', owner:'Kwahu Lettings', manager:'Ama Mensah', ownershipType:'company' }); return 1})()`);
   await sleep(1600);
-  const saved = JSON.stringify(state.workspaces[state.companies[0].id].data);
+  const saved = JSON.stringify(docOf(state.companies[0].id));
   check('the next save builds on the colleague’s version (no conflict, nothing lost)', state.saves > saves && saved.includes('Osu Court Annex') && saved.includes('Dzorwulu House'));
 });
 
 await step('conflict banner', async () => {
-  state.workspaces[state.companies[0].id].version += 5; // someone else saved
+  { const w = state.workspaces[state.companies[0].id]; w.version += 5; for (const sec of SECTIONS) w.sections[sec].version += 5; } // someone else saved
   await ev(`(async()=>{const r=await import('/js/services/repository.js'); const org=(await import('/js/services/demoDatabase.js')).db.organisations[0].id; await r.createProperty(org,{ name:'Labone Flats', type:'apartments', address:'3 Cantonments Road', area:'Labone', city:'Accra', region:'Greater Accra', owner:'Kwahu Lettings', manager:'Ama Mensah', ownershipType:'company' }); return 1})()`);
   await until(`document.querySelector('.sync-banner:not([hidden])')`, 'sync banner', 6000);
   check('a save conflict shows a reload banner instead of failing silently', /reload/i.test(await text('.sync-banner')));
@@ -287,9 +392,9 @@ await step('demo company', async () => {
   await sleep(500);
   await until(`document.querySelector('#view h1') && document.documentElement.innerText.includes('Sankofa')`, 'demo company open', 20000);
   const demo = state.companies.find((c) => c.is_demo);
-  const data = JSON.stringify(state.workspaces[demo?.id]?.data || {});
+  const data = demo ? JSON.stringify(docOf(demo.id)) : '{}';
   check('the demo company is created separately with sample GHS data', demo && data.includes('Cantonments Court') && !data.includes('Osu Court') && !data.includes('"USD"'), `demo ${!!demo}`);
-  const real = JSON.stringify(state.workspaces[state.companies[0].id].data);
+  const real = JSON.stringify(docOf(state.companies[0].id));
   check('the real company gained no sample records', !real.includes('Cantonments Court'));
   check('the demo company is clearly labelled', /demo/i.test(await text('.sidebar')) || /demo/i.test(await text('#topbar')));
   await shot('06-demo-company');
@@ -306,12 +411,18 @@ await step('pilot admin', async () => {
   await reloadApp();
   await send('Page.navigate', { url: `${BASE}#/pilot-admin` });
   await until(`/Pilot administration/.test(document.querySelector('#view h1')?.innerText||'')`, 'admin page');
+  check('pilot admin opens on Requests, with the waiting count', /Requests\s*1/.test(await text('.segmented')), await text('.segmented'));
+  await click('[data-tab=companies]');
+  await until(`/Kwahu Lettings/.test(document.querySelector('#view')?.innerText||'')`, 'companies tab');
   check('a pilot admin sees companies with counts', /Kwahu Lettings/.test(await text('#view')) && /Properties/.test(await text('#view')));
   await click('[data-tab=feedback]');
   await sleep(1500);
   if (!/deposit/.test(await text('#view'))) console.log('   debug admin feedback:', (await text('#view')).slice(0, 400).replace(/\n/g, ' | '), 'feedback rows in mock:', state.feedback.length);
   await until(`/deposit/.test(document.querySelector('#view')?.innerText||'')`, 'feedback tab');
   check('feedback is listed for the admin', true);
+  await click('[data-tab=requests]');
+  await until(`/Adenta Rentals/.test(document.querySelector('#view')?.innerText||'')`, 'requests tab');
+  check('the platform owner sees waiting registration requests', /Esi Owusu/.test(await text('#view')) && /esi@example\.com/.test(await text('#view')));
   await shot('07-pilot-admin');
 });
 
@@ -363,40 +474,84 @@ await step('password recovery', async () => {
   check('the new password is saved and the person is signed in', state.users[0].password === 'New-password-2026');
 });
 
-await step('demo first, then set up my own company', async () => {
+await step('demo first, then request my own company', async () => {
   state.users.push({ id: '00000000-0000-4000-8000-000000000002', email: 'kofi@example.com', password: 'Kofi-password-1' });
   state.access.add('kofi@example.com');
   await ev(`localStorage.clear(); sessionStorage.clear(); window.__stale = true`);
   await send('Page.navigate', { url: BASE });
-  await until(`!window.__stale && document.querySelector('.signin form [name=password]')`, 'sign-in for second user', 15000);
+  await until(`!window.__stale && document.querySelector('.signin form [name=company]')`, 'sign-in for second user', 15000);
+  await click('[data-email]');
+  await until(`document.querySelector('.signin form [name=password]')`, 'email form');
   await type('[name=email]', 'kofi@example.com'); await type('[name=password]', 'Kofi-password-1');
   await click('.signin__submit');
-  await until(`document.querySelector('[data-demo]')`, 'onboarding with demo button');
-  check('the welcome screen says the company can be set up later', /from the menu under your name/.test(await text('.signin')));
-  await type('[name=displayName]', 'Kofi Boateng');
+  await until(`document.querySelector('[data-request]')`, 'no-company screen');
+  check('someone without a company is offered “Request access” (no self-made companies)', /isn’t part of a company/.test(await text('.signin')) && await ev(`!!document.querySelector('[data-demo]')`));
+  await shot('11-request-or-demo');
   await click('[data-demo]');
   await until(`window.__fieBooted && document.querySelector('#view h1') && /Sankofa/.test(document.documentElement.innerText)`, 'demo company open', 25000);
   await sleep(500);
   await menuItem('create-company');
   await until(`document.querySelector('#company-form')`, 'company form');
-  await shot('11-set-up-company');
-  await click('[form=company-form][type=submit]');
-  await until(`document.querySelector('#company-form [aria-invalid=true]') || /company’s name/.test(document.querySelector('.modal-layer')?.innerText || '')`, 'validation');
-  check('the company form explains a missing name', true);
+  check('the company form asks to send a request, not to create', /Send request/.test(await text('.modal-layer')));
+  await shot('12-request-company');
   await type('#company-form [name=name]', 'Boateng Estates');
   await type('#company-form [name=city]', 'Kumasi');
-  await ev(`window.__stale = true`);
   await click('[form=company-form][type=submit]');
-  await until(`!window.__stale && window.__fieBooted && document.querySelector('#view h1')`, 'own company open', 25000);
-  await sleep(800);
-  const own = state.companies.find((c) => c.name === 'Boateng Estates');
-  const open = await ev(`(async()=>{const d=(await import('/js/services/demoDatabase.js')).db; return {org:d.organisations[0]?.name, props:d.properties.length}})()`);
-  check('my own company is created and opened, empty, separate from the demo', own && !own.is_demo && open.org === 'Boateng Estates' && open.props === 0, JSON.stringify(open));
-  await menuItem('shortcuts'); // menu opens; close it again
-  await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 1`);
-  await sleep(300);
-  await click('[data-action=profile]'); await sleep(500);
-  check('“Set up your company” is gone once I have one; both companies are listed', !(await ev(`!!document.querySelector('[data-profile-action=create-company]')`)) && /Boateng Estates/.test(await text('.popover')) && /Sankofa/.test(await text('.popover')));
+  await until(`!document.querySelector('#company-form')`, 'request sent', 10000);
+  const req = state.requests.find((r) => r.company_name === 'Boateng Estates');
+  check('the request reaches the FIE team with the signed-in email; no company is created', req && req.email === 'kofi@example.com' && !state.companies.some((c) => c.name === 'Boateng Estates'), JSON.stringify(req));
+});
+
+await step('team sign-in: company → name → setup code → PIN', async () => {
+  await viewport(1440, 960);
+  await menuItem('signout');
+  await ev(`localStorage.clear(); sessionStorage.clear(); window.__stale = true`);
+  await send('Page.navigate', { url: BASE });
+  await until(`!window.__stale && document.querySelector('.signin form [name=company]')`, 'team sign-in', 15000);
+  await type('[name=company]', 'Nowhere Homes');
+  await click('.signin__submit');
+  await until(`!document.querySelector('.signin__error').hidden`, 'unknown company error');
+  check('an unknown company name gets a clear message', (await text('.signin__error')).length > 5, await text('.signin__error'));
+  await type('[name=company]', 'kwahu lettings');
+  await click('.signin__submit');
+  await until(`document.querySelector('[data-person]')`, 'team list');
+  const list = await text('.signin__people');
+  check('the team list shows PIN members by first name and initial only', /Yaw B\./.test(list) && !/Ama/.test(list) && !/@/.test(list), list);
+  await shot('13-pick-person');
+  await click('[data-person]');
+  await until(`document.querySelector('.signin [name=code]')`, 'setup screen');
+  await type('[name=code]', 'abcdefgh'); await type('[name=pin]', '123456'); await type('[name=confirm]', '123456');
+  await click('.signin__submit');
+  await until(`!document.querySelector('.signin__error').hidden`, 'weak PIN error');
+  check('an easy PIN is refused', /too easy to guess/.test(await text('.signin__error')), await text('.signin__error'));
+  await type('[name=pin]', '482913'); await type('[name=confirm]', '482913');
+  await shot('14-set-pin');
+  await click('.signin__submit');
+  await until(`window.__fieBooted && document.querySelector('#view h1')`, 'app after PIN setup', 25000);
+  await sleep(600);
+  check('the team member is signed in to their company', state.members.find((m) => m.user_id === YAW).pin_set && /Kwahu Lettings/.test(await text('#view')) && /Yaw/.test(await text('#view')));
+  check('the hidden sign-in address is never shown or stored', !/members\.fie/.test(await ev(`document.documentElement.innerText + JSON.stringify(localStorage)`)));
+  const nav = await text('.sidebar');
+  check('a facility officer is not shown Finance', /Maintenance/.test(nav) && !/Finance/.test(nav), nav.slice(0, 300));
+  await shot('15-team-member-in');
+  await menuItem('signout');
+  await until(`document.querySelector('.signin form [name=company]')`, 'back to team sign-in', 15000);
+  check('signing out returns a team member to the company sign-in', true);
+  await type('[name=company]', 'Kwahu Lettings');
+  await click('.signin__submit');
+  await until(`document.querySelector('[data-person]')`, 'team list again');
+  await click('[data-person]');
+  await until(`document.querySelector('.signin [name=pin]') && !document.querySelector('.signin [name=code]')`, 'PIN screen');
+  await type('[name=pin]', '000999');
+  await ev(`document.querySelector('.signin form').requestSubmit(); 1`);
+  await until(`!document.querySelector('.signin__error').hidden`, 'wrong PIN error');
+  check('a wrong PIN says how many tries are left', /4 tries left/.test(await text('.signin__error')), await text('.signin__error'));
+  await ev(`(()=>{const p=document.querySelector('[name=pin]'); p.value='482913'; p.dispatchEvent(new Event('input',{bubbles:true})); return 1})()`);
+  await until(`window.__fieBooted && document.querySelector('#view h1')`, 'app after PIN sign-in', 25000);
+  check('six digits sign the team member in straight away', true);
+  await viewport(390, 844, true);
+  await sleep(600);
+  check('a team member’s app fits a phone', !(await overflow()));
 });
 
 const serious = errors.filter((e) => !/workspace_conflict|Failed to load resource|status of 4\d\d/.test(e));

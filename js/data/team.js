@@ -75,6 +75,48 @@ export const ROLES = {
   },
 };
 
+/**
+ * Authority: who may manage people, separate from the job role (which decides
+ * the modules someone can use). Mirrors people_check() in
+ * database/migrations/0003_access_and_sections.sql, which enforces it.
+ *   CEO           everyone, including other CEOs (always has the Owner role)
+ *   Administrator Assistants and Team members
+ *   Assistant     Team members
+ *   Team member   nobody
+ * Nobody but a CEO may hand out a job role with more access than their own.
+ */
+export const AUTHORITIES = {
+  ceo: { label: 'CEO', rank: 4, blurb: 'Leads the company in FIE. Manages everyone, including Administrators.' },
+  administrator: { label: 'Administrator', rank: 3, blurb: 'Manages Assistants and Team members.' },
+  assistant: { label: 'Assistant', rank: 2, blurb: 'Adds and manages Team members.' },
+  member: { label: 'Team member', rank: 1, blurb: 'Uses the parts of FIE their job role allows. Manages nobody.' },
+};
+
+/** Authority for someone saved before authority existed (and in the demo). */
+export function defaultAuthority(role) {
+  return { owner: 'ceo', manager: 'administrator', administration: 'assistant' }[role] || 'member';
+}
+export const authorityOf = (member) => (AUTHORITIES[member?.authority] ? member.authority : defaultAuthority(member?.role));
+export const authorityRank = (member) => AUTHORITIES[authorityOf(member)].rank;
+
+/** Does job role `a` give no more access than job role `b` anywhere? */
+export function roleWithin(a, b) {
+  const ra = ROLES[a]?.access || {};
+  const rb = ROLES[b]?.access || {};
+  return MODULES.filter((m) => m.id !== 'team').every((m) => (LEVELS[ra[m.id]] ?? 0) <= (LEVELS[rb[m.id]] ?? 0));
+}
+
+/** The authorities and job roles `me` may give someone (null target = a new person). */
+export function grantable(me, target = null) {
+  const mine = authorityOf(me);
+  const rank = AUTHORITIES[mine].rank;
+  if (rank < 2) return { authorities: [], roles: [] };
+  if (target && mine !== 'ceo' && authorityRank(target) >= rank) return { authorities: [], roles: [] };
+  const authorities = Object.entries(AUTHORITIES).filter(([id, a]) => (mine === 'ceo' ? (target ? true : id !== 'ceo') : a.rank < rank)).map(([id]) => id);
+  const roles = Object.keys(ROLES).filter((r) => r !== 'owner' && (mine === 'ceo' || roleWithin(r, me.role)));
+  return { authorities, roles };
+}
+
 export const TEAM_GROUPS = {
   leadership: 'Leadership',
   administration: 'Administration',

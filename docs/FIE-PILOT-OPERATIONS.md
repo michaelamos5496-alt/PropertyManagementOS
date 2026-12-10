@@ -47,7 +47,7 @@ The current public demo site (the existing Vercel project, demo data in the brow
 
 In each project:
 
-1. **SQL editor:** run `database/migrations/0001_pilot_workspaces.sql`, the whole file, once.
+1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`), each whole file, once.
 2. **Make yourself a pilot admin.** Sign up once, or invite yourself under Authentication → Users, then run:
    ```sql
    insert into public.pilot_admins (user_id) select id from auth.users where email = 'you@yourdomain.com';
@@ -73,6 +73,9 @@ In each project:
   | `SUPABASE_SERVICE_ROLE_KEY` | pilot **service_role** key (server function only) |
   | `FIE_SITE_URL` | `https://<pilot address>` |
   | `FIE_DEPLOY_BRANCH` | `pilot` |
+  | `RESEND_API_KEY` | Resend API key (**secret**): emails you when a company asks to join |
+  | `FIE_OWNER_EMAIL` | where those emails go (config). If unset, every pilot admin's email is used |
+  | `RESEND_FROM` | optional sender, e.g. `FIE <hello@yourdomain>` (needs a verified domain in Resend). Default: Resend's test sender, which only delivers to your own Resend account email |
 
 - Do the same for `fie-dev` with the dev values, `FIE_ENVIRONMENT=development` and `FIE_DEPLOY_BRANCH=main`.
 
@@ -122,13 +125,38 @@ Don't invite testers until all five pass.
 
 ## Accounts
 
-**Invite a participant** (a property manager joining the pilot): **Pilot administration → Pilot access → Invite a participant**.
+**New companies are approved, never self-made** (migration 0003).
 
-- This adds their email to the pilot list, which allows them to create a company, and sends the invitation email.
-- On first sign-in they create their company and become its owner.
-- Each participant can create up to 2 real companies and 1 demo company. Each company can have up to 25 people.
+1. A company's CEO presses **Request access for your company** on the sign-in screen (or, if already signed in, under their name → Set up your company).
+2. You get an email (Resend), and the request waits in **Pilot administration → Requests**.
+3. **Approve** (you can correct the company name) or **Reject**.
+   - Approving creates the company and makes the requester its **CEO**.
+   - New email: Supabase sends them an invitation to set a password. Existing account: the company appears at their next sign-in.
+   - If the invitation email can't be sent, the approval screen shows a one-time link to pass on yourself.
+4. Two companies can't share a name (case and punctuation ignored): team members find their company by name.
 
-**Team members** are added by each company's owner or manager in **Team & access**. They don't need to be on the pilot list.
+Only pilot admins can create a real company directly. **Pilot access** now only allows a person to open a demo company.
+
+**Levels inside a company** (set in Team & access, enforced by the database):
+
+| Level | Can add or change | Notes |
+|---|---|---|
+| CEO | everyone | Always has the Owner job role. A company always keeps an active CEO. |
+| Administrator | Assistants and Team members | |
+| Assistant | Team members | |
+| Team member | nobody | |
+
+Nobody but a CEO can give a job role with more module access than their own. Nobody can change their own level.
+
+**Team members without email** sign in with **company name → their name → 6-digit PIN**.
+
+- Whoever adds them gets a one-time **setup code** (`ABCD-2345`, valid 3 days) to hand over in person or by phone. FIE never emails or stores it (only a hash).
+- On first sign-in they enter the code and choose their PIN. Easy PINs (123456, 111111…) are refused.
+- 5 wrong PINs lock the account for 15 minutes; the third lock lasts until a manager presses **Unlock** on their page.
+- Forgotten PIN: **New setup code** on their page. The old PIN stops working at once.
+- The sign-in list shows first name and last initial only (plus department if two match). It shows no emails, phone numbers or roles.
+
+People with email (usually CEOs and administrators) still sign in with email and password.
 
 **Disable access:**
 
@@ -136,7 +164,7 @@ Don't invite testers until all five pass.
 |---|---|---|
 | one person in one company | Pilot administration → Companies → **Suspend** next to them (or the company owner does it in Team & access) | They can't open that company; nothing is deleted. **Reactivate** reverses it. |
 | a whole company | Companies → **Disable** | Nobody can open it until enabled; data kept. |
-| a participant creating companies | Pilot access → **Disable** | Existing companies unaffected. |
+| a participant opening demo companies | Pilot access → **Disable** | Existing companies unaffected. |
 | a person entirely | Supabase → Authentication → Users → the user → **Ban** (or delete) | Ends all sign-ins. |
 
 Signed-in sessions refresh hourly, so a suspension takes effect at the person's next save, or within the hour.
@@ -207,7 +235,8 @@ The recovery path is covered by the live isolation test: it backs up, changes da
 3. If there's a database change, add a **new** file `database/migrations/000N_<what>.sql`. Never edit one that has been run.
    - Wrap it in `begin;` … `commit;`, so it applies completely or not at all.
    - Include `insert into public.fie_migrations (name) values ('000N_<what>');`. The name is unique, so a second run fails and changes nothing.
-   - Run it on dev, test, then run it on pilot **before** deploying the app that needs it.
+   - Run it on dev, test, then run it on pilot **immediately before** deploying the app that needs it.
+   - 0003 is a hard switch: after it, the previous app version can't save (it is asked to reload), and the new app can't work without it. Run it and deploy within a few minutes of each other.
    - Check what has been run with `select * from fie_migrations order by applied_at;`.
 4. In Pilot administration, use **Back up now** for any company that matters.
 5. Release to pilot:

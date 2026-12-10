@@ -9,7 +9,7 @@ import { date, timeAgo, pluralize } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, badge, emptyState, cardHead, ACTIVITY_ICONS } from '../components/ui.js';
-import { openMemberForm, openMemberStatusDialog, openAssignPropertiesDialog, accessList } from '../components/teamForms.js';
+import { openMemberForm, openMemberStatusDialog, openAssignPropertiesDialog, openSetupCodeDialog, accessList } from '../components/teamForms.js';
 import { toast } from '../components/toast.js';
 import { signInAs } from '../components/signIn.js';
 import { confirmDialog } from '../components/modal.js';
@@ -40,9 +40,25 @@ export default async function teamMemberPage(ctx) {
     if (ok) signInAs(m.email);
   };
 
+  const pinMember = repo.isCloud && m.signIn === 'pin' && m.userId;
+  const newCode = async () => {
+    const ok = await confirmDialog({
+      title: `New setup code for ${m.name}?`,
+      text: `Their current PIN stops working straight away. They sign in with the new code and choose a new PIN.`,
+      confirmLabel: 'Make a new code',
+    });
+    if (!ok) return;
+    try { openSetupCodeDialog(await repo.newSetupCode(m.id)); ctx.reload(); } catch (error) { toast({ tone: 'warning', title: 'No code made', text: error.message }); }
+  };
+  const unlock = async () => {
+    try { await repo.unlockMember(m.id); toast({ tone: 'success', title: `${m.name} unlocked`, text: 'They can sign in with their PIN again.' }); ctx.reload(); } catch (error) { toast({ tone: 'warning', title: 'Not unlocked', text: error.message }); }
+  };
+
   const actions = manage ? [
     // Demo only: with real accounts nobody can open another person's account.
     ...(active && !m.isYou && !repo.isCloud ? [{ id: 'switch', label: 'Sign in as them', icon: 'swap' }] : []),
+    ...(pinMember && m.locked && !m.isYou ? [{ id: 'unlock', label: 'Unlock', icon: 'restore' }] : []),
+    ...(pinMember && active && !m.isYou ? [{ id: 'code', label: 'New setup code', icon: 'lock' }] : []),
     ...(!m.isYou ? [{ id: 'status', label: active ? 'Suspend' : 'Reactivate', icon: active ? 'lock' : 'restore' }] : []),
     { id: 'edit', label: 'Edit', icon: 'edit', variant: 'primary' },
   ] : [];
@@ -99,6 +115,8 @@ export default async function teamMemberPage(ctx) {
       if (id === 'edit') edit();
       if (id === 'status') changeStatus();
       if (id === 'switch') switchTo();
+      if (id === 'code') newCode();
+      if (id === 'unlock') unlock();
     },
     html: html`
       <section class="page-head">
@@ -108,6 +126,7 @@ export default async function teamMemberPage(ctx) {
             <p class="page-head__meta">${m.jobTitle} · ${m.groupLabel}${m.isYou ? ' · This is you' : ''}</p>
             <h1 class="display page-head__title" style="max-width:none">${m.name}</h1>
             <div class="property-head__tags">
+              <span class="glass-tag">${m.authorityLabel}</span>
               <span class="glass-tag">${m.roleLabel}</span>
               <span class="glass-tag">${m.clearanceLabel}</span>
               ${active ? '' : html`<span class="glass-tag">Suspended</span>`}
@@ -116,6 +135,11 @@ export default async function teamMemberPage(ctx) {
         </div>
       </section>
 
+      ${active && m.locked ? html`
+        <div class="notice notice--warning archived-banner" role="status">
+          ${icon('lock', 16)}<span>Locked after too many wrong PINs. ${m.name} can’t sign in until the lock ends${manage ? ' or you unlock them' : ''}.</span>
+          ${manage && !m.isYou ? html`<button class="btn btn--secondary btn--sm" type="button" data-action="unlock">${icon('restore', 14)} Unlock</button>` : ''}
+        </div>` : ''}
       ${active ? '' : html`
         <div class="notice notice--warning archived-banner" role="status">
           ${icon('lock', 16)}<span>Suspended: ${m.name} can’t sign in. Everything they recorded keeps their name.</span>
@@ -125,6 +149,7 @@ export default async function teamMemberPage(ctx) {
       <div class="grid grid--2" style="align-items:start">
         <article class="card">
           ${cardHead('Role & access', manage ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="edit">${icon('edit', 14)} Change</button>` : '')}
+          <p class="role-summary__blurb"><strong>${m.authorityLabel}.</strong> ${m.authorityBlurb}</p>
           <p class="role-summary__blurb"><strong>${m.roleLabel}.</strong> ${m.roleBlurb}</p>
           ${accessList(m.access, catalog)}
           <p class="meta" style="margin-top:12px">“View only” areas can be opened but nothing in them can be changed. Areas with no access are hidden from their menus and search.</p>
@@ -159,7 +184,9 @@ export default async function teamMemberPage(ctx) {
         <article class="card">
           ${cardHead('Account')}
           ${kv([
-            ['Sign-in email', html`<a href="mailto:${m.email}">${m.email}</a>`],
+            ['Signs in with', m.signIn === 'pin' ? 'Company name, their name and a PIN' : 'Email and password'],
+            ['Sign-in email', m.email ? html`<a href="mailto:${m.email}">${m.email}</a>` : ''],
+            ['PIN', m.signIn === 'pin' ? (m.locked ? badge('Locked', 'danger') : m.pinSet ? badge('Set', 'success') : badge('Waiting for first sign-in', 'warning')) : ''],
             ['Phone', m.phone ? html`<a class="num" href="tel:${m.phone}">${m.phone}</a>` : ''],
             ['Team', m.groupLabel],
             ['Status', active ? badge('Active', 'success') : badge('Suspended', 'danger')],
@@ -193,6 +220,7 @@ export default async function teamMemberPage(ctx) {
       const cleanup = createCleanup();
       cleanup.add(delegate(root, 'click', '[data-action="edit"]', edit));
       cleanup.add(delegate(root, 'click', '[data-action="status"]', changeStatus));
+      cleanup.add(delegate(root, 'click', '[data-action="unlock"]', unlock));
       cleanup.add(delegate(root, 'click', '[data-action="add-properties"]', addProperties));
       cleanup.add(delegate(root, 'click', '[data-action="all-properties"]', allPropertiesAccess));
       cleanup.add(delegate(root, 'click', '[data-unassign]', (_e, el) => removeProperty(el.dataset.unassign)));

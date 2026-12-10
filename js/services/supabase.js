@@ -209,7 +209,10 @@ export function consumeAuthLink() {
 /** Fill in the user's id and email (after an email link). */
 export async function loadUser() {
   const u = await request('/auth/v1/user');
-  session.user = { id: u.id, email: String(u.email || '').toLowerCase() };
+  // PIN members sign in through a hidden address (…@members.fie.invalid):
+  // it is not theirs to see or use, so the app treats them as having no email.
+  const email = String(u.email || '').toLowerCase();
+  session.user = { id: u.id, email: email.endsWith('@members.fie.invalid') ? '' : email };
   store(session);
   return session.user;
 }
@@ -275,4 +278,32 @@ export async function callServer(path, body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new SupabaseError(data.error || `Request failed (${res.status}).`, { code: data.error || '', status: res.status });
   return data;
+}
+
+/**
+ * Call FIE's server before anyone is signed in (registration, the company →
+ * name → PIN sign-in). Errors keep the server's code, e.g. 'locked'.
+ */
+export async function callPublic(path, body) {
+  let res;
+  try {
+    res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw new SupabaseError('Can’t reach FIE’s servers. Check your internet connection and try again.', { code: 'network' });
+  }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 404 && !data.error) throw new SupabaseError('FIE’s server isn’t available here.', { code: 'not_configured', status: 404 });
+  if (!res.ok) {
+    const e = new SupabaseError(data.message || data.error || `Request failed (${res.status}).`, { code: data.error || '', status: res.status });
+    Object.assign(e, { field: data.field, until: data.until, attemptsLeft: data.attemptsLeft });
+    throw e;
+  }
+  return data;
+}
+
+/** Keep a session FIE's server signed in for (PIN sign-in). Returns the user. */
+export async function adoptSession(body, { remember = true } = {}) {
+  persistent = remember;
+  store(fromTokenResponse(body));
+  return loadUser();
 }

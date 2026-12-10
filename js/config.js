@@ -12,7 +12,7 @@ export const config = Object.freeze({
   appName: 'FIE',
   /** Former product name; kept for storage keys and imported records. */
   formerName: 'EstateOS',
-  version: '0.5.0',
+  version: '0.6.0',
   phase: 'Pilot preparation',
 
   /**

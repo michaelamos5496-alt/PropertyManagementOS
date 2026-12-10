@@ -15,7 +15,7 @@
  */
 
 import { db, byId, setActorResolver } from './demoDatabase.js';
-import { ROLES, LEVELS, MODULES } from '../data/team.js';
+import { ROLES, LEVELS, MODULES, authorityRank } from '../data/team.js';
 import { isCloud } from './environment.js';
 
 export class PermissionError extends Error {
@@ -69,6 +69,13 @@ export function setActorByEmail(email) {
   return member || null;
 }
 
+/** Set the signed-in member by their account id (real accounts, including PIN sign-in). */
+export function setActorByUserId(userId) {
+  const member = (db.team || []).find((m) => m.userId && m.userId === userId && m.status === 'active');
+  actorId = member?.id || null;
+  return member || null;
+}
+
 /** The active member with this email (sign-in check), without signing in. */
 export function memberForEmail(email) {
   const e = String(email || '').trim().toLowerCase();
@@ -77,7 +84,11 @@ export function memberForEmail(email) {
 
 /** Effective access per module for a member (role defaults). */
 export function accessOf(member) {
-  return { ...(ROLES[member?.role]?.access || {}) };
+  const access = { ...(ROLES[member?.role]?.access || {}) };
+  // Team & access follows authority: CEOs, Administrators and Assistants
+  // manage people; Team members don't (see AUTHORITIES in data/team.js).
+  if (member) access.team = authorityRank(member) >= 2 ? 'manage' : 'none';
+  return access;
 }
 
 /** Does the signed-in member have at least `level` on `module`? */

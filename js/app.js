@@ -285,7 +285,14 @@ function applyOrganisation(orgId) {
 }
 
 function openOwnCompanyForm() {
-  openCompanyForm({ displayName: session?.user?.name || '', create: (input) => cloud.createCompany(input), onCreated: (id) => switchOrganisation(id) });
+  const direct = Boolean(cloud.context()?.canCreateOwnCompany);
+  openCompanyForm({
+    displayName: session?.user?.name || '',
+    email: cloud.context()?.email || '',
+    create: (input) => cloud.createCompany(input),
+    onCreated: (id) => switchOrganisation(id),
+    request: direct ? null : (input) => cloud.publicAccess.register(input),
+  });
 }
 
 async function switchOrganisation(orgId) {
@@ -571,7 +578,7 @@ async function bootCloud() {
   if (!user) {
     window.__fieBooted = true;
     await hideSplash();
-    user = await cloudAuth.signIn({ notice });
+    user = await cloudAuth.start({ notice });
   }
 
   let ctx = await cloud.loadContext();
@@ -586,7 +593,7 @@ async function bootCloud() {
         onSignOut: cloudSignOut,
       });
     }
-    companyId = await cloudAuth.onboarding({ email: user.email, canCreate: ctx.canCreateCompany, create: (input) => cloud.createCompany(input), onSignOut: cloudSignOut });
+    companyId = await cloudAuth.onboarding({ email: user.email, canCreate: ctx.canCreateCompany, canCreateOwn: ctx.canCreateOwnCompany !== false, create: (input) => cloud.createCompany(input), onSignOut: cloudSignOut });
     ctx = await cloud.loadContext();
   }
 
@@ -609,8 +616,8 @@ async function bootCloud() {
     onSwitch: (id) => switchOrganisation(id),
   });
 
-  session = await repo.getSession(user.email);
-  if (session.user?.email !== user.email) {
+  session = await repo.getSession(user.email, { userId: user.id });
+  if (session.user?.userId !== user.id) {
     return cloudAuth.blocked({ title: 'Your access is paused', text: 'Your account is suspended in this company. Ask its owner to reactivate it.', onSignOut: cloudSignOut });
   }
   session.organisations = ctx.companies.filter((c) => c.status === 'active' && c.memberStatus === 'active').map(companyLabel);
