@@ -127,6 +127,108 @@ r = await post({ action: 'add-member', companyId: CO, name: 'Yaw Boateng', role:
 const added = calls.find((c) => c.path.endsWith('svc_add_pin_member'));
 t('a PIN member is added with a one-time code shown once', r.status === 200 && /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(r.body.code) && r.body.memberRef === REF);
 t('only the code’s hash is stored', added && !JSON.stringify(added.body).includes(r.body.code) && !JSON.stringify(added.body).includes(r.body.code.replace('-', '')));
+// Password reset links (email can't reach the person)
+const OTHER = '44444444-4444-4444-8444-444444444444';
+const withMember = (member, extra = {}) => {
+  reset({ svc_is_admin: false, svc_people_check: null, ...extra });
+  const base = fakeFetch;
+  return async (url, init) => {
+    const path = url.replace('https://fake.supabase.co', '');
+    if (path.startsWith('/rest/v1/company_members')) { calls.push({ path }); return reply(200, member ? [member] : []); }
+    if (path === `/auth/v1/admin/users/${OTHER}`) { calls.push({ path }); return reply(200, { id: OTHER, email: 'kojo@example.com' }); }
+    if (path === '/auth/v1/admin/generate_link') { calls.push({ path, body: JSON.parse(init.body) }); return reply(200, { action_link: 'https://fake.supabase.co/auth/v1/verify?token=SECRET-TOKEN&type=recovery' }); }
+    if (path === '/rest/v1/admin_audit') { calls.push({ path, body: JSON.parse(init.body) }); return reply(201); }
+    return base(url, init);
+  };
+};
+const linkApi = (f) => createAccess({ SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: SERVICE, FIE_SITE_URL: 'https://fie.example.com' }, f);
+const askLink = (f, body, token = 'good-token') => linkApi(f)({ method: 'POST', headers: { authorization: `Bearer ${token}` }, body: { action: 'reset-link', companyId: CO, ...body } });
+const kojo = { role: 'manager', authority: 'administrator', sign_in: 'email', display_name: 'Kojo Asante', email: 'kojo@example.com' };
+
+t('a reset link needs a signed-in caller', (await askLink(withMember(kojo), { userId: OTHER }, 'forged')).status === 401);
+r = await askLink(withMember(kojo), { userId: USER });
+t('nobody makes a reset link for themselves', r.status === 400 && r.body.error === 'cannot_change_self');
+r = await askLink(withMember({ ...kojo, sign_in: 'pin' }), { userId: OTHER });
+t('PIN members get a setup code, not a reset link', r.status === 400 && r.body.error === 'not_an_email_member');
+r = await askLink(withMember(null), { userId: OTHER });
+t('someone outside the company: not found', r.status === 404);
+let f = withMember(kojo, { svc_people_check: 'authority_too_high' });
+r = await askLink(f, { userId: OTHER });
+t('only someone above them may make a reset link', r.status === 403 && r.body.error === 'authority_too_high' && !calls.some((c) => c.path === '/auth/v1/admin/generate_link'));
+f = withMember(kojo);
+r = await askLink(f, { userId: OTHER });
+const gen = calls.find((c) => c.path === '/auth/v1/admin/generate_link');
+const audit = calls.find((c) => c.path === '/rest/v1/admin_audit');
+t('a manager above them gets a one-time recovery link', r.status === 200 && r.body.link.includes('type=recovery') && r.body.email === 'kojo@example.com');
+t('the link is for their account and returns to FIE', gen?.body.type === 'recovery' && gen.body.email === 'kojo@example.com' && gen.body.redirect_to === 'https://fie.example.com/');
+t('making it is audited, without the link', audit?.body.action === 'member.reset_link' && audit.body.actor === USER && audit.body.company_id === CO && !JSON.stringify(audit.body).includes('SECRET-TOKEN'));
+f = withMember({ ...kojo, role: 'owner', authority: 'ceo' }, { svc_is_admin: true, svc_people_check: 'no_access' });
+r = await askLink(f, { userId: OTHER });
+t('the FIE team can make one for a CEO', r.status === 200 && !calls.some((c) => c.path.endsWith('svc_people_check')));
+
+// Setup links: who is this link for?
+const joinFetch = (rows) => async (url, init) => {
+  const path = url.replace('https://fake.supabase.co', '');
+  if (path.startsWith('/rest/v1/company_members')) { calls.push({ path }); return reply(200, rows); }
+  return fakeFetch(url, init);
+};
+reset();
+const join = (rows, body) => createAccess({ SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: SERVICE }, joinFetch(rows))({ method: 'POST', headers: { 'x-forwarded-for': '10.0.0.2' }, body: { action: 'join-info', ...body } });
+r = await join([{ display_name: 'Yaw Kwame Boateng', pin_set: false, companies: { name: 'Kwahu Lettings', status: 'active', is_demo: false } }], { companyId: CO, ref: REF });
+t('a setup link shows the company and first name + initial only', r.status === 200 && r.body.name === 'Kwahu Lettings' && r.body.label === 'Yaw K.' && r.body.needsSetup === true && !('display_name' in r.body));
+t('the link lookup asks only for active PIN members of that company', /company_id=eq\.[0-9a-f-]+&member_ref=eq\.[0-9a-f-]+&status=eq\.active&sign_in=eq\.pin/.test(calls.find((c) => c.path.startsWith('/rest/v1/company_members'))?.path || ''));
+r = await join([], { companyId: CO, ref: REF });
+t('a link for someone removed or replaced is not found', r.status === 404 && r.body.error === 'link_not_found');
+r = await join([{ display_name: 'Yaw B', pin_set: false, companies: { name: 'Demo', status: 'active', is_demo: true } }], { companyId: CO, ref: REF });
+t('demo companies have no setup links', r.status === 404);
+r = await join([{ display_name: 'Yaw B', pin_set: false, companies: { name: 'Off', status: 'disabled', is_demo: false } }], { companyId: CO, ref: REF });
+t('a disabled company’s links don’t work', r.status === 404);
+t('link ids must be real ids', (await join([], { companyId: 'nope', ref: REF })).status === 400);
+
+// New setup link: old PIN and every signed-in device are cut off
+const cutFetch = async (url, init) => {
+  const path = url.replace('https://fake.supabase.co', '');
+  calls.push({ path, method: init.method, body: init.body ? JSON.parse(init.body) : undefined, auth: init.headers.Authorization });
+  if (path === `/auth/v1/admin/users/${OTHER}` && init.method === 'PUT') return reply(200, { id: OTHER, email: 'pin.abc@members.fie.invalid' });
+  if (path === '/auth/v1/token?grant_type=password') return reply(200, { access_token: 'tmp-token', refresh_token: 'x', expires_in: 3600, user: { id: OTHER } });
+  if (path === '/auth/v1/logout?scope=global') return reply(204);
+  if (path.startsWith('/rest/v1/company_members')) return reply(200, [{ member_ref: REF }]);
+  if (path === '/auth/v1/user') return reply(200, { id: USER, email: 'ceo@example.com' });
+  if (path.startsWith('/rest/v1/rpc/')) return reply(200, null);
+  return reply(404, {});
+};
+calls = [];
+r = await createAccess({ SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: SERVICE }, cutFetch)({ method: 'POST', headers: { authorization: 'Bearer good-token' }, body: { action: 'new-code', companyId: CO, userId: OTHER } });
+const pw = calls.find((c) => c.path === `/auth/v1/admin/users/${OTHER}` && c.method === 'PUT');
+const tok = calls.find((c) => c.path === '/auth/v1/token?grant_type=password');
+const out = calls.find((c) => c.path === '/auth/v1/logout?scope=global');
+t('a new setup link returns the code and the person’s reference for the link', r.status === 200 && /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(r.body.code) && r.body.memberRef === REF);
+t('…the old PIN is replaced by a random secret', pw && pw.body.password.length >= 30);
+t('…and every device signed in as them is signed out (global sign-out)', tok?.body.password === pw?.body.password && out?.auth === 'Bearer tmp-token');
+t('the random secret is never returned', !JSON.stringify(r.body).includes(pw?.body.password));
+
+// Removing someone
+const rmFetch = (result) => async (url, init) => {
+  const path = url.replace('https://fake.supabase.co', '');
+  calls.push({ path, method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+  if (path === '/auth/v1/user') return reply(200, { id: USER, email: 'ceo@example.com' });
+  if (path === '/rest/v1/rpc/svc_remove_member') return typeof result === 'string' ? reply(400, { message: result }) : reply(200, result);
+  if (path.startsWith('/auth/v1/admin/users/') && init.method === 'DELETE') return reply(200, {});
+  return reply(404, {});
+};
+const rm = (result, body = { companyId: CO, userId: OTHER }) => { calls = []; return createAccess({ SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: SERVICE }, rmFetch(result))({ method: 'POST', headers: { authorization: 'Bearer good-token' }, body: { action: 'remove-member', ...body } }); };
+r = await rm({ signIn: 'pin', name: 'Yaw Boateng', otherCompanies: 0 });
+t('removing a PIN member deletes their hidden account too', r.status === 200 && r.body.removed && calls.some((c) => c.path === `/auth/v1/admin/users/${OTHER}` && c.method === 'DELETE'));
+t('the database decides who may remove whom (the caller comes from their token)', calls.find((c) => c.path === '/rest/v1/rpc/svc_remove_member')?.body.p_actor === USER);
+r = await rm({ signIn: 'email', name: 'Kojo', otherCompanies: 1 });
+t('removing an email user keeps their account (they may be in other companies)', r.status === 200 && !calls.some((c) => c.method === 'DELETE'));
+r = await rm('authority_too_high');
+t('a refusal from the database is passed on, and nothing is deleted', r.status === 403 && r.body.error === 'authority_too_high' && !calls.some((c) => c.method === 'DELETE'));
+r = await rm('last_owner');
+t('the last CEO can’t be removed', r.status === 403 && r.body.error === 'last_owner');
+r = await createAccess({ SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: SERVICE }, rmFetch({}))({ method: 'POST', headers: {}, body: { action: 'remove-member', companyId: CO, userId: OTHER } });
+t('removing needs a signed-in caller', r.status === 401);
+
 reset({ svc_is_admin: false });
 t('only the platform owner approves requests', (await post({ action: 'approve', requestId: REF }, { authorization: 'Bearer good-token' })).status === 403);
 

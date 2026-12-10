@@ -91,7 +91,7 @@ const ERRORS = {
   workspace_too_large: 'This company’s data is too large to save. Contact the FIE pilot team.',
   invalid_workspace: 'The data could not be saved because it doesn’t belong to this company.',
   not_a_demo_company: 'Only a demo company can be reset.',
-  last_owner: 'A company must keep at least one active owner.',
+  last_owner: 'A company must always keep at least one active CEO.',
   owner_only: 'Only an owner can change another owner.',
   cannot_suspend_self: 'You can’t suspend your own account.',
   member_limit: 'A pilot company can have up to 25 people.',
@@ -116,6 +116,10 @@ const ERRORS = {
   not_found: 'That person or request no longer exists.',
   invalid_name: 'Enter the person’s full name.',
   not_a_pin_member: 'This person signs in with email, not a PIN.',
+  not_an_email_member: 'This person signs in with a PIN. Make them a new setup code instead.',
+  link_failed: 'The reset link couldn’t be made. Try again in a few minutes.',
+  link_not_found: 'This setup link is no longer valid. Ask your manager for a new one.',
+  cannot_remove_self: 'You can’t remove yourself from the company.',
   already_decided: 'This request was already approved or rejected.',
   invite_failed: 'The CEO’s invitation couldn’t be created. Try again in a few minutes.',
   too_many_attempts: 'Too many attempts from this network. Wait a few minutes, then try again.',
@@ -450,7 +454,29 @@ export const addPinMember = ({ name, role, authority, department = '', phone = '
   return r;
 });
 
-/** A new one-time setup code for a PIN member (forgotten PIN). Their old PIN stops working. */
+/** A one-time password reset link for an email user (to pass on by hand). */
+const askResetLink = async (companyId, userId) => {
+  const r = await sb.callServer('/api/access', { action: 'reset-link', companyId, userId });
+  if (!r?.link) { const e = new Error('This person wasn’t found in the company.'); e.code = 'not_found'; throw e; }
+  return r;
+};
+export const resetLink = (userId) => wrap(() => askResetLink(state.company.id, userId));
+
+/**
+ * The setup link for a PIN member: opening it (or scanning its QR code) goes
+ * straight to "choose your PIN". The code is in the #fragment, which browsers
+ * never send to a server.
+ */
+export const joinLink = (ref, code, companyId = state.company?.id) => {
+  const base = typeof location === 'undefined' ? '' : `${location.origin}${location.pathname}`;
+  return `${base}#join=${companyId}.${ref}.${code}`;
+};
+
+/**
+ * A new one-time setup code and link for a PIN member (forgotten PIN, or the
+ * first link was used by someone else). Their old PIN stops working, and
+ * every device signed in as them is signed out.
+ */
 export const newSetupCode = (userId) => wrap(async () => {
   const r = await sb.callServer('/api/access', { action: 'new-code', companyId: state.company.id, userId });
   if (!r) { const e = new Error(ERRORS.not_configured); e.code = 'not_configured'; throw e; }
@@ -460,6 +486,12 @@ export const newSetupCode = (userId) => wrap(async () => {
 export const setMemberAccess = (userId, { role = null, status = null, authority = null } = {}) => wrap(() => sb.rpc('set_member', {
   p_company: state.company.id, p_user: userId, p_role: role, p_status: status, p_authority: authority,
 }));
+/** Remove someone from the company (CEOs and Administrators). */
+export const removeMember = (userId) => wrap(async () => {
+  const r = await sb.callServer('/api/access', { action: 'remove-member', companyId: state.company.id, userId });
+  if (!r?.removed) { const e = new Error(ERRORS.not_found); e.code = 'not_found'; throw e; }
+  return r;
+});
 export const unlockMember = (userId) => wrap(() => sb.rpc('unlock_member', { p_company: state.company.id, p_user: userId }));
 export const cancelInvite = (email) => wrap(() => sb.rpc('cancel_invite', { p_company: state.company.id, p_email: email }));
 /** Administrative actions in the open company (CEOs and Administrators). */
@@ -475,6 +507,8 @@ export const publicAccess = {
   register: (form) => wrap(() => sb.callPublic('/api/access', { action: 'register', ...form })),
   /** The company's id and the names on its team, or code 'company_not_found'. */
   lookup: (company) => wrap(() => sb.callPublic('/api/access', { action: 'lookup', company })),
+  /** Who a setup link is for, or code 'link_not_found'. */
+  joinInfo: (companyId, ref) => wrap(() => sb.callPublic('/api/access', { action: 'join-info', companyId, ref })),
   /** Sign in with a PIN; stores the session like an email sign-in. */
   signIn: (companyId, ref, pin, { remember = true } = {}) => wrap(async () => {
     const r = await sb.callPublic('/api/access', { action: 'signin', companyId, ref, pin });
@@ -561,6 +595,7 @@ export const admin = {
   setFeedbackStatus: (id, status, note) => wrap(() => sb.update('feedback', `id=eq.${id}`, { status, ...(note !== undefined ? { admin_note: note } : {}) })),
   events: (kind = '') => wrap(() => sb.select('app_events', `select=*,companies(name)&order=at.desc&limit=300${kind ? `&kind=eq.${kind}` : ''}`)),
   requests: () => wrap(() => sb.rpc('admin_list_requests')),
+  resetLink: (companyId, userId) => wrap(() => askResetLink(companyId, userId)),
   /** Approve: creates the company and invites its CEO by email. Resolves to { companyId, emailed, existingAccount, link }. */
   approve: (requestId, companyName = '') => wrap(async () => {
     const r = await sb.callServer('/api/access', { action: 'approve', requestId, companyName });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Live access and isolation test against a real Supabase project
- * (migrations 0001–0003).
+ * (migrations 0001–0004).
  *
  *   npm run test:cloud -- --dev
  *
@@ -91,7 +91,9 @@ const pickSection = (data, keys) => Object.fromEntries(keys.filter((k) => k in d
 
 async function main() {
   const migrated = await admin('/rest/v1/fie_migrations?select=name');
-  if (!migrated.ok || !migrated.data.some((m) => m.name === '0003_access_and_sections')) throw new Error('migration 0003_access_and_sections has not been run on this project.');
+  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff']) {
+    if (!migrated.ok || !migrated.data.some((m) => m.name === name)) throw new Error(`migration ${name} has not been run on this project.`);
+  }
 
   const A = await makeUser('ceo-a'); const B = await makeUser('ceo-b'); const C = await makeUser('outsider');
   const D = await makeUser('admin'); const M = await makeUser('manager-a'); const S = await makeUser('assistant-a');
@@ -264,7 +266,7 @@ async function main() {
   check('a setup code works only once', reuse.status === 401, JSON.stringify(reuse.body));
   const pinOk = await api({ action: 'signin', companyId: coA, ref: officer.ref, pin: '482913' });
   check('the Team member signs in with company, name and PIN', pinOk.status === 200 && Boolean(pinOk.body.session?.access_token), JSON.stringify(pinOk.body).slice(0, 200));
-  const O = { id: officer.id, token: pinOk.body.session?.access_token };
+  const O = { id: officer.id, token: pinOk.body.session?.access_token, refresh: pinOk.body.session?.refresh_token };
   const wrongCo = await api({ action: 'signin', companyId: coB, ref: officer.ref, pin: '482913' });
   check('the PIN does not work through another company', wrongCo.status === 401, JSON.stringify(wrongCo.body));
 
@@ -331,8 +333,15 @@ async function main() {
   check('a forgotten PIN: the Assistant makes a new setup code', fresh.status === 200 && Boolean(fresh.body.code), JSON.stringify(fresh.body));
   const oldPin = await api({ action: 'signin', companyId: coA, ref: officer.ref, pin: '482913' });
   check('the old PIN stops working at once', oldPin.status !== 200, JSON.stringify(oldPin.body));
+  const cutOff = await rpc(O.token, 'load_workspace', { p_company: coA });
+  check('a new setup link shuts out whoever is already signed in as them, at once', !cutOff.ok && cutOff.code === 'no_access', cutOff.code);
+  const refreshed = await http('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: { refresh_token: O.refresh } });
+  check('…and their “stay signed in” is revoked too', !refreshed.ok, `${refreshed.status}`);
   const reset = await api({ action: 'setup', companyId: coA, ref: officer.ref, code: fresh.body.code, pin: '730415' });
   check('the new code sets a new PIN', reset.status === 200, JSON.stringify(reset.body).slice(0, 120));
+  O.token = reset.body.session?.access_token;
+  const back = await rpc(O.token, 'load_workspace', { p_company: coA });
+  check('…and the person signs in again normally', back.ok, back.code);
   const bCode = await api({ action: 'new-code', companyId: coA, userId: O.id }, B.token);
   check('another company cannot make codes for A’s people', bCode.status === 403, JSON.stringify(bCode.body));
   const susp = await rpc(S.token, 'set_member', { p_company: coA, p_user: O.id, p_status: 'suspended' });
@@ -341,6 +350,53 @@ async function main() {
   check('a suspended Team member can’t sign in and isn’t listed', susp.ok && suspSignin.status === 401 && !suspLook.body.members.some((p) => p.ref === officer.ref), `${susp.code} ${suspSignin.status}`);
   const oAfter = await rpc(O.token, 'load_workspace', { p_company: coA });
   check('…and their open session can no longer read the company', !oAfter.ok && oAfter.code === 'no_access', oAfter.code);
+
+  // --------------------------------------------------------------------------
+  section('Setup links and removing people');
+  const o2 = { id: addO2.body.userId, ref: addO2.body.memberRef };
+  const info = await api({ action: 'join-info', companyId: coA, ref: o2.ref });
+  check('a setup link shows the company and “Efua B.” only', info.status === 200 && info.body.name === `Iso Lettings A ${tag}` && info.body.label === 'Efua B.' && info.body.needsSetup === true, JSON.stringify(info.body));
+  const infoCross = await api({ action: 'join-info', companyId: coB, ref: o2.ref });
+  check('the link doesn’t work through another company', infoCross.status === 404);
+  const sRemove = await api({ action: 'remove-member', companyId: coA, userId: o2.id }, S.token);
+  check('an Assistant cannot remove anyone', sRemove.status === 403, JSON.stringify(sRemove.body));
+  const mRemoveCeo = await api({ action: 'remove-member', companyId: coA, userId: A.id }, M.token);
+  check('an Administrator cannot remove the CEO', mRemoveCeo.status === 403 && mRemoveCeo.body.error === 'authority_too_high', JSON.stringify(mRemoveCeo.body));
+  const bRemove = await api({ action: 'remove-member', companyId: coA, userId: o2.id }, B.token);
+  check('another company’s CEO cannot remove A’s people', bRemove.status === 403, JSON.stringify(bRemove.body));
+  const selfRemove = await api({ action: 'remove-member', companyId: coA, userId: A.id }, A.token);
+  check('nobody can remove themselves', selfRemove.status === 403 && selfRemove.body.error === 'cannot_remove_self', JSON.stringify(selfRemove.body));
+  const mRemove = await api({ action: 'remove-member', companyId: coA, userId: o2.id }, M.token);
+  check('the Administrator removes a Team member', mRemove.status === 200 && mRemove.body.removed, JSON.stringify(mRemove.body));
+  const gone = await admin(`/auth/v1/admin/users/${o2.id}`);
+  check('…their hidden PIN account is deleted', gone.status === 404, `${gone.status}`);
+  const infoGone = await api({ action: 'join-info', companyId: coA, ref: o2.ref });
+  const lookGone = await api({ action: 'lookup', company: `Iso Lettings A ${tag}` });
+  check('…their setup link stops working and they leave the sign-in list', infoGone.status === 404 && !lookGone.body.members.some((p) => p.ref === o2.ref));
+  const removedAudit = await admin(`/rest/v1/admin_audit?select=action,target&company_id=eq.${coA}&action=eq.member.removed`);
+  check('…and the removal is in the audit log', removedAudit.ok && removedAudit.data.some((a) => a.target === 'Efua Boateng'));
+  const clearCut = await patch(O.token, 'company_members', `user_id=eq.${O.id}`, { sessions_after: null });
+  check('nobody can lift a session cut-off from a browser (not even for themselves)', !clearCut.ok || (Array.isArray(clearCut.data) && clearCut.data.length === 0), `${clearCut.status}`);
+
+  // --------------------------------------------------------------------------
+  section('Password reset links (when the reset email can’t reach someone)');
+  const sLink = await api({ action: 'reset-link', companyId: coA, userId: M.id }, S.token);
+  check('an Assistant cannot make a reset link for an Administrator', sLink.status === 403, JSON.stringify(sLink.body));
+  const bLink = await api({ action: 'reset-link', companyId: coA, userId: M.id }, B.token);
+  check('another company’s CEO cannot make one for A’s people', bLink.status === 403, JSON.stringify(bLink.body));
+  const pinLink = await api({ action: 'reset-link', companyId: coA, userId: O.id }, A.token);
+  check('PIN members get setup codes, not reset links', pinLink.status === 400 && pinLink.body.error === 'not_an_email_member', JSON.stringify(pinLink.body));
+  const aLink = await api({ action: 'reset-link', companyId: coA, userId: M.id }, A.token);
+  check('the CEO makes a one-time reset link for their Administrator', aLink.status === 200 && /type=recovery/.test(aLink.body.link || '') && aLink.body.email === M.email, JSON.stringify(aLink.body).slice(0, 160));
+  const dLink = await api({ action: 'reset-link', companyId: coA, userId: A.id }, D.token);
+  check('the platform owner makes one for a CEO', dLink.status === 200 && /type=recovery/.test(dLink.body.link || ''), JSON.stringify(dLink.body).slice(0, 160));
+  const linkAudit = await admin(`/rest/v1/admin_audit?select=action,detail&company_id=eq.${coA}&action=eq.member.reset_link`);
+  check('reset links are audited, without the link itself', linkAudit.ok && linkAudit.data.length === 2 && !JSON.stringify(linkAudit.data).includes('token'), JSON.stringify(linkAudit.data));
+  const verify = await fetch(aLink.body.link, { redirect: 'manual' });
+  const to = verify.headers.get('location') || '';
+  check('the link really works: Supabase answers it with a recovery sign-in', verify.status >= 300 && verify.status < 400 && /access_token=/.test(to) && /type=recovery/.test(to), `${verify.status} ${to.slice(0, 80)}`);
+  const reuseLink = await fetch(aLink.body.link, { redirect: 'manual' });
+  check('…and only once', !/access_token=/.test(reuseLink.headers.get('location') || ''), reuseLink.headers.get('location')?.slice(0, 80));
 
   // --------------------------------------------------------------------------
   section('The last CEO; signed-out access');

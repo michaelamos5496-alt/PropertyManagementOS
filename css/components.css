@@ -1217,6 +1217,15 @@ textarea.input { height: auto; min-height: 88px; padding: var(--space-3); resize
 /* Setup code for someone who signs in with a PIN (shown once). */
 .setup-code { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px 18px; border-radius: var(--radius-lg, 14px); background: color-mix(in srgb, var(--color-accent, #3F5E4A) 8%, transparent); margin-bottom: var(--space-4); }
 .setup-code__value { margin: 0; font-size: clamp(26px, 7vw, 34px); font-weight: 600; letter-spacing: 0.14em; color: var(--color-ink); }
+.setup-code__link { margin: 0; flex: 1 1 100%; min-width: 0; font-size: 13px; line-height: 1.45; color: var(--color-ink); overflow-wrap: anywhere; user-select: all; max-height: 6.5em; overflow: auto; }
+.table__actions { white-space: nowrap; text-align: right; }
+.setup-qr { display: grid; justify-items: center; gap: 12px; margin-bottom: var(--space-4); }
+.setup-qr__code { padding: 10px; border-radius: var(--radius-lg, 14px); background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 0 0 1px rgba(0,0,0,.05); line-height: 0; }
+.setup-qr__code svg { width: min(216px, 62vw); height: auto; }
+.setup-qr__actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.setup-fallback { margin: 0 0 var(--space-3); }
+.setup-fallback summary { cursor: pointer; font-size: 13px; color: var(--color-ink-soft, #5b6660); margin-bottom: 10px; }
+.setup-fallback .setup-code { margin-top: 8px; }
 .setup-steps { margin: 0 0 var(--space-3); padding-left: 1.2em; display: grid; gap: 6px; }
 .role-cards--levels { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .form-section[hidden], [data-role-section][hidden] { display: none; }

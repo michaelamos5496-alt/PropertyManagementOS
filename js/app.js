@@ -554,12 +554,19 @@ async function bootCloud() {
   // A reset or invitation link opened in a tab where FIE is already running
   // only changes the #fragment; start again so the link is handled at boot.
   window.addEventListener('hashchange', () => {
-    if (/access_token=|error_description=/.test(location.hash)) location.reload();
+    if (/access_token=|error_description=|^#join=/.test(location.hash)) location.reload();
   });
   if (environment.configProblem) {
     window.__fieBooted = true;
     await hideSplash();
     return cloudAuth.configError(environment.configProblem);
+  }
+  // A team member's setup link (or its QR code): straight to "choose your PIN".
+  const joining = cloudAuth.consumeJoinLink();
+  if (joining) {
+    window.__fieBooted = true;
+    await hideSplash();
+    await cloudAuth.join(joining);
   }
   const link = sb.consumeAuthLink();
   let user = null;
@@ -630,6 +637,19 @@ async function bootCloud() {
   router.start();
   window.__fieBooted = true;
   hideSplash();
+  if (cloudAuth.isSharedDevice()) installIdleSignOut();
+}
+
+/** On a shared device: sign out after 15 minutes without use. */
+const IDLE_LIMIT = 15 * 60 * 1000;
+function installIdleSignOut() {
+  let last = Date.now();
+  const touch = () => { last = Date.now(); };
+  for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart']) window.addEventListener(type, touch, { passive: true, capture: true });
+  const check = () => { if (Date.now() - last >= IDLE_LIMIT) cloudSignOut(); };
+  setInterval(check, 30 * 1000);
+  // A phone that slept: check as soon as it is looked at again.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
 }
 
 async function boot() {

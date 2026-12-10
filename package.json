@@ -1,6 +1,6 @@
 {
   "name": "estate-os",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "FIE \u2014 property management platform (pilot preparation).",
   "type": "module",

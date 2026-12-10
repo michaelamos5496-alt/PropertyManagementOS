@@ -18,6 +18,14 @@
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
+/** Decode the QR codes in a screenshot with macOS's own reader (Core Image). */
+function readQr(png) {
+  const script = `${tmpdir()}/fie-read-qr.swift`;
+  writeFileSync(script, `import Foundation\nimport CoreImage\nlet img = CIImage(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))!\nlet d = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh])!\nfor f in d.features(in: img) { if let q = f as? CIQRCodeFeature, let s = q.messageString { print(s) } }\n`);
+  try { return execFileSync('swift', [script, png], { encoding: 'utf8' }).trim().split('\n').filter(Boolean); } catch { return []; }
+}
 
 const PORT = 4320;
 const CDP = 9341;
@@ -32,6 +40,7 @@ const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 // not been opened yet; Yaw is a team member there who signs in with a PIN.
 const AMA = '00000000-0000-4000-8000-000000000001';
 const YAW = '00000000-0000-4000-8000-000000000003';
+const KOJO = '00000000-0000-4000-8000-000000000004';
 const KWAHU = '10000000-0000-4000-8000-000000000001';
 const SECTIONS = ['settings', 'structure', 'tenancy', 'finance', 'maintenance', 'team', 'activity'];
 const SECTION_KEYS = {
@@ -48,15 +57,17 @@ const state = {
   users: [
     { id: AMA, email: 'ama@example.com', password: 'Correct-horse-1' },
     { id: YAW, email: 'pin.0a1b2c3d4e5f60718293a4b5@members.fie.invalid', password: null },
+    { id: KOJO, email: 'kojo@example.com', password: 'Kojo-password-1' },
   ],
   access: new Set(),
   admins: new Set(),
   companies: [{ id: KWAHU, name: 'Kwahu Lettings', city: 'Accra', currency: 'GHS', is_demo: false, status: 'active', created_by: AMA }],
   members: [
     { company_id: KWAHU, user_id: AMA, email: 'ama@example.com', display_name: 'Ama Mensah', role: 'owner', authority: 'ceo', sign_in: 'email', status: 'active' },
+    { company_id: KWAHU, user_id: KOJO, email: 'kojo@example.com', display_name: 'Kojo Asante', role: 'manager', authority: 'administrator', sign_in: 'email', status: 'active' },
     { company_id: KWAHU, user_id: YAW, email: null, display_name: 'Yaw Boateng', role: 'facility_officer', authority: 'member', sign_in: 'pin', pin_set: false, member_ref: '20000000-0000-4000-8000-000000000003', status: 'active' },
   ],
-  setupCode: 'ABCD-EFGH',
+  codes: { [YAW]: 'ABCD-EFGH' }, // one-time setup codes, per person
   workspaces: { [KWAHU]: newWorkspace() },
   requests: [{ id: '30000000-0000-4000-8000-000000000001', company_name: 'Adenta Rentals', city: 'Accra', ceo_name: 'Esi Owusu', email: 'esi@example.com', phone: '', estimate: '6–20', message: '', status: 'pending', created_at: new Date().toISOString() }],
   feedback: [], events: [], saves: 0, setups: 0,
@@ -100,11 +111,18 @@ function accessApi(body, me) {
   }
   if (body.action === 'setup') {
     const m = pinMember(body.companyId, body.ref);
-    if (!m || String(body.code).toUpperCase() !== state.setupCode) return { status: 401, body: { error: 'invalid_code', field: 'code' } };
+    if (!m || !state.codes[m.user_id] || String(body.code).toUpperCase() !== state.codes[m.user_id]) return { status: 401, body: { error: 'invalid_code', field: 'code' } };
     if (body.pin === '123456') return { status: 400, body: { error: 'weak_pin', message: 'That PIN is too easy to guess. Choose six digits without an obvious pattern.', field: 'pin' } };
     const user = state.users.find((u) => u.id === m.user_id);
-    user.password = body.pin; m.pin_set = true; state.setupCode = null;
+    user.password = body.pin; m.pin_set = true; delete state.codes[m.user_id];
     return { status: 200, body: { session: session(user), name: m.display_name } };
+  }
+  if (body.action === 'join-info') {
+    const m = pinMember(body.companyId, body.ref);
+    const c = m && state.companies.find((x) => x.id === m.company_id);
+    if (!m || !c) return { status: 404, body: { error: 'link_not_found' } };
+    const [first, last = ''] = m.display_name.split(' ');
+    return { status: 200, body: { companyId: c.id, ref: m.member_ref, name: c.name, label: `${first}${last ? ` ${last[0]}.` : ''}`, needsSetup: !m.pin_set } };
   }
   if (body.action === 'signin') {
     const m = pinMember(body.companyId, body.ref);
@@ -113,6 +131,45 @@ function accessApi(body, me) {
     return { status: 200, body: { session: session(user), name: m.display_name } };
   }
   if (!me) return { status: 401, body: { error: 'not_signed_in' } };
+  const rank = { ceo: 4, administrator: 3, assistant: 2, member: 1 };
+  const newCode = () => Array.from({ length: 8 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 31)]).join('').replace(/^(.{4})/, '$1-');
+  if (body.action === 'add-member') {
+    const mine = memberOf(me, body.companyId);
+    if (!mine || rank[mine.authority] < 2) return { status: 403, body: { error: 'no_access' } };
+    const id = uuid(); const ref = uuid(); const code = newCode();
+    state.users.push({ id, email: `pin.${id.slice(0, 8)}@members.fie.invalid`, password: null });
+    state.members.push({ company_id: body.companyId, user_id: id, email: null, display_name: body.name, role: body.role, authority: body.authority, sign_in: 'pin', pin_set: false, member_ref: ref, status: 'active' });
+    state.codes[id] = code;
+    return { status: 200, body: { code, expiresAt: new Date(Date.now() + 72 * 3600e3).toISOString(), memberRef: ref, userId: id } };
+  }
+  if (body.action === 'new-code') {
+    const target = state.members.find((m) => m.company_id === body.companyId && m.user_id === body.userId && m.sign_in === 'pin');
+    if (!target) return { status: 404, body: { error: 'not_found' } };
+    const code = newCode();
+    state.codes[target.user_id] = code; target.pin_set = false;
+    state.users.find((u) => u.id === target.user_id).password = null; // old PIN stops working
+    state.signedOut = [...(state.signedOut || []), target.user_id];
+    return { status: 200, body: { code, expiresAt: new Date(Date.now() + 72 * 3600e3).toISOString(), memberRef: target.member_ref } };
+  }
+  if (body.action === 'remove-member') {
+    const mine = memberOf(me, body.companyId);
+    const i = state.members.findIndex((m) => m.company_id === body.companyId && m.user_id === body.userId);
+    if (i < 0) return { status: 404, body: { error: 'not_found' } };
+    if (!mine || rank[mine.authority] < 3 || (mine.authority !== 'ceo' && rank[state.members[i].authority] >= rank[mine.authority])) return { status: 403, body: { error: 'authority_too_high' } };
+    const [gone] = state.members.splice(i, 1);
+    state.removed = [...(state.removed || []), gone.user_id];
+    return { status: 200, body: { removed: true, name: gone.display_name } };
+  }
+  if (body.action === 'reset-link') {
+    const mine = memberOf(me, body.companyId);
+    const target = state.members.find((m) => m.company_id === body.companyId && m.user_id === body.userId);
+    if (!target) return { status: 404, body: { error: 'not_found' } };
+    if (target.sign_in !== 'email') return { status: 400, body: { error: 'not_an_email_member' } };
+    if (!state.admins.has(me.id) && (!mine || (mine.authority !== 'ceo' && rank[target.authority] >= rank[mine.authority]))) return { status: 403, body: { error: 'authority_too_high' } };
+    const link = `${SUPA}/auth/v1/verify?token=one-time-${uuid()}&type=recovery`;
+    state.resetLinks = [...(state.resetLinks || []), { by: me.id, for: target.user_id }];
+    return { status: 200, body: { link, email: target.email } };
+  }
   return { status: 400, body: { error: 'invalid_request' } };
 }
 
@@ -294,7 +351,7 @@ const reloadApp = async (url) => {
 };
 const results = [];
 const check = (name, ok, detail = '') => { results.push(ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${!ok && detail ? `  (${detail})` : ''}`); };
-const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, e.message); } };
+const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, e.message); await shot(`fail-${results.length}`).catch(() => {}); console.log('   on screen:', (await ev(`document.body.innerText.slice(0, 300)`).catch(() => ''))?.replace(/\n+/g, ' | ')); } };
 
 /* ------------------------------------------------------------------ scenario */
 await viewport(1440, 960);
@@ -320,7 +377,7 @@ await step('an approved CEO opens their company for the first time', async () =>
   check('the approved company’s empty workspace is set up once, by its CEO', state.companies.length === 1 && state.setups === 1 && docOf(KWAHU).organisations?.[0]?.id === KWAHU, `companies ${state.companies.length}, setups ${state.setups}`);
   check('it is saved in sections on the server', state.workspaces[KWAHU].sections.structure.version === 1 && 'properties' in state.workspaces[KWAHU].sections.structure.data && !('properties' in state.workspaces[KWAHU].sections.settings.data));
   const org = await ev(`(async()=>{const m=await import('/js/services/demoDatabase.js'); return {id:m.db.organisations[0]?.id, props:m.db.properties.length, tenants:m.db.tenants.length, team:m.db.team.length}})()`);
-  check('the workspace is this company’s and starts empty (CEO and the PIN team member listed)', org.id === state.companies[0].id && org.props === 0 && org.tenants === 0 && org.team === 2, JSON.stringify(org));
+  check('the workspace is this company’s and starts empty (its CEO, an administrator and a PIN team member listed)', org.id === state.companies[0].id && org.props === 0 && org.tenants === 0 && org.team === 3, JSON.stringify(org));
   await sleep(1500);
   await shot('03-overview-empty');
   check('a new company sees a Get started checklist with its first step', /Get started/.test(await text('#view')) && await ev(`!!document.querySelector('.get-started__step.is-next [data-action=add-property]')`));
@@ -358,6 +415,75 @@ await step('settings', async () => {
   const t = await text('#settings-data');
   check('Settings explains where cloud data is kept and shows the pilot environment', /secure database/i.test(t) && /Pilot/.test(t) && !/local storage/i.test(t), t.slice(0, 200));
   check('no demo reset offered for a real company', !(await ev(`!!document.querySelector('[data-action=reset-data]')`)));
+});
+
+await step('a password reset link for someone the email can’t reach', async () => {
+  const ids = await ev(`(async()=>{const d=(await import('/js/services/demoDatabase.js')).db; const f=(u)=>d.team.find(m=>m.userId===u)?.id; return {kojo:f('${KOJO}'), yaw:f('${YAW}')}})()`);
+  await send('Page.navigate', { url: `${BASE}#/team/${ids.yaw}` });
+  await until(`/Yaw/.test(document.querySelector('#view h1')?.innerText||'')`, 'Yaw’s profile');
+  check('a PIN member offers a new setup code, not a reset link', await ev(`!!document.querySelector('[data-page-action=code]') && !document.querySelector('[data-page-action=reset]')`));
+  await send('Page.navigate', { url: `${BASE}#/team/${ids.kojo}` });
+  await until(`document.querySelector('[data-page-action=reset]')`, 'reset link action on Kojo’s profile');
+  await click('[data-page-action=reset]');
+  await until(`document.querySelector('[data-confirm]')`, 'confirm');
+  await click('[data-confirm]');
+  await until(`document.querySelector('[data-link]')`, 'reset link dialog');
+  const shown = await text('[data-link]');
+  check('the CEO gets a one-time reset link to send to the person', /type=recovery/.test(shown) && state.resetLinks?.some((l) => l.by === AMA && l.for === KOJO), shown);
+  const dialogs = await ev(`[...document.querySelectorAll('.modal-layer')].map(d=>d.innerText).join(' | ')`);
+  check('the dialog says how to pass it on safely', /privately/.test(dialogs) && /kojo@example\.com/.test(dialogs) && /group chat/.test(dialogs), dialogs.slice(0, 300));
+  await shot('05b-reset-link');
+  await click('[data-modal-close]');
+});
+
+let efuaLink1 = null;
+let efuaLink2 = null;
+await step('a new team member gets a setup link and QR code', async () => {
+  const setup = await ev(`(async()=>{const r=await import('/js/services/repository.js'); const f=await import('/js/components/teamForms.js'); const org=(await import('/js/services/demoDatabase.js')).db.organisations[0].id;
+    await r.createMember(org,{ name:'Efua Mensah', role:'facility_officer', authority:'member', signIn:'pin', scope:'all' }); const s=r.lastSetupCode(); f.openSetupCodeDialog(s); return s})()`);
+  efuaLink1 = setup?.link;
+  await until(`document.querySelector('[data-qr] svg')`, 'QR code in the setup dialog');
+  check('the setup link carries the company, the person and the code', new RegExp(`#join=${KWAHU}\\.[0-9a-f-]{36}\\.${setup?.code}$`).test(efuaLink1 || ''), efuaLink1);
+  await sleep(400);
+  const png = `${SHOTS}/05c-setup-qr.png`;
+  await shot('05c-setup-qr');
+  const read = readQr(png);
+  check('a real QR reader decodes the code on screen to exactly that link', read.includes(efuaLink1), JSON.stringify(read));
+  const dialog = await ev(`[...document.querySelectorAll('.modal-layer')].map(d=>d.innerText).join(' | ')`);
+  check('the dialog explains scanning, sending privately, and the code fallback', /camera/.test(dialog) && /direct/.test(dialog) && /group chat/.test(dialog) && /use the code instead/i.test(dialog), dialog.slice(0, 300));
+  await click('.modal-layer [data-modal-close]');
+  await sleep(300);
+  const efua = await ev(`(async()=>(await import('/js/services/demoDatabase.js')).db.team.find(m=>m.name==='Efua Mensah')?.id)()`);
+  await send('Page.navigate', { url: `${BASE}#/team/${efua}` });
+  await until(`document.querySelector('[data-page-action=code]')`, 'New setup link action');
+  check('the action is called “New setup link”', /New setup link/.test(await text('[data-page-action=code]')));
+  await click('[data-page-action=code]');
+  await until(`document.querySelector('[data-confirm]')`, 'confirm new link');
+  check('it warns that anyone signed in as them is signed out', /signed out straight away/.test(await ev(`document.querySelector('.modal-layer:last-of-type')?.innerText || document.body.innerText`)));
+  await click('[data-confirm]');
+  await until(`document.querySelectorAll('[data-qr] svg').length`, 'new QR');
+  await sleep(400);
+  await shot('05d-new-setup-qr');
+  efuaLink2 = readQr(`${SHOTS}/05d-new-setup-qr.png`).find((l) => l.includes('#join='));
+  const efuaUser = state.members.find((m) => m.display_name === 'Efua Mensah')?.user_id;
+  check('a new link replaces the old one and signs out anyone using the account', efuaLink2 && efuaLink2 !== efuaLink1 && efuaLink2.endsWith(state.codes[efuaUser]) && state.signedOut?.includes(efuaUser), efuaLink2);
+  await click('.modal-layer [data-modal-close]');
+});
+
+await step('removing someone from the company', async () => {
+  const kojo = await ev(`(async()=>(await import('/js/services/demoDatabase.js')).db.team.find(m=>m.userId==='${KOJO}')?.id)()`);
+  await send('Page.navigate', { url: `${BASE}#/team/${kojo}` });
+  await until(`/Kojo/.test(document.querySelector('#view h1')?.innerText||'') && document.querySelector('[data-page-action=remove]')`, 'Remove action for the CEO');
+  await click('[data-page-action=remove]');
+  await until(`document.querySelector('[data-confirm]')`, 'confirm removal');
+  const warning = await ev(`[...document.querySelectorAll('.modal-layer')].map(d=>d.innerText).join(' ')`);
+  check('removing explains it is immediate and records stay', /straight away/.test(warning) && /stays/.test(warning) && /Suspend instead/.test(warning), warning.slice(0, 200));
+  await click('[data-confirm]');
+  await until(`location.hash === '#/team' && document.querySelector('#view h1')`, 'back on the team page');
+  await sleep(800);
+  check('the CEO removes them: gone from the server and the team list', state.removed?.includes(KOJO) && !state.members.some((m) => m.user_id === KOJO) && !/Kojo Asante/.test(await text('#view')));
+  const me = await ev(`(async()=>{const d=(await import('/js/services/demoDatabase.js')).db; const r=await import('/js/services/repository.js'); const ama=d.team.find(m=>m.userId==='${AMA}'); return r.canRemoveMember(ama.id)})()`);
+  check('nobody is offered “Remove” on themselves', me === false);
 });
 
 await step('changes by a colleague appear without reloading', async () => {
@@ -535,13 +661,8 @@ await step('team sign-in: company → name → setup code → PIN', async () => 
   check('a facility officer is not shown Finance', /Maintenance/.test(nav) && !/Finance/.test(nav), nav.slice(0, 300));
   await shot('15-team-member-in');
   await menuItem('signout');
-  await until(`document.querySelector('.signin form [name=company]')`, 'back to team sign-in', 15000);
-  check('signing out returns a team member to the company sign-in', true);
-  await type('[name=company]', 'Kwahu Lettings');
-  await click('.signin__submit');
-  await until(`document.querySelector('[data-person]')`, 'team list again');
-  await click('[data-person]');
-  await until(`document.querySelector('.signin [name=pin]') && !document.querySelector('.signin [name=code]')`, 'PIN screen');
+  await until(`document.querySelector('.signin [name=pin]') && !document.querySelector('.signin [name=code]')`, 'remembered PIN screen', 15000);
+  check('signing out on their own device returns straight to their PIN', /Hello, Yaw/.test(await text('.signin')));
   await type('[name=pin]', '000999');
   await ev(`document.querySelector('.signin form').requestSubmit(); 1`);
   await until(`!document.querySelector('.signin__error').hidden`, 'wrong PIN error');
@@ -552,6 +673,55 @@ await step('team sign-in: company → name → setup code → PIN', async () => 
   await viewport(390, 844, true);
   await sleep(600);
   check('a team member’s app fits a phone', !(await overflow()));
+});
+
+await step('a setup link opens straight on “choose your PIN”', async () => {
+  await viewport(390, 844, true);
+  await menuItem('signout');
+  await until(`document.querySelector('.signin [name=pin], .signin [name=company]')`, 'signed out', 15000);
+  await ev(`localStorage.clear(); sessionStorage.clear(); window.__stale = true`);
+  await send('Page.navigate', { url: efuaLink1 });
+  await until(`!window.__stale && document.querySelector('.signin [name=pin]')`, 'join screen from the old link', 15000);
+  check('the link is removed from the address bar at once', !(await ev(`location.href.includes('join=')`)));
+  await type('[name=pin]', '904716'); await type('[name=confirm]', '904716');
+  await click('.signin__submit');
+  await until(`!document.querySelector('.signin__error').hidden`, 'old link refused');
+  check('a replaced link is refused with a clear message', /already been used or has expired/.test(await text('.signin__error')), await text('.signin__error'));
+  await ev(`window.__stale = true`);
+  await send('Page.navigate', { url: efuaLink2 });
+  await send('Page.reload');
+  await until(`!window.__stale && /Hi Efua, choose your PIN/.test(document.querySelector('.signin')?.innerText||'')`, 'join screen from the new link', 15000);
+  check('the new link greets them by name: no company, list or code to type', /Hi Efua, choose your PIN/.test(await text('.signin')) && !(await ev(`!!document.querySelector('.signin [name=code], .signin [name=company]')`)));
+  await shot('16-join-phone');
+  check('the join screen fits a phone', !(await overflow()));
+  await type('[name=pin]', '904716'); await type('[name=confirm]', '904716');
+  await click('.signin__submit');
+  await until(`window.__fieBooted && document.querySelector('#view h1')`, 'app after join', 25000);
+  check('they are signed in to the company', /Efua/.test(await text('#view')));
+});
+
+await step('personal device: next time straight to the PIN', async () => {
+  await menuItem('signout');
+  await until(`document.querySelector('.signin [name=pin]')`, 'PIN screen after sign-out', 15000);
+  check('the device remembers them: “Hello, Efua”, PIN only', /Hello, Efua/.test(await text('.signin')) && !(await ev(`!!document.querySelector('.signin [name=company]')`)));
+  await shot('17-remembered-pin');
+  await ev(`(()=>{const p=document.querySelector('[name=pin]'); p.value='904716'; p.dispatchEvent(new Event('input',{bubbles:true})); return 1})()`);
+  await until(`window.__fieBooted && document.querySelector('#view h1')`, 'app after PIN only', 25000);
+  check('six digits and they are in', true);
+  check('the session is kept (stay signed in on a personal device)', await ev(`!!localStorage.getItem('fie.auth')`));
+});
+
+await step('shared device: nobody remembered, no lasting session', async () => {
+  await menuItem('signout');
+  await until(`document.querySelector('.signin [name=pin]')`, 'PIN screen', 15000);
+  await ev(`document.querySelector('[name=shared]').click(); 1`);
+  await ev(`(()=>{const p=document.querySelector('[name=pin]'); p.value='904716'; p.dispatchEvent(new Event('input',{bubbles:true})); return 1})()`);
+  await until(`window.__fieBooted && document.querySelector('#view h1')`, 'app on a shared device', 25000);
+  check('on a shared device the person is forgotten and the session ends with the tab', !(await ev(`localStorage.getItem('fie.team-person')`)) && !(await ev(`localStorage.getItem('fie.auth')`)) && await ev(`!!sessionStorage.getItem('fie.auth')`));
+  await menuItem('signout');
+  await until(`document.querySelector('.signin form [name=company]')`, 'company sign-in on a shared device', 15000);
+  check('after signing out, the next person starts from the company name', !/Efua/.test(await text('.signin')));
+  await shot('18-shared-device');
 });
 
 const serious = errors.filter((e) => !/workspace_conflict|Failed to load resource|status of 4\d\d/.test(e));

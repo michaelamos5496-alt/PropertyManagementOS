@@ -4,7 +4,8 @@
  * charge of.
  */
 
-import { html, $, mount } from '../utils/dom.js';
+import { qrSvg } from '../utils/qr.js';
+import { html, raw, $, mount } from '../utils/dom.js';
 import { openModal } from './modal.js';
 import { toast } from './toast.js';
 import { pluralize } from '../utils/format.js';
@@ -316,27 +317,84 @@ function inviteNote(saved) {
  * The one-time setup code for someone who signs in with a PIN. Shown once:
  * only a hash is kept, so it can't be looked up again (make a new one instead).
  */
-export function openSetupCodeDialog({ name, code, expiresAt }) {
-  const company = repo.currentCompanyName?.() || 'your company';
-  const until = new Date(expiresAt);
+/**
+ * A one-time password reset link, made when the reset email can't reach the
+ * person. Shown once; whoever made it sends it to that person privately.
+ */
+export function openResetLinkDialog({ name, email, link }) {
   const dialog = openModal({
-    title: `Setup code for ${name}`,
-    subtitle: 'Give this code to them in person or by phone. It is shown only once.',
+    title: `Password reset link for ${name}`,
+    subtitle: 'Send this link to them privately, e.g. in a direct WhatsApp message. It is shown only once.',
     body: html`
       <div class="setup-code">
-        <p class="setup-code__value num" aria-label="Setup code ${[...code].join(' ')}">${code}</p>
-        <button class="btn btn--secondary btn--sm" type="button" data-copy>${icon('copy', 14)} Copy code</button>
+        <p class="setup-code__link" data-link>${link}</p>
+        <button class="btn btn--secondary btn--sm" type="button" data-copy>${icon('copy', 14)} Copy link</button>
       </div>
       <ol class="setup-steps">
-        <li>On their phone or computer, they open FIE and type <strong>${company}</strong>.</li>
-        <li>They choose their name: <strong>${name}</strong>.</li>
-        <li>They enter this code and choose their own 6-digit PIN.</li>
+        <li>They open the link on their phone or computer.</li>
+        <li>FIE asks them to choose a new password for <strong>${email}</strong>.</li>
+        <li>They’re signed in straight away.</li>
       </ol>
-      <p class="meta">The code works once and expires ${until.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. If it’s lost, open their profile and make a new one. Never send PINs or codes in a group chat.</p>`,
+      <p class="meta">The link works once and expires after about an hour. Anyone who has it can set this person’s password, so never post it in a group chat or open it yourself. Making it is recorded in the company’s audit log.</p>`,
     footer: html`<button class="btn btn--primary" type="button" data-modal-close>Done</button>`,
   });
   dialog.element.querySelector('[data-copy]').addEventListener('click', async (event) => {
-    try { await navigator.clipboard.writeText(code); event.currentTarget.textContent = 'Copied'; } catch { /* the code is on screen */ }
+    try { await navigator.clipboard.writeText(link); event.currentTarget.textContent = 'Copied'; } catch { /* the link is on screen */ }
+  });
+  return dialog;
+}
+
+export function openSetupCodeDialog({ name, code, expiresAt, link = null }) {
+  const company = repo.currentCompanyName?.() || 'your company';
+  const until = new Date(expiresAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const first = String(name).split(' ')[0];
+  const canShare = Boolean(link && typeof navigator !== 'undefined' && navigator.share);
+  const dialog = openModal({
+    title: `Setup link for ${name}`,
+    subtitle: link ? `${first} scans this with their phone camera, or opens the link, and chooses their own PIN. It’s shown only once.` : 'Give this code to them in person or by phone. It is shown only once.',
+    body: html`
+      ${link ? html`
+        <div class="setup-qr">
+          <div class="setup-qr__code" data-qr>${raw(qrSvg(link, { size: 216, label: `Setup link for ${name}` }))}</div>
+          <div class="setup-qr__actions">
+            ${canShare ? html`<button class="btn btn--primary btn--sm" type="button" data-share>${icon('share', 14)} Send the link</button>` : ''}
+            <button class="btn btn--secondary btn--sm" type="button" data-copy-link>${icon('copy', 14)} Copy link</button>
+          </div>
+        </div>
+        <ol class="setup-steps">
+          <li><strong>In person:</strong> ${first} points their phone camera at the code and taps the link.</li>
+          <li><strong>Not in person:</strong> send the link in a <em>direct</em> message (never a group chat).</li>
+          <li>FIE opens on “Hi ${first}, choose your PIN”. That’s all.</li>
+        </ol>
+        <details class="setup-fallback">
+          <summary>Can’t scan or open links? Use the code instead</summary>
+          <div class="setup-code">
+            <p class="setup-code__value num" aria-label="Setup code ${[...code].join(' ')}">${code}</p>
+            <button class="btn btn--secondary btn--sm" type="button" data-copy>${icon('copy', 14)} Copy code</button>
+          </div>
+          <p class="meta">They open FIE, type <strong>${company}</strong>, choose <strong>${name}</strong>, then enter this code and a PIN.</p>
+        </details>`
+      : html`
+        <div class="setup-code">
+          <p class="setup-code__value num" aria-label="Setup code ${[...code].join(' ')}">${code}</p>
+          <button class="btn btn--secondary btn--sm" type="button" data-copy>${icon('copy', 14)} Copy code</button>
+        </div>
+        <ol class="setup-steps">
+          <li>On their phone or computer, they open FIE and type <strong>${company}</strong>.</li>
+          <li>They choose their name: <strong>${name}</strong>.</li>
+          <li>They enter this code and choose their own 6-digit PIN.</li>
+        </ol>`}
+      <p class="meta">Works once and expires ${until}. If someone else uses it, open ${first}’s profile and make a new link (whoever used it is signed out at once), or remove them from the company.</p>`,
+    footer: html`<button class="btn btn--primary" type="button" data-modal-close>Done</button>`,
+  });
+  const copy = (sel, value) => dialog.element.querySelector(sel)?.addEventListener('click', async (event) => {
+    const btn = event.currentTarget;
+    try { await navigator.clipboard.writeText(value); btn.textContent = 'Copied'; } catch { /* it is on screen */ }
+  });
+  copy('[data-copy]', code);
+  if (link) copy('[data-copy-link]', link);
+  dialog.element.querySelector('[data-share]')?.addEventListener('click', () => {
+    navigator.share({ title: 'Your FIE setup link', text: `Hi ${first}, open this to set up your FIE PIN for ${company}:`, url: link }).catch(() => {});
   });
   return dialog;
 }

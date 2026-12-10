@@ -15,6 +15,7 @@ import { badge, emptyState, cardHead } from '../components/ui.js';
 import { toast } from '../components/toast.js';
 import { openModal, confirmDialog } from '../components/modal.js';
 import { field, setBusy, applyServerError, formErrorBanner } from '../components/formKit.js';
+import { openResetLinkDialog } from '../components/teamForms.js';
 
 const TABS = { requests: 'Requests', companies: 'Companies', access: 'Pilot access', feedback: 'Feedback', errors: 'Errors' };
 const FEEDBACK_STATUS = { new: ['New', 'warning'], reviewing: ['Reviewing', ''], planned: ['Planned', 'accent'], fixed: ['Fixed', 'success'], closed: ['Closed', ''] };
@@ -59,7 +60,7 @@ export default async function pilotAdminPage(ctx) {
               <tr>
                 <td>${m.name || m.email || 'Team member'}<span class="table__sub">${m.signIn === 'pin' ? 'PIN sign-in' : m.email || ''}</span></td><td>${m.authority || ''} · ${m.role}</td>
                 <td>${m.status === 'active' ? badge('Active', 'success') : badge('Suspended', 'danger')}</td>
-                <td><button class="btn btn--ghost btn--sm" type="button" data-act="member-status" data-id="${c.id}" data-user="${m.userId}" data-to="${m.status === 'active' ? 'suspended' : 'active'}">${m.status === 'active' ? 'Suspend' : 'Reactivate'}</button></td>
+                <td class="table__actions">${m.signIn !== 'pin' && m.status === 'active' ? html`<button class="btn btn--ghost btn--sm" type="button" data-act="reset-link" data-id="${c.id}" data-user="${m.userId}">Reset link</button>` : ''}<button class="btn btn--ghost btn--sm" type="button" data-act="member-status" data-id="${c.id}" data-user="${m.userId}" data-to="${m.status === 'active' ? 'suspended' : 'active'}">${m.status === 'active' ? 'Suspend' : 'Reactivate'}</button></td>
               </tr>`)}
             </tbody>
             ${c.invites ? html`<tfoot><tr><td colspan="4">${pluralize(c.invites, 'invitation')} not yet accepted</td></tr></tfoot>` : ''}
@@ -211,6 +212,11 @@ export default async function pilotAdminPage(ctx) {
         if (act === 'member-status') {
           await attempt(() => admin.setMemberStatus(el.dataset.id, el.dataset.user, el.dataset.to), el.dataset.to === 'active' ? 'Access restored' : 'Access suspended');
           await refresh();
+        }
+        if (act === 'reset-link') {
+          const who = memberEmail(el.dataset.user);
+          if (!(await confirmDialog({ title: `Make a password reset link for ${who}?`, text: 'For when the “Forgot password?” email can’t reach them. You send them the link yourself.', confirmLabel: 'Make a link' }))) return;
+          try { openResetLinkDialog({ name: who, ...(await admin.resetLink(el.dataset.id, el.dataset.user)) }); } catch (error) { toast({ tone: 'warning', title: 'No link made', text: error.message }); }
         }
         if (act === 'access') {
           await attempt(() => admin.setAccess(el.dataset.email, el.dataset.to), el.dataset.to === 'active' ? 'Participant allowed' : 'Participant disabled');

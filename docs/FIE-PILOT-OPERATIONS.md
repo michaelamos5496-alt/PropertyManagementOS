@@ -47,7 +47,7 @@ The current public demo site (the existing Vercel project, demo data in the brow
 
 In each project:
 
-1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`), each whole file, once.
+1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`), each whole file, once.
 2. **Make yourself a pilot admin.** Sign up once, or invite yourself under Authentication → Users, then run:
    ```sql
    insert into public.pilot_admins (user_id) select id from auth.users where email = 'you@yourdomain.com';
@@ -150,13 +150,18 @@ Nobody but a CEO can give a job role with more module access than their own. Nob
 
 **Team members without email** sign in with **company name → their name → 6-digit PIN**.
 
-- Whoever adds them gets a one-time **setup code** (`ABCD-2345`, valid 3 days) to hand over in person or by phone. FIE never emails or stores it (only a hash).
-- On first sign-in they enter the code and choose their PIN. Easy PINs (123456, 111111…) are refused.
+- Whoever adds them gets a one-time **setup link with a QR code** (valid 3 days, works once). In person, the team member scans the QR with their phone camera; otherwise the manager sends the link in a direct message. It opens on "Hi Yaw, choose your PIN": nothing else to type.
+- A typed **setup code** (`ABCD-2345`) is shown too, for anyone who can't scan or open links. FIE never emails codes or links, and stores codes only as a hash.
+- Easy PINs (123456, 111111…) are refused.
 - 5 wrong PINs lock the account for 15 minutes; the third lock lasts until a manager presses **Unlock** on their page.
-- Forgotten PIN: **New setup code** on their page. The old PIN stops working at once.
+- **Forgotten PIN, or someone else used the link:** **New setup link** on their page. The old PIN and old link stop working, and anyone signed in as them is signed out at once, on every device.
+- **Remove** (on their page): CEOs can remove anyone but themselves; Administrators can remove Assistants and Team members. Access ends at once, a PIN member's sign-in is deleted, and what they recorded keeps their name. **Suspend** is the reversible alternative.
+- **Devices:** on their own (or company-issued) phone, FIE remembers them, so next time it's PIN only. On a device several people use, they tick **This is a shared device**: FIE then remembers nobody, and signs out when the browser is closed or after 15 minutes without use.
 - The sign-in list shows first name and last initial only (plus department if two match). It shows no emails, phone numbers or roles.
 
 People with email (usually CEOs and administrators) still sign in with email and password.
+
+**Forgotten password (email users).** "Forgot password?" sends a reset email. Until Supabase sends email through your own domain (see Authentication → Emails → SMTP), those emails don't reach people outside your Supabase team. Instead, a manager opens the person's page → **Password reset link**, or for a CEO you use Pilot administration → Companies → **Reset link**, and sends it to them privately. The link works once, expires after about an hour, and making it is written to the audit log.
 
 **Disable access:**
 

@@ -86,7 +86,7 @@ function recordAudit(action, args, result) {
   const entityId = idArg || result?.id || (Array.isArray(result) ? null : null);
   const record = entityId ? byId(db[COLLECTION_OF[entity]] || [], entityId) : null;
   const organisationId = record?.organisationId || (typeof args[0] === 'string' && byId(db.organisations, args[0]) ? args[0] : null) || actor()?.organisationId || null;
-  const label = record?.name || record?.title || record?.label || record?.reference || entityId || '';
+  const label = record?.name || record?.title || record?.label || record?.reference || (Array.isArray(result) ? '' : result?.name) || entityId || '';
   const input = args.find((a, i) => i > 0 && a && typeof a === 'object' && !Array.isArray(a));
   const fields = input ? Object.keys(input).filter((k) => k !== 'reason') : [];
   audit({
@@ -228,7 +228,7 @@ const cloudCreateMember = async (orgId, input = {}) => {
     if (m.signIn === 'pin') {
       // The server creates their account and a one-time setup code.
       const r = await cloud.addPinMember({ name: m.name, role: m.role, authority: m.authority, department: m.jobTitle, phone: m.phone });
-      lastSetup = { name: m.name, code: r.code, expiresAt: r.expiresAt };
+      lastSetup = { name: m.name, code: r.code, expiresAt: r.expiresAt, link: cloud.joinLink(r.memberRef, r.code) };
       if (rec) Object.assign(rec, { userId: r.userId, pinSet: false });
     } else {
       lastInvite = await cloud.inviteMember(m.email, m.role, m.authority);
@@ -241,10 +241,14 @@ let lastInvite = null;
 let lastSetup = null;
 /** What happened to the last invitation: { status: 'added'|'invited', emailed, reason }. */
 export const lastInviteOutcome = () => lastInvite;
-/** The setup code made for the last PIN member added: { name, code, expiresAt } (shown once). */
+/** The setup code and link made for the last PIN member added: { name, code, expiresAt, link } (shown once). */
 export const lastSetupCode = () => lastSetup;
 
-/** A new one-time setup code for someone who signs in with a PIN (their old PIN stops working). */
+/**
+ * A new one-time setup code and link for someone who signs in with a PIN: a
+ * forgotten PIN, or the first link was used by someone else. Their old PIN
+ * stops working and every device signed in as them is signed out.
+ */
 export async function newSetupCode(memberId) {
   assertCan('team');
   const m = memberOf(memberId);
@@ -253,7 +257,51 @@ export async function newSetupCode(memberId) {
   const r = await cloud.newSetupCode(m.userId);
   Object.assign(m, { pinSet: false, locked: false });
   commit({ type: 'team:setup-code', id: memberId });
-  return { name: m.name, code: r.code, expiresAt: r.expiresAt };
+  return { name: m.name, code: r.code, expiresAt: r.expiresAt, link: r.memberRef ? cloud.joinLink(r.memberRef, r.code) : null };
+}
+
+/** May the signed-in person remove this team member? CEOs: anyone but themselves; Administrators: Assistants and Team members. */
+export function canRemoveMember(memberId) {
+  const me = actor();
+  const m = memberOf(memberId);
+  if (!me || !m || m.id === me.id) return false;
+  const mine = authorityOf(me);
+  if (AUTHORITIES[mine].rank < 3) return false;
+  return mine === 'ceo' || AUTHORITIES[authorityOf(m)].rank < AUTHORITIES[mine].rank;
+}
+
+/**
+ * Remove someone from the company for good (e.g. they left, or someone else
+ * used their setup link). Their sign-in stops working at once; what they
+ * recorded keeps their name. Suspending is the reversible alternative.
+ */
+async function removeMemberNow(memberId) {
+  assertCan('team');
+  const m = memberOf(memberId);
+  if (!m) throw new ValidationError('This team member was not found.');
+  if (!canRemoveMember(memberId)) throw new PermissionError('Only a CEO, or an Administrator for people below them, can remove someone.');
+  if (isCloud) {
+    if (m.userId) await cloud.removeMember(m.userId).catch((e) => { throw new ValidationError(e.message); });
+    else if (m.email) await cloud.cancelInvite(m.email).catch(() => {});
+  }
+  const i = db.team.findIndex((x) => x.id === memberId);
+  if (i >= 0) db.team.splice(i, 1);
+  commit({ type: 'team:removed', id: memberId });
+  return { id: memberId, name: m.name };
+}
+export const removeMember = audited(null, 'member.removed', removeMemberNow);
+
+/**
+ * A one-time password reset link for someone who signs in with email, for when
+ * the reset email can't reach them. Whoever makes it passes it on privately.
+ */
+export async function passwordResetLink(memberId) {
+  assertCan('team');
+  const m = memberOf(memberId);
+  if (!m?.userId) throw new ValidationError('This person hasn’t got an account yet.');
+  if (m.signIn === 'pin') throw new ValidationError('This person signs in with a PIN. Make them a new setup code instead.');
+  const r = await cloud.resetLink(m.userId);
+  return { name: m.name, email: r.email, link: r.link };
 }
 
 /** Unlock someone locked out after too many wrong PINs. */

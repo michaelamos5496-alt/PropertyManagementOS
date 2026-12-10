@@ -9,7 +9,7 @@ import { date, timeAgo, pluralize } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, badge, emptyState, cardHead, ACTIVITY_ICONS } from '../components/ui.js';
-import { openMemberForm, openMemberStatusDialog, openAssignPropertiesDialog, openSetupCodeDialog, accessList } from '../components/teamForms.js';
+import { openMemberForm, openMemberStatusDialog, openAssignPropertiesDialog, openSetupCodeDialog, openResetLinkDialog, accessList } from '../components/teamForms.js';
 import { toast } from '../components/toast.js';
 import { signInAs } from '../components/signIn.js';
 import { confirmDialog } from '../components/modal.js';
@@ -43,12 +43,36 @@ export default async function teamMemberPage(ctx) {
   const pinMember = repo.isCloud && m.signIn === 'pin' && m.userId;
   const newCode = async () => {
     const ok = await confirmDialog({
-      title: `New setup code for ${m.name}?`,
-      text: `Their current PIN stops working straight away. They sign in with the new code and choose a new PIN.`,
-      confirmLabel: 'Make a new code',
+      title: `New setup link for ${m.name}?`,
+      text: `For a forgotten PIN, or if someone else used their link. Their current PIN stops working, and anyone signed in as them is signed out straight away. They open the new link and choose a new PIN.`,
+      confirmLabel: 'Make a new link',
     });
     if (!ok) return;
-    try { openSetupCodeDialog(await repo.newSetupCode(m.id)); ctx.reload(); } catch (error) { toast({ tone: 'warning', title: 'No code made', text: error.message }); }
+    try { openSetupCodeDialog(await repo.newSetupCode(m.id)); ctx.reload(); } catch (error) { toast({ tone: 'warning', title: 'No link made', text: error.message }); }
+  };
+  const emailMember = repo.isCloud && m.signIn !== 'pin' && m.userId;
+  const resetLink = async () => {
+    const ok = await confirmDialog({
+      title: `Make a password reset link for ${m.name}?`,
+      text: `For when the “Forgot password?” email doesn’t reach them. You send them the link yourself; they choose a new password. Their current password keeps working until they do.`,
+      confirmLabel: 'Make a link',
+    });
+    if (!ok) return;
+    try { openResetLinkDialog(await repo.passwordResetLink(m.id)); } catch (error) { toast({ tone: 'warning', title: 'No link made', text: error.message }); }
+  };
+  const remove = async () => {
+    const ok = await confirmDialog({
+      title: `Remove ${m.name} from the company?`,
+      text: `They lose access straight away, on every device${m.signIn === 'pin' ? ', and their PIN sign-in is deleted' : ''}. Everything they recorded stays, with their name on it. To bring them back later you’d add them again. (Suspend instead if it might be temporary.)`,
+      confirmLabel: `Remove ${m.name.split(' ')[0]}`,
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await repo.removeMember(m.id);
+      toast({ tone: 'success', title: `${m.name} removed`, text: 'They can no longer sign in to this company.' });
+      location.hash = '#/team';
+    } catch (error) { toast({ tone: 'warning', title: 'Not removed', text: error.message }); }
   };
   const unlock = async () => {
     try { await repo.unlockMember(m.id); toast({ tone: 'success', title: `${m.name} unlocked`, text: 'They can sign in with their PIN again.' }); ctx.reload(); } catch (error) { toast({ tone: 'warning', title: 'Not unlocked', text: error.message }); }
@@ -58,8 +82,10 @@ export default async function teamMemberPage(ctx) {
     // Demo only: with real accounts nobody can open another person's account.
     ...(active && !m.isYou && !repo.isCloud ? [{ id: 'switch', label: 'Sign in as them', icon: 'swap' }] : []),
     ...(pinMember && m.locked && !m.isYou ? [{ id: 'unlock', label: 'Unlock', icon: 'restore' }] : []),
-    ...(pinMember && active && !m.isYou ? [{ id: 'code', label: 'New setup code', icon: 'lock' }] : []),
+    ...(pinMember && active && !m.isYou ? [{ id: 'code', label: 'New setup link', icon: 'lock' }] : []),
+    ...(emailMember && active && !m.isYou ? [{ id: 'reset', label: 'Password reset link', icon: 'lock' }] : []),
     ...(!m.isYou ? [{ id: 'status', label: active ? 'Suspend' : 'Reactivate', icon: active ? 'lock' : 'restore' }] : []),
+    ...(!m.isYou && repo.canRemoveMember(m.id) ? [{ id: 'remove', label: 'Remove', icon: 'trash' }] : []),
     { id: 'edit', label: 'Edit', icon: 'edit', variant: 'primary' },
   ] : [];
 
@@ -116,6 +142,8 @@ export default async function teamMemberPage(ctx) {
       if (id === 'status') changeStatus();
       if (id === 'switch') switchTo();
       if (id === 'code') newCode();
+      if (id === 'reset') resetLink();
+      if (id === 'remove') remove();
       if (id === 'unlock') unlock();
     },
     html: html`

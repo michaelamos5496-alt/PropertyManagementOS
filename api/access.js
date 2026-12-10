@@ -11,18 +11,24 @@
  *   lookup    { company }                         → { companyId, name, members:[{ ref, label, needsSetup }] }
  *   signin    { companyId, ref, pin }             → Supabase session
  *   setup     { companyId, ref, code, pin }       → sets the PIN, then a session
+ *   join-info { companyId, ref }                  → { name, label, needsSetup }  (a setup link)
  *
  * Signed-in actions. The caller's token is verified with Supabase first, and
  * the database re-checks their authority (people_check) before anything changes:
  *   add-member { companyId, name, role, authority, department, phone } → { code, expiresAt, memberRef }
- *   new-code   { companyId, userId }              → { code, expiresAt }  (forgotten PIN)
+ *   new-code   { companyId, userId }              → { code, expiresAt, memberRef }  (forgotten PIN;
+ *                                                   also signs out every device signed in as them)
+ *   remove-member { companyId, userId }           CEOs and Administrators
+ *   reset-link { companyId, userId }              → { link, email }  (forgotten password, email
+ *                                                   can't be delivered; audited, link never stored)
  *   approve    { requestId, companyName? }        pilot admins only
  *   reject     { requestId, note }                pilot admins only
  *
  * Never stored or logged: PINs, setup codes (only HMAC hashes), tokens.
  * PIN people sign in to a hidden account (pin.<random>@members.fie.invalid)
- * whose address is never sent to a browser, so the lockout here can't be
- * sidestepped by going to Supabase directly.
+ * (password = their PIN). The address is in no response here; only the
+ * person's own session can read it (the app hides it), so nobody else can
+ * sidestep the lockout by guessing PINs at Supabase directly.
  */
 
 import { createHmac, randomBytes, randomInt } from 'node:crypto';
@@ -246,9 +252,92 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
     } catch (e) {
       return json(e.code === 'server_error' ? 502 : 403, { error: e.code });
     }
-    // The old PIN stops working straight away.
-    await call(`/auth/v1/admin/users/${userId}`, { method: 'PUT', body: { password: randomBytes(24).toString('base64url') } });
-    return json(200, { code, expiresAt });
+    // The old PIN stops working straight away, and so does every device
+    // already signed in as them (e.g. someone else used the first link): their
+    // sign-ins no longer count in the company (svc_new_setup_code), and their
+    // stay-signed-in tokens are revoked here.
+    await signOutEverywhere(userId);
+    const ref = await call(`/rest/v1/company_members?select=member_ref&company_id=eq.${companyId}&user_id=eq.${userId}`);
+    return json(200, { code, expiresAt, memberRef: ref.data?.[0]?.member_ref || null });
+  }
+
+  /** New random password, then a global sign-out with it: ends every session of a PIN account. */
+  async function signOutEverywhere(userId) {
+    const password = randomBytes(24).toString('base64url');
+    const set = await call(`/auth/v1/admin/users/${userId}`, { method: 'PUT', body: { password } });
+    const email = set.data?.email;
+    if (!set.ok || !email) return false;
+    const s = await session(email, password);
+    if (!s?.access_token) return false;
+    const out = await call('/auth/v1/logout?scope=global', { method: 'POST', key: anon, token: s.access_token });
+    return out.ok;
+  }
+
+  /**
+   * Remove someone from a company (CEOs and Administrators). A PIN member's
+   * hidden account exists only for this company, so it is deleted too, which
+   * ends their sessions. Their records keep their name.
+   */
+  async function removeMember(input, me) {
+    const companyId = String(input.companyId || '');
+    const userId = String(input.userId || '');
+    if (!UUID.test(companyId) || !UUID.test(userId)) return json(400, { error: 'invalid_request' });
+    let r;
+    try {
+      r = await svc('svc_remove_member', { p_company: companyId, p_actor: me.id, p_user: userId });
+    } catch (e) {
+      return json(e.code === 'server_error' ? 502 : e.code === 'not_found' ? 404 : 403, { error: e.code });
+    }
+    if (r?.signIn === 'pin' && !r.otherCompanies) await call(`/auth/v1/admin/users/${userId}`, { method: 'DELETE' });
+    return json(200, { removed: true, name: r?.name || null });
+  }
+
+  /**
+   * Who a setup link is for: the company's name and the person's first name
+   * and initial. Needs the company id and the person's reference (both random,
+   * from the link); nothing else about them.
+   */
+  async function joinInfo(input, headers) {
+    const { companyId, ref } = input;
+    if (!UUID.test(companyId || '') || !UUID.test(ref || '')) return json(400, { error: 'invalid_request' });
+    if (await limited('lookup', headers, 20, 600)) return json(429, { error: 'too_many_attempts' });
+    const r = await call(`/rest/v1/company_members?select=display_name,pin_set,companies(name,status,is_demo)&company_id=eq.${companyId}&member_ref=eq.${ref}&status=eq.active&sign_in=eq.pin`);
+    const m = r.ok ? r.data?.[0] : null;
+    if (!m || m.companies?.status !== 'active' || m.companies?.is_demo) return json(404, { error: 'link_not_found' });
+    const [first = '', last = ''] = String(m.display_name || '').trim().split(/\s+/);
+    return json(200, { companyId, ref, name: m.companies.name, label: `${first}${last ? ` ${last[0]}.` : ''}`, needsSetup: !m.pin_set });
+  }
+
+  /**
+   * A one-time password reset link for someone who signs in with email, for
+   * a manager (or the FIE team) to pass on when the reset email can't reach
+   * them. Only for people the caller may manage; always written to the audit
+   * log. The link itself is never stored or logged.
+   */
+  async function resetLink(input, me) {
+    const companyId = String(input.companyId || '');
+    const userId = String(input.userId || '');
+    if (!UUID.test(companyId) || !UUID.test(userId)) return json(400, { error: 'invalid_request' });
+    if (userId === me.id) return json(400, { error: 'cannot_change_self' });
+    const rows = await call(`/rest/v1/company_members?select=role,authority,sign_in,display_name,email&company_id=eq.${companyId}&user_id=eq.${userId}`);
+    const target = rows.ok ? rows.data?.[0] : null;
+    if (!target) return json(404, { error: 'not_found' });
+    if (target.sign_in !== 'email') return json(400, { error: 'not_an_email_member' });
+    if (!(await svc('svc_is_admin', { p_user: me.id }))) {
+      const problem = await svc('svc_people_check', { p_company: companyId, p_actor: me.id, p_authority: target.authority, p_role: target.role, p_target: userId });
+      if (problem) return json(403, { error: problem });
+    }
+    const user = await call(`/auth/v1/admin/users/${userId}`);
+    const email = String(user.data?.email || '').toLowerCase();
+    if (!user.ok || !email) return json(404, { error: 'not_found' });
+    const gen = await call('/auth/v1/admin/generate_link', { method: 'POST', body: { type: 'recovery', email, redirect_to: site ? `${site}/` : undefined } });
+    const link = gen.data?.action_link || gen.data?.properties?.action_link || null;
+    if (!link) return json(502, { error: 'link_failed' });
+    await call('/rest/v1/admin_audit', {
+      method: 'POST', headers: { Prefer: 'return=minimal' },
+      body: { company_id: companyId, actor: me.id, action: 'member.reset_link', target: (target.display_name || email).slice(0, 200), detail: {} },
+    });
+    return json(200, { link, email });
   }
 
   async function approve(input, me) {
@@ -306,6 +395,7 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
         case 'lookup': return await lookup(input, headers);
         case 'signin': return await signin(input, headers);
         case 'setup': return await setup(input, headers);
+        case 'join-info': return await joinInfo(input, headers);
         default: break;
       }
       const me = await caller(headers);
@@ -313,6 +403,8 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
       switch (input.action) {
         case 'add-member': return await addMember(input, me);
         case 'new-code': return await newCode(input, me);
+        case 'reset-link': return await resetLink(input, me);
+        case 'remove-member': return await removeMember(input, me);
         case 'approve': return await approve(input, me);
         case 'reject': return await reject(input, me);
         default: return json(400, { error: 'invalid_request' });

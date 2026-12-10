@@ -5,6 +5,10 @@
  *   start         team sign-in (company → your name → PIN) or email sign-in
  *   teamSignIn    company name, then your name from the team, then your PIN
  *                 (or, the first time, your setup code and a new PIN)
+ *   join          a setup link or its QR code: "Hi Yaw, choose your PIN"
+ * On a personal device the person who signed in is remembered (next time:
+ * straight to their PIN); on a shared device nobody is, and the app signs
+ * out after 15 minutes left alone (see app.js).
  *   register      ask for a company workspace (approved by the FIE team)
  *   signIn        email + password, keep me signed in, forgot password
  *   forgot        request a password-reset email
@@ -154,18 +158,56 @@ export function signIn({ notice = '', email = '' } = {}) {
 
 const MODE_KEY = 'fie.signin-mode';
 const COMPANY_KEY = 'fie.team-company';
-const rememberMode = (mode) => { try { localStorage.setItem(MODE_KEY, mode); } catch { /* ignore */ } };
-const savedMode = () => { try { return localStorage.getItem(MODE_KEY) || 'team'; } catch { return 'team'; } };
-const savedCompany = () => { try { return localStorage.getItem(COMPANY_KEY) || ''; } catch { return ''; } };
-const rememberCompanyName = (name) => { try { localStorage.setItem(COMPANY_KEY, name); } catch { /* ignore */ } };
+const PERSON_KEY = 'fie.team-person';
+const SHARED_KEY = 'fie.shared-device';
+const store = {
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+const rememberMode = (mode) => store.set(MODE_KEY, mode);
+const savedMode = () => store.get(MODE_KEY) || 'team';
+const savedCompany = () => store.get(COMPANY_KEY) || '';
+const rememberCompanyName = (name) => store.set(COMPANY_KEY, name);
+
+/** Is this a device several people use (office tablet, shared phone)? */
+export const isSharedDevice = () => store.get(SHARED_KEY) === '1';
+const setShared = (on) => store.set(SHARED_KEY, on ? '1' : null);
+
+/**
+ * On a personal device FIE remembers who signs in here, so next time it opens
+ * straight on their PIN. Never on a shared device. Only what the sign-in list
+ * shows anyway: company, first name and initial, and the random reference.
+ */
+const savedPerson = () => { try { return JSON.parse(store.get(PERSON_KEY) || 'null'); } catch { return null; } };
+function rememberPerson(found, person, shared) {
+  setShared(shared);
+  if (shared) { store.set(PERSON_KEY, null); return; }
+  store.set(PERSON_KEY, JSON.stringify({ companyId: found.companyId, company: found.name, ref: person.ref, label: person.label }));
+  rememberCompanyName(found.name);
+  rememberMode('team');
+}
+const forgetPerson = () => store.set(PERSON_KEY, null);
+
+/** The device choice, on every PIN screen. Unticked means "keep me signed in". */
+const sharedChoice = () => html`
+  <label class="signin__check signin__check--block">
+    <input type="checkbox" name="shared" ${isSharedDevice() ? 'checked' : ''}>
+    <span>This is a shared device<span class="signin__check-hint">Other people use it too: sign me out when FIE is closed or left alone for 15 minutes, and don’t remember me.</span></span>
+  </label>`;
 
 /**
  * The first screen: team sign-in (the usual way for staff) or email sign-in
- * (CEOs and people invited by email), whichever this device used last.
+ * (CEOs and people invited by email), whichever this device used last. On a
+ * personal device where a team member signed in before, straight to their PIN.
  * Resolves with the signed-in user { id, email }.
  */
 export function start({ notice = '' } = {}) {
-  return notice || savedMode() === 'email' ? signIn({ notice }) : teamSignIn();
+  if (notice || savedMode() === 'email') return signIn({ notice });
+  const me = !isSharedDevice() && savedPerson();
+  if (me?.companyId && me?.ref) {
+    return enterPin({ companyId: me.companyId, name: me.company, members: null }, { ref: me.ref, label: me.label });
+  }
+  return teamSignIn();
 }
 
 const initials = (label) => String(label).split(/[\s·.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
@@ -265,38 +307,47 @@ const pinInput = (name, labelText, autocomplete) => html`
     <input class="input signin__pin" name="${name}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="${autocomplete}" required>
   </label>`;
 
-/** Step 3: your PIN. */
+const digitsOnly = (input) => input.addEventListener('input', () => { input.value = input.value.replace(/\D/g, '').slice(0, 6); });
+
+/** Step 3: your PIN. found.members is null when the device remembered this person. */
 function enterPin(found, person) {
+  const remembered = !found.members;
+  const first = person.label.split(' ')[0];
   return new Promise((resolve) => {
     const r = shell(html`
       <form class="signin__card" novalidate>
         ${brandSmall()}
-        <h2 class="signin__title">Hello, ${person.label.split(' ')[0]}</h2>
+        <h2 class="signin__title">Hello, ${first}</h2>
         <p class="signin__lede">${found.name}</p>
         ${pinInput('pin', 'Your 6-digit PIN', 'current-password')}
-        <label class="signin__check"><input type="checkbox" name="remember" checked> Keep me signed in on this device</label>
+        ${sharedChoice()}
         <p class="signin__error" role="alert" hidden></p>
         <button class="btn btn--primary signin__submit" type="submit">Sign in</button>
         <div class="signin__row">
-          <button class="signin__link" type="button" data-back>Not ${person.label.split(' ')[0]}?</button>
+          <button class="signin__link" type="button" data-back>Not ${first}?</button>
           <button class="signin__link" type="button" data-forgot>Forgot your PIN?</button>
         </div>
-        <p class="signin__note" hidden data-forgot-note>Ask your manager for a new setup code (Team &amp; access → your name → New setup code). Then choose “I have a setup code” below.</p>
+        <p class="signin__note" hidden data-forgot-note>Ask your manager for a new setup link (Team &amp; access → your name → New setup link) and open it, or scan its QR code. If they gave you a code instead, choose “I have a setup code”.</p>
         <button class="btn btn--ghost signin__submit" type="button" data-code hidden>I have a setup code</button>
       </form>`);
     const form = r.querySelector('form');
     const pin = form.elements.pin;
-    form.querySelector('[data-back]').addEventListener('click', async () => resolve(await pickPerson(found)));
+    form.querySelector('[data-back]').addEventListener('click', async () => {
+      if (remembered) { forgetPerson(); resolve(await teamSignIn()); } else resolve(await pickPerson(found));
+    });
     form.querySelector('[data-forgot]').addEventListener('click', () => {
       form.querySelector('[data-forgot-note]').hidden = false;
       form.querySelector('[data-code]').hidden = false;
     });
     form.querySelector('[data-code]').addEventListener('click', async () => resolve(await setUpPin(found, person)));
-    const ui = wire(form, async (u) => {
+    wire(form, async (u) => {
       if (!/^\d{6}$/.test(pin.value)) return u.error('Enter your 6-digit PIN.', 'pin');
+      const shared = form.elements.shared.checked;
       u.busy(true, 'Signing in…');
       try {
-        resolve(await publicAccess.signIn(found.companyId, person.ref, pin.value, { remember: form.elements.remember.checked }));
+        const user = await publicAccess.signIn(found.companyId, person.ref, pin.value, { remember: !shared });
+        rememberPerson(found, person, shared);
+        resolve(user);
       } catch (e) {
         pin.value = '';
         if (e.code === 'needs_setup') { resolve(await setUpPin(found, person)); return; }
@@ -305,6 +356,7 @@ function enterPin(found, person) {
         if (e.code === 'signin_failed' && e.attemptsLeft != null) {
           return u.error(`That PIN isn’t right. ${e.attemptsLeft} ${e.attemptsLeft === 1 ? 'try' : 'tries'} left before the account locks for 15 minutes.`, 'pin');
         }
+        if (e.code === 'signin_failed' && remembered) forgetPerson(); // e.g. removed from the company
         throw e;
       }
     });
@@ -314,11 +366,21 @@ function enterPin(found, person) {
       if (pin.value.length === 6) form.requestSubmit();
     });
     requestAnimationFrame(() => pin.focus());
-    void ui;
   });
 }
 
-/** First sign-in, or after a forgotten PIN: setup code, then a new PIN. */
+/** Choose a PIN (twice) and save it with a setup code; shared by the two setup screens. */
+async function savePin(form, ui, found, person, code) {
+  if (!/^\d{6}$/.test(form.elements.pin.value)) return ui.error('Your PIN must be exactly 6 digits.', 'pin');
+  if (form.elements.pin.value !== form.elements.confirm.value) return ui.error('The two PINs don’t match.', 'confirm');
+  const shared = form.elements.shared.checked;
+  ui.busy(true, 'Saving your PIN…');
+  const user = await publicAccess.setUp(found.companyId, person.ref, code, form.elements.pin.value, { remember: !shared });
+  rememberPerson(found, person, shared);
+  return user;
+}
+
+/** First sign-in, or after a forgotten PIN, with a typed setup code. */
 function setUpPin(found, person) {
   return new Promise((resolve) => {
     const r = shell(html`
@@ -333,28 +395,88 @@ function setUpPin(found, person) {
         ${pinInput('pin', 'New PIN (6 digits)', 'new-password')}
         ${pinInput('confirm', 'Repeat the PIN', 'new-password')}
         <p class="meta">Avoid easy PINs like 123456, 111111 or your birth year twice. The setup code works once and expires 3 days after it was made.</p>
-        <label class="signin__check"><input type="checkbox" name="remember" checked> Keep me signed in on this device</label>
+        ${sharedChoice()}
         <p class="signin__error" role="alert" hidden></p>
         <button class="btn btn--primary signin__submit" type="submit">Save PIN and sign in</button>
         <button class="btn btn--ghost signin__submit" type="button" data-back>Back</button>
       </form>`);
     const form = r.querySelector('form');
-    form.querySelector('[data-back]').addEventListener('click', async () => resolve(await pickPerson(found)));
-    for (const name of ['pin', 'confirm']) {
-      form.elements[name].addEventListener('input', (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); });
-    }
+    form.querySelector('[data-back]').addEventListener('click', async () => resolve(await (found.members ? pickPerson(found) : teamSignIn())));
+    digitsOnly(form.elements.pin); digitsOnly(form.elements.confirm);
     form.elements.code.addEventListener('input', (e) => {
       const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
       e.target.value = v.length > 4 ? `${v.slice(0, 4)}-${v.slice(4)}` : v;
     });
     wire(form, async (ui) => {
       if (form.elements.code.value.replace(/-/g, '').length !== 8) return ui.error('Enter the 8-character setup code, e.g. ABCD-2345.', 'code');
-      if (!/^\d{6}$/.test(form.elements.pin.value)) return ui.error('Your PIN must be exactly 6 digits.', 'pin');
-      if (form.elements.pin.value !== form.elements.confirm.value) return ui.error('The two PINs don’t match.', 'confirm');
-      ui.busy(true, 'Saving your PIN…');
-      resolve(await publicAccess.setUp(found.companyId, person.ref, form.elements.code.value, form.elements.pin.value, { remember: form.elements.remember.checked }));
+      const user = await savePin(form, ui, found, person, form.elements.code.value);
+      if (user) resolve(user);
     });
     requestAnimationFrame(() => form.elements.code.focus());
+  });
+}
+
+/* ---------------------------------------------------------------------- */
+/* Setup link (or its QR code): straight to "choose your PIN"              */
+/* ---------------------------------------------------------------------- */
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Read a setup link (#join=<company>.<person>.<code>) from the address bar and
+ * remove it straight away, so it isn't left in the history or on screen.
+ * Returns { companyId, ref, code } or null.
+ */
+export function consumeJoinLink() {
+  const m = /^#join=([^.]+)\.([^.]+)\.([A-Za-z0-9-]{8,9})$/.exec(location.hash || '');
+  if (!m) return null;
+  history.replaceState(null, '', `${location.pathname}${location.search}#/`);
+  if (!UUID_RE.test(m[1]) || !UUID_RE.test(m[2])) return null;
+  return { companyId: m[1], ref: m[2], code: m[3] };
+}
+
+/** "Hi Yaw, choose your PIN": the whole first sign-in, from a setup link. */
+export function join({ companyId, ref, code }) {
+  return new Promise((resolve) => {
+    shell(html`<div class="signin__card">${brandSmall()}<p class="signin__lede">Opening your setup link…</p></div>`);
+    publicAccess.joinInfo(companyId, ref).then((info) => {
+      const found = { companyId, name: info.name, members: null };
+      const person = { ref, label: info.label };
+      const first = info.label.split(' ')[0];
+      const r = shell(html`
+        <form class="signin__card" novalidate>
+          ${brandSmall()}
+          <h2 class="signin__title">Hi ${first}, choose your PIN</h2>
+          <p class="signin__lede">Welcome to ${info.name} on FIE. Choose a 6-digit PIN only you know; you’ll use it to sign in.</p>
+          ${pinInput('pin', 'New PIN (6 digits)', 'new-password')}
+          ${pinInput('confirm', 'Repeat the PIN', 'new-password')}
+          <p class="meta">Avoid easy PINs like 123456, 111111 or your birth year twice.</p>
+          ${sharedChoice()}
+          <p class="signin__error" role="alert" hidden></p>
+          <button class="btn btn--primary signin__submit" type="submit">Save PIN and sign in</button>
+          <p class="signin__alt meta">Not ${info.label}? <button class="signin__link" type="button" data-other>Go to sign in</button></p>
+        </form>`);
+      const form = r.querySelector('form');
+      digitsOnly(form.elements.pin); digitsOnly(form.elements.confirm);
+      form.querySelector('[data-other]').addEventListener('click', async () => resolve(await teamSignIn()));
+      wire(form, async (ui) => {
+        try {
+          const user = await savePin(form, ui, found, person, code);
+          if (user) resolve(user);
+        } catch (e) {
+          if (['invalid_code', 'code_expired', 'code_blocked'].includes(e.code)) {
+            throw Object.assign(new Error('This setup link has already been used or has expired. Ask your manager for a new one (Team & access → your name → New setup link).'), { field: null });
+          }
+          throw e;
+        }
+      });
+      requestAnimationFrame(() => form.elements.pin.focus());
+    }).catch(async (e) => {
+      const notice = e.code === 'link_not_found'
+        ? 'That setup link is no longer valid: it was replaced by a newer one, or you were removed from the team. Ask your manager for a new link.'
+        : e.message;
+      resolve(await teamSignIn({ notice }));
+    });
   });
 }
 
@@ -481,7 +603,7 @@ export function forgot(email = '') {
       await sb.requestPasswordReset(value, `${location.origin}${location.pathname}`);
       ui.busy(false);
       // The same answer whether or not an account exists (no account discovery).
-      ui.note(`If there is an FIE account for ${value}, a reset link is on its way. It can take a few minutes; check your spam folder too. The link works once and expires after an hour.`);
+      ui.note(`If there is an FIE account for ${value}, a reset link is on its way. It can take a few minutes; check your spam folder too. The link works once and expires after an hour. Nothing after 10 minutes? Ask your manager for a reset link (CEOs: ask the FIE team).`);
     });
     requestAnimationFrame(() => form.elements.email.focus());
   });
