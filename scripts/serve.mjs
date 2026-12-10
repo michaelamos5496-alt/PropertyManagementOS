@@ -11,6 +11,8 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { envScript, loadLocalEnv } from './build.mjs';
+import inviteHandler from '../api/invite.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PORT = Number(process.env.PORT) || 4310;
@@ -37,6 +39,34 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
     let pathname = decodeURIComponent(url.pathname);
     if (pathname.endsWith('/')) pathname += 'index.html';
+
+    // /env.js: built from .env.local (if present), as Vercel builds it from
+    // its environment variables. Without .env.local: demonstration data.
+    if (pathname === '/env.js') {
+      let body;
+      try {
+        const shell = Object.fromEntries(['FIE_ENVIRONMENT', 'FIE_DATA_SOURCE', 'SUPABASE_URL', 'SUPABASE_ANON_KEY'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+        body = envScript({ FIE_ENVIRONMENT: 'local', ...(await loadLocalEnv()), ...shell });
+      } catch (e) {
+        body = `console.error(${JSON.stringify('FIE local config: ' + e.message)});`;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' }).end(body);
+      return;
+    }
+
+    // The server-side invite function (as Vercel runs api/invite.js). It
+    // reads SUPABASE_SERVICE_ROLE_KEY from .env.local, never sent to a page.
+    if (pathname === '/api/invite') {
+      Object.assign(process.env, { ...(await loadLocalEnv()), ...process.env });
+      await inviteHandler(req, res);
+      return;
+    }
+
+    // Never serve dotfiles (.env.local holds keys), server code or tooling.
+    if (/(^|\/)\./.test(pathname) || /^\/(api|scripts|database|tests|node_modules|backups|dist)(\/|$)/.test(pathname)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
+      return;
+    }
 
     // Resolve inside ROOT only (no path traversal).
     const filePath = normalize(join(ROOT, pathname));

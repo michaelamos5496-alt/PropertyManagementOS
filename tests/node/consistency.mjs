@@ -1,0 +1,16 @@
+const P = process.argv[2];
+const repo = await import(P + '/js/services/repository.js');
+const { resolvePeriod } = await import(P + '/js/utils/periods.js');
+const org = 'org-g29';
+await repo.getSession('ama.owusu@example.com');
+const b = await repo.getBriefing(org);
+const f = await repo.getFinanceOverview(org, resolvePeriod('month'));
+const a = await repo.getArrears(org, {});
+const s = await repo.getPortfolioSummary(org);
+const k = (id) => b.kpis.find((x) => x.id === id);
+const att = (id) => b.attention.find((x) => x.id === id);
+console.log('collection  overview:', k('collection').value?.toFixed(4), k('collection').moneyA, '/', k('collection').moneyB, '| finance:', f.kpis.collectionRate?.toFixed(4), f.kpis.settled, '/', f.kpis.rentCharged);
+console.log('overdue     overview:', k('arrears').value, att('overdue')?.figure, att('overdue')?.title, '| finance:', f.kpis.overdue, '| arrears page:', JSON.stringify(a.totals || Object.keys(a)).slice(0, 200), '| summary:', s.overdue);
+console.log('outstanding finance:', f.kpis.outstanding, '| summary:', s.outstanding);
+console.log('occupancy   overview:', k('occupancy').value, '| summary:', s.occupancyRate);
+console.log('finance kpi keys', Object.keys(f.kpis).join(','));

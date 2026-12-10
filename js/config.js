@@ -6,25 +6,23 @@
  * be protected by Row Level Security. See database/README.md.
  */
 
+import { environment } from './services/environment.js';
+
 export const config = Object.freeze({
   appName: 'FIE',
   /** Former product name; kept for storage keys and imported records. */
   formerName: 'EstateOS',
-  version: '0.4.0',
-  phase: 'Phase 4 — Payments & financial management',
+  version: '0.5.0',
+  phase: 'Pilot preparation',
 
   /**
-   * 'demo'     → demonstration data (js/data), kept in this browser's
-   *              localStorage so changes survive a refresh. Local only:
-   *              nothing is sent to a server.
-   * 'supabase' → planned for a later phase; not implemented yet.
+   * 'demo'  → demonstration data (js/data), kept in this browser's
+   *           localStorage so changes survive a refresh. No accounts.
+   * 'cloud' → Supabase: real accounts and company workspaces (pilot).
+   * Chosen per deployment by /env.js — see js/services/environment.js.
    */
-  dataSource: 'demo',
-
-  supabase: Object.freeze({
-    url: '',     // e.g. https://<project>.supabase.co
-    anonKey: '', // public anon key only — protected by RLS
-  }),
+  dataSource: environment.dataSource,
+  environment: environment.name,
 
   locale: 'en-GH',
   currency: 'GHS',

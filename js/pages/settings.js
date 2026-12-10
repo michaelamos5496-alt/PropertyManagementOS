@@ -82,16 +82,9 @@ export default async function settingsPage(ctx) {
 
           <article class="card" id="settings-data">
             <div class="card__head"><h2 class="card__title">Data &amp; integrations</h2></div>
-            <div class="setting-row">
-              <div><div class="setting-row__title">Data source</div><div class="setting-row__text">Fictional demonstration data, saved in this browser’s local storage (${number(kb)} KB${data.savedAt ? `, last saved ${timeAgo(data.savedAt)}` : ''}). Properties, buildings, floors, rooms, payments and requests you add survive a refresh, but stay on this device only and are not backed up or shared.</div>${data.lastError ? html`<div class="notice notice--warning" style="margin-top:10px">${icon('alert', 16)}<span>${data.lastError}</span></div>` : ''}</div>
-              ${badge(data.lastError ? 'Not saving' : 'Demonstration data', 'warning')}
-            </div>
-            <div class="setting-row">
-              <div><div class="setting-row__title">Supabase</div><div class="setting-row__text">Database, authentication and file storage. The repository layer is ready for a Supabase adapter; no connection is configured.</div></div>
-              ${badge(config.supabase.url ? 'Configured' : 'Not connected', config.supabase.url ? 'success' : '')}
-            </div>
-            ${repo.can('team', 'manage') ? html`<div class="setting-row">
-              <div><div class="setting-row__title">Reset demonstration data</div><div class="setting-row__text">Discard everything you have added or changed in this browser and regenerate the sample portfolio.</div></div>
+            ${data.cloud ? cloudRows(data) : demoRows(data, kb)}
+            ${data.canReset ? html`<div class="setting-row">
+              <div><div class="setting-row__title">${data.cloud ? 'Reset this demo company' : 'Reset demonstration data'}</div><div class="setting-row__text">${data.cloud ? `Regenerate ${data.company?.name || 'the demo company'} with fresh sample records. Only this demo company is affected; your real company is not touched.` : 'Discard everything you have added or changed in this browser and regenerate the sample portfolio.'}</div></div>
               <button class="btn btn--secondary btn--sm" type="button" data-action="reset-data">${icon('refresh', 14)} Reset</button>
             </div>` : ''}
           </article>
@@ -119,12 +112,19 @@ export default async function settingsPage(ctx) {
       }));
       cleanup.add(delegate(root, 'click', '[data-action]', async (_e, el) => {
         if (el.dataset.action === 'reset-data') {
-          const ok = await confirmDialog({ title: 'Reset demonstration data?', text: 'Every property, building, floor, room, payment and request you added or changed in this browser will be discarded. This cannot be undone.', confirmLabel: 'Reset data', tone: 'danger' });
+          const ok = await confirmDialog(data.cloud
+            ? { title: 'Reset this demo company?', text: 'Every change made in this demo company, by anyone in it, will be replaced with fresh sample data. Your real company is not affected.', confirmLabel: 'Reset demo company', tone: 'danger' }
+            : { title: 'Reset demonstration data?', text: 'Every property, building, floor, room, payment and request you added or changed in this browser will be discarded. This cannot be undone.', confirmLabel: 'Reset data', tone: 'danger' });
           if (ok) {
-            await repo.resetDemoData();
-            window.location.reload();
+            try {
+              await repo.resetDemoData();
+              window.location.reload();
+            } catch (error) {
+              toast({ title: 'Couldn’t reset', text: error.message, tone: 'danger' });
+            }
           }
         }
+        if (el.dataset.action === 'reload') window.location.reload();
         if (el.dataset.action === 'clear-prefs') {
           const ok = await confirmDialog({ title: 'Clear saved preferences?', text: 'The page will reload with default interface settings.', confirmLabel: 'Clear and reload' });
           if (ok) {
@@ -136,4 +136,27 @@ export default async function settingsPage(ctx) {
       return cleanup.run;
     },
   };
+}
+
+const SYNC_LABEL = { saved: ['Saved', 'success'], saving: ['Saving…', ''], offline: ['Not saved yet', 'warning'], conflict: ['Reload needed', 'danger'], error: ['Not saving', 'danger'] };
+
+function cloudRows(data) {
+  const [label, tone] = SYNC_LABEL[data.status] || ['Saved', 'success'];
+  return html`
+    <div class="setting-row">
+      <div><div class="setting-row__title">Where your data is kept</div><div class="setting-row__text">${data.company?.isDemo ? 'Sample data for exploring FIE, kept separately from your real company. ' : ''}Records for ${data.company?.name || 'this company'} are saved to FIE’s secure database and are visible only to people you add to this company.${data.savedAt ? ` Last saved ${timeAgo(data.savedAt)}.` : ''}</div>${data.error ? html`<div class="notice notice--warning" style="margin-top:10px">${icon('alert', 16)}<span>${data.error}</span>${data.status === 'conflict' || data.status === 'error' ? html` <button class="btn btn--secondary btn--sm" type="button" data-action="reload">Reload</button>` : ''}</div>` : ''}</div>
+      ${badge(label, tone)}
+    </div>
+    <div class="setting-row">
+      <div><div class="setting-row__title">Environment</div><div class="setting-row__text">${config.environment === 'pilot' ? 'Pilot. Thank you for testing FIE. Use “Send feedback” in the menu to report anything that goes wrong.' : config.environment === 'production' ? 'Production.' : 'Development. Records here are for testing only.'}</div></div>
+      ${badge(config.environment === 'pilot' ? 'Pilot' : config.environment === 'production' ? 'Live' : 'Development', config.environment === 'production' ? 'success' : 'warning')}
+    </div>`;
+}
+
+function demoRows(data, kb) {
+  return html`
+    <div class="setting-row">
+      <div><div class="setting-row__title">Data source</div><div class="setting-row__text">Fictional demonstration data, saved in this browser’s local storage (${number(kb)} KB${data.savedAt ? `, last saved ${timeAgo(data.savedAt)}` : ''}). Properties, buildings, floors, rooms, payments and requests you add survive a refresh, but stay on this device only and are not backed up or shared.</div>${data.lastError ? html`<div class="notice notice--warning" style="margin-top:10px">${icon('alert', 16)}<span>${data.lastError}</span></div>` : ''}</div>
+      ${badge(data.lastError ? 'Not saving' : 'Demonstration data', 'warning')}
+    </div>`;
 }

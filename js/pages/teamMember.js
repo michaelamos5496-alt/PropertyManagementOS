@@ -41,7 +41,8 @@ export default async function teamMemberPage(ctx) {
   };
 
   const actions = manage ? [
-    ...(active && !m.isYou ? [{ id: 'switch', label: 'Sign in as them', icon: 'swap' }] : []),
+    // Demo only: with real accounts nobody can open another person's account.
+    ...(active && !m.isYou && !repo.isCloud ? [{ id: 'switch', label: 'Sign in as them', icon: 'swap' }] : []),
     ...(!m.isYou ? [{ id: 'status', label: active ? 'Suspend' : 'Reactivate', icon: active ? 'lock' : 'restore' }] : []),
     { id: 'edit', label: 'Edit', icon: 'edit', variant: 'primary' },
   ] : [];

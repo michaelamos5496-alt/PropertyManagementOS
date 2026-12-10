@@ -30,6 +30,13 @@ import { toast } from './components/toast.js';
 import { pageSkeleton, emptyState } from './components/ui.js';
 import { icon } from './components/icons.js';
 import { installFigureFit } from './utils/fit.js';
+import { isCloud, environment } from './services/environment.js';
+import * as sb from './services/supabase.js';
+import * as cloud from './services/cloudWorkspace.js';
+import * as cloudAuth from './components/cloudAuth.js';
+import { openFeedback } from './components/feedback.js';
+import { createSyncBanner } from './components/syncBanner.js';
+import { ROLES } from './data/team.js';
 
 const routes = [
   { path: '/', load: () => import('./pages/overview.js') },
@@ -56,6 +63,7 @@ const routes = [
   { path: '/settings', load: () => import('./pages/settings.js') },
   { path: '/team', load: () => import('./pages/team.js') },
   { path: '/team/:id', load: () => import('./pages/teamMember.js') },
+  { path: '/pilot-admin', load: () => import('./pages/pilotAdmin.js') },
 ];
 
 /* ---------------------------------------------------------------------- */
@@ -80,6 +88,7 @@ function recordOfPath(path) {
 }
 
 function canOpen(path) {
+  if (path.startsWith('/pilot-admin')) return repo.isPilotAdmin(); // the database checks again on every call
   if (session?.user.id && path === `/team/${session.user.id}`) return true; // everyone may see their own access
   const module = repo.moduleOfPath(path);
   if (module && !repo.can(module)) return false;
@@ -161,7 +170,11 @@ function toggleSidebar() {
   } else store.set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed }));
 }
 
-const sidebar = createSidebar($('#sidebar'), { onToggle: toggleSidebar });
+const sidebar = createSidebar($('#sidebar'), {
+  onToggle: toggleSidebar,
+  onFeedback: () => openFeedback({ path: current?.path || '/' }),
+  isDemoCompany: () => Boolean(cloud.currentCompany()?.isDemo),
+});
 
 /** Run a quick action only if the member's role allows it. */
 const allow = (module, fn) => (...args) => {
@@ -210,7 +223,10 @@ const topbar = createTopbar($('#topbar'), {
   onPageAction: (id, trigger) => current?.page?.onAction?.(id, trigger),
   onSwitchOrganisation: switchOrganisation,
   getSession: () => session,
-  onSignOut: signOut,
+  onSignOut: () => (isCloud ? cloudSignOut() : signOut()),
+  onFeedback: () => openFeedback({ path: current?.path || '/' }),
+  getCloud: () => (isCloud ? { isAdmin: Boolean(cloud.context()?.isAdmin), hasDemo: (cloud.context()?.companies || []).some((c) => c.isDemo), canCreate: Boolean(cloud.context()?.canCreateCompany) } : null),
+  onAddDemo: () => addDemoCompany(),
   getNotifications: () => notifications,
 });
 
@@ -260,7 +276,15 @@ function applyOrganisation(orgId) {
   return org;
 }
 
-function switchOrganisation(orgId) {
+async function switchOrganisation(orgId) {
+  if (isCloud) {
+    // Each company is its own workspace: save, then reload into the other one.
+    await cloud.flush();
+    cloud.rememberCompany(orgId);
+    location.hash = '#/';
+    location.reload();
+    return;
+  }
   store.set({ organisationId: orgId });
   const org = applyOrganisation(orgId);
   toast({
@@ -351,11 +375,29 @@ async function renderRoute({ route, params, query, path }, { preserveScroll = fa
 }
 
 function errorPage(error) {
+  const cloud = config.dataSource === 'cloud';
   return {
     title: 'Something went wrong',
     html: html`
       <div class="page-head"><div><h1 class="display">Something went wrong</h1></div></div>
-      <div class="card">${emptyState({ iconName: 'alert', title: 'This page could not be displayed', text: `${error?.message || 'Unexpected error.'} If this keeps happening, the demonstration data saved in this browser may come from an older version.`, action: html`<div class="row gap-3" style="justify-content:center"><a class="btn btn--secondary" href="#/">Back to Overview</a><button class="btn btn--ghost" type="button" onclick="window.__fieReset && window.__fieReset()">Reset demonstration data</button></div>` })}</div>`,
+      <div class="card">${emptyState({
+        iconName: 'alert',
+        title: 'This page could not be displayed',
+        text: `${error?.message || 'Unexpected error.'} ${cloud ? 'Your saved records are not affected. Reload, and if it happens again, tell us with Send feedback.' : 'If this keeps happening, the demonstration data saved in this browser may come from an older version.'}`,
+        action: html`<div class="row gap-3" style="justify-content:center"><a class="btn btn--secondary" href="#/">Back to Overview</a>${cloud
+          ? html`<button class="btn btn--ghost" type="button" data-error-action="reload">Reload</button>`
+          : html`<button class="btn btn--ghost" type="button" data-error-action="reset">Reset demonstration data</button>`}</div>`,
+      })}</div>`,
+    // No inline handlers: the Content Security Policy blocks them.
+    mount(root) {
+      const onClick = (e) => {
+        const action = e.target.closest('[data-error-action]')?.dataset.errorAction;
+        if (action === 'reset') { try { localStorage.removeItem('estateos.demo-db'); } catch { /* ignore */ } location.hash = '#/'; location.reload(); }
+        if (action === 'reload') location.reload();
+      };
+      root.addEventListener('click', onClick);
+      return () => root.removeEventListener('click', onClick);
+    },
   };
 }
 
@@ -377,10 +419,34 @@ const router = createRouter(routes, {
 
 /* Re-render the current page when data changes (e.g. a payment is recorded). */
 repo.onDataChange((event) => {
-  if (event.persistenceError) toast({ title: 'Not saved in this browser', text: event.persistenceError, tone: 'warning', duration: 8000 });
+  if (event.persistenceError && !isCloud) toast({ title: 'Not saved in this browser', text: event.persistenceError, tone: 'warning', duration: 8000 });
+  if (event.external) return showExternalChange();
   refreshChrome();
   router.reload();
 });
+
+/*
+ * Changes made by someone else (another tab, or a colleague in Supabase
+ * mode) are already loaded. Redraw at once, unless this person is typing in
+ * the page or has a form open: then redraw as soon as they finish, so
+ * nothing they are entering is thrown away.
+ */
+let externalPending = false;
+const busyEditing = () => Boolean(document.querySelector('.modal-layer'))
+  || Boolean(document.activeElement?.closest?.('#view input, #view textarea, #view select'));
+function showExternalChange() {
+  if (busyEditing()) {
+    if (!externalPending) {
+      externalPending = true;
+      const retry = () => setTimeout(() => { if (externalPending && !busyEditing()) { externalPending = false; showExternalChange(); } else if (externalPending) retry(); }, 1500);
+      retry();
+    }
+    return;
+  }
+  refreshChrome();
+  router.reload();
+  toast({ title: 'Updated', text: 'Showing the latest changes made elsewhere.', tone: 'info', duration: 3000 });
+}
 
 /* ---------------------------------------------------------------------- */
 /* Global interactions                                                     */
@@ -433,8 +499,116 @@ mqMobile.addEventListener('change', () => {
 /* Boot                                                                    */
 /* ---------------------------------------------------------------------- */
 
+/* ---------------------------------------------------------------------- */
+/* Real accounts (Supabase mode)                                           */
+/* ---------------------------------------------------------------------- */
+
+async function cloudSignOut() {
+  try { await cloud.flush(); } catch { /* signing out anyway */ }
+  await sb.signOut();
+  location.hash = '#/';
+  location.reload();
+}
+
+async function addDemoCompany() {
+  try {
+    const id = await cloud.createCompany({ name: 'Sankofa Homes (Demo)', city: 'Accra', currency: 'GHS', demo: true, displayName: session?.user?.name || '' });
+    await switchOrganisation(id);
+  } catch (e) {
+    toast({ title: 'Couldn’t create the demo company', text: e.message, tone: 'danger' });
+  }
+}
+
+const companyLabel = (c) => ({
+  id: c.id,
+  name: c.name,
+  shortName: c.name.length > 28 ? `${c.name.slice(0, 26).trim()}…` : c.name,
+  currency: c.currency,
+  role: ROLES[c.role]?.label || c.role,
+  demo: c.isDemo,
+  pilot: true,
+  avatarBg: c.isDemo ? 'linear-gradient(145deg, #C9A27A, #8C6440)' : 'linear-gradient(145deg, #7E9C8A, #3F5E4A)',
+});
+
+/** Sign in (or finish a reset/invite link), pick or create the company, load it. */
+async function bootCloud() {
+  // A reset or invitation link opened in a tab where FIE is already running
+  // only changes the #fragment; start again so the link is handled at boot.
+  window.addEventListener('hashchange', () => {
+    if (/access_token=|error_description=/.test(location.hash)) location.reload();
+  });
+  if (environment.configProblem) {
+    window.__fieBooted = true;
+    await hideSplash();
+    return cloudAuth.configError(environment.configProblem);
+  }
+  const link = sb.consumeAuthLink();
+  let user = null;
+  let notice = '';
+  if (link?.error) notice = link.error;
+  else if (link) {
+    try { user = await sb.loadUser(); } catch { notice = 'This link has expired or was already used. Request a new one below.'; await sb.signOut(); }
+    if (user && ['recovery', 'invite', 'signup'].includes(link.type)) {
+      window.__fieBooted = true;
+      await hideSplash();
+      await cloudAuth.setPassword({ invite: link.type !== 'recovery', email: user.email });
+      notice = '';
+    }
+  }
+  user ||= await sb.restoreSession();
+  if (!user) {
+    window.__fieBooted = true;
+    await hideSplash();
+    user = await cloudAuth.signIn({ notice });
+  }
+
+  let ctx = await cloud.loadContext();
+  let companyId = cloud.preferredCompanyId(ctx);
+  if (!companyId) {
+    window.__fieBooted = true;
+    await hideSplash();
+    if (ctx.companies.length) {
+      return cloudAuth.blocked({
+        title: 'Your access is paused',
+        text: 'Your company’s FIE workspace is not available right now (it may have been paused, or your access removed). Contact the FIE pilot team or your company’s owner.',
+        onSignOut: cloudSignOut,
+      });
+    }
+    companyId = await cloudAuth.onboarding({ email: user.email, canCreate: ctx.canCreateCompany, create: (input) => cloud.createCompany(input), onSignOut: cloudSignOut });
+    ctx = await cloud.loadContext();
+  }
+
+  try {
+    await cloud.openWorkspace(companyId, { userId: user.id, email: user.email });
+  } catch (error) {
+    window.__fieBooted = true;
+    await hideSplash();
+    return cloudAuth.blocked({ title: 'This workspace couldn’t be opened', text: error.message, onSignOut: cloudSignOut });
+  }
+  cloudAuth.done();
+  cloud.installErrorReporting();
+  cloud.logEvent('sign_in');
+  createSyncBanner(document.body, cloud);
+
+  session = await repo.getSession(user.email);
+  if (session.user?.email !== user.email) {
+    return cloudAuth.blocked({ title: 'Your access is paused', text: 'Your account is suspended in this company. Ask its owner to reactivate it.', onSignOut: cloudSignOut });
+  }
+  session.organisations = ctx.companies.filter((c) => c.status === 'active' && c.memberStatus === 'active').map(companyLabel);
+  store.set({ organisationId: companyId });
+  document.documentElement.dataset.role = session.user.role || '';
+  document.documentElement.dataset.environment = environment.name;
+  applyOrganisation(companyId);
+  applyShellState();
+  await refreshChrome();
+  router.start();
+  window.__fieBooted = true;
+  hideSplash();
+}
+
 async function boot() {
   installFigureFit();
+  if (isCloud) return bootCloud();
   session = await repo.getSession(currentDemoAuth()?.email);
   // Signed out, or the saved account was suspended or removed: show sign-in.
   if (!isSignedIn() || session.user.email !== currentDemoAuth()?.email?.toLowerCase()) {
@@ -464,5 +638,7 @@ async function boot() {
 boot().catch((error) => {
   console.error('[FIE] failed to start', error);
   hideSplash({ min: 0 });
-  mount(view, errorPage(error).html);
+  const failed = errorPage(error);
+  mount(view, failed.html);
+  failed.mount(view);
 });

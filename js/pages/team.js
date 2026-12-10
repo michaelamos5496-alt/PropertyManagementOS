@@ -70,7 +70,7 @@ export default async function teamPage(ctx) {
     html: html`
       <section class="page-head">
         <div>
-          <p class="page-head__meta">${pluralize(active.length, 'active account')} · G29’s published team, with demonstration roles</p>
+          <p class="page-head__meta">${pluralize(active.length, 'active account')}${repo.isCloud ? '' : ' · G29’s published team, with demonstration roles'}</p>
           <h1 class="display page-head__title">Team &amp; access</h1>
           <p class="page-head__lede">Mini accounts for the team. Each person’s role decides what they can open and change; their clearance decides which properties they see.</p>
         </div>
@@ -118,7 +118,7 @@ export default async function teamPage(ctx) {
         </div>
       </section>
 
-      <div class="notice" style="margin-top:var(--space-5)">${icon('shield', 16)}<span>Demonstration: accounts and access rules live in this browser, so they shape what each person sees but are not security. With Supabase each person gets an email invitation and the database enforces their role and properties (Row Level Security).</span></div>`,
+      <div class="notice" style="margin-top:var(--space-5)">${icon('shield', 16)}<span>${repo.isCloud ? 'Only people listed here can open this company’s workspace; FIE’s server checks every sign-in and save. Adding someone sends them an email invitation. A role decides what each person can change; clearance decides which properties they see.' : 'Demonstration: accounts and access rules live in this browser, so they shape what each person sees but are not security. With Supabase each person gets an email invitation and the database enforces their role and properties (Row Level Security).'}</span></div>`,
     mount(root) {
       const cleanup = createCleanup();
       const out = $('[data-results]', root);

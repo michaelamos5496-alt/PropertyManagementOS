@@ -238,12 +238,22 @@ function deriveVariants(db, spec, units, today) {
 /* Generator                                                               */
 /* ---------------------------------------------------------------------- */
 
-export function generateDemoDatabase(now = new Date()) {
+/** The default dataset: G29 Property Consults (see ./clients/). */
+export const G29_DATASET = Object.freeze({
+  organisations, user: currentUser, propertySpecs, maintenanceSpecs, activitySpecs: extraActivitySpecs,
+});
+
+/**
+ * Build a complete dataset. `dataset` chooses the company: G29 (default) or
+ * the GHS demo company (js/data/demoCompany.js → demoDataset()).
+ */
+export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
   const today = atMidnight(now);
+  const { propertySpecs, maintenanceSpecs, activitySpecs } = dataset;
 
   const db = {
-    organisations: organisations.map((o) => ({ ...o })),
-    user: { ...currentUser },
+    organisations: dataset.organisations.map((o) => ({ ...o })),
+    user: { ...dataset.user },
     properties: [],
     buildings: [],
     floors: [],
@@ -494,7 +504,7 @@ export function generateDemoDatabase(now = new Date()) {
   }
 
   buildLedger(db, now);
-  buildActivity(db, now);
+  buildActivity(db, now, activitySpecs);
   buildNotifications(db, now);
 
   return db;
@@ -504,7 +514,7 @@ export function generateDemoDatabase(now = new Date()) {
 /* Derived feeds                                                           */
 /* ---------------------------------------------------------------------- */
 
-function buildActivity(db, now) {
+function buildActivity(db, now, activitySpecs = extraActivitySpecs) {
   const unitLabelOf = (id) => db.units.find((u) => u.id === id)?.label;
   const tenantOf = (id) => db.tenants.find((t) => t.id === id);
   const horizon = now.getTime() - 21 * DAY;
@@ -543,7 +553,7 @@ function buildActivity(db, now) {
     }
   }
 
-  for (const a of extraActivitySpecs) {
+  for (const a of activitySpecs) {
     const property = db.properties.find((p) => p.id === a.propertyId);
     db.activities.push({
       id: a.id, type: a.type, organisationId: property.organisationId, propertyId: a.propertyId,

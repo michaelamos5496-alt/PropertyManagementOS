@@ -51,7 +51,7 @@ export function issueCard(m, { editable = true } = {}) {
         ${m.tenantName && m.unitId ? html`<dt>Tenant</dt><dd><a href="#/tenants/${m.tenantId}">${m.tenantName}</a>${m.tenantPhone ? html` · <a href="tel:${m.tenantPhone.replace(/\s/g, '')}">${m.tenantPhone}</a>` : ''}</dd>` : ''}
         <dt>Category</dt><dd>${m.category}</dd>
         <dt>Reported</dt><dd>${date(m.reportedAt.slice(0, 10))} (${timeAgo(m.reportedAt)})</dd>
-        <dt>Vendor</dt><dd>${m.vendor || html`<span class="text-warning">Not assigned</span>`}</dd>
+        <dt>Assigned to</dt><dd>${m.vendor || html`<span class="text-warning">Not assigned</span>`}</dd>
         ${m.scheduledFor ? html`<dt>Scheduled</dt><dd>${date(m.scheduledFor)}</dd>` : ''}
         ${m.costEstimate || m.actualCost ? html`<dt>${m.actualCost ? 'Actual cost' : 'Estimate'}</dt><dd class="num">${money(m.actualCost ?? m.costEstimate)}</dd>` : ''}
         ${m.resolvedAt ? html`<dt>Resolved</dt><dd>${date(m.resolvedAt.slice(0, 10))}</dd>` : ''}
@@ -66,6 +66,14 @@ export function issueCard(m, { editable = true } = {}) {
               ${Object.entries(MAINTENANCE_STATUS).map(([id, s]) => html`<option value="${id}" ${id === m.status ? 'selected' : ''}>${s.label}</option>`)}
             </select>
           </label>
+          <label class="row gap-2" style="align-items:center">
+            <span class="meta">Assigned to</span>
+            <input class="input input--sm" data-issue-vendor="${m.id}" value="${m.vendor || ''}" maxlength="100" placeholder="Team member or contractor" aria-label="Who is doing the work on ${m.title}" style="width:min(240px,100%)">
+          </label>
+          <label class="row gap-2" style="align-items:center">
+            <span class="meta">Visit</span>
+            <input class="input input--sm" type="date" data-issue-visit="${m.id}" value="${m.scheduledFor || ''}" aria-label="Scheduled visit for ${m.title}">
+          </label>
           ${m.unitId ? html`
             <label class="row gap-2" style="align-items:center;cursor:pointer">
               <input type="checkbox" data-issue-blocks="${m.id}" ${m.blocksOccupancy ? 'checked' : ''}>
@@ -79,9 +87,14 @@ export function bindIssueCard(root, cleanup) {
   const save = async (el, patch) => {
     el.disabled = true;
     try {
-      const m = await repo.updateMaintenance(el.dataset.issueStatus || el.dataset.issueBlocks, patch);
+      const m = await repo.updateMaintenance(el.dataset.issueStatus || el.dataset.issueBlocks || el.dataset.issueVendor || el.dataset.issueVisit, patch);
       const unit = m.unitId ? ` · Unit ${m.unitLabel}` : '';
-      toast({ title: `${MAINTENANCE_STATUS[m.status].label}: ${m.title}`, text: 'blocksOccupancy' in patch ? (patch.blocksOccupancy ? `Off the market until resolved${unit}` : `No longer affects availability${unit}`) : 'Status updated', tone: 'success' });
+      const text = 'blocksOccupancy' in patch ? (patch.blocksOccupancy ? `Off the market until resolved${unit}` : `No longer affects availability${unit}`)
+        : 'vendor' in patch ? (m.vendor ? `Assigned to ${m.vendor}` : 'No longer assigned')
+        : 'scheduledFor' in patch ? (m.scheduledFor ? `Visit on ${date(m.scheduledFor)}` : 'Visit date cleared')
+        : 'Status updated';
+      toast({ title: `${MAINTENANCE_STATUS[m.status].label}: ${m.title}`, text, tone: 'success' });
+      el.disabled = false;
     } catch (error) {
       el.disabled = false;
       toast({ title: 'Not updated', text: error.message, tone: 'warning' });
@@ -89,6 +102,8 @@ export function bindIssueCard(root, cleanup) {
   };
   cleanup.add(delegate(root, 'change', '[data-issue-status]', (_e, el) => save(el, { status: el.value })));
   cleanup.add(delegate(root, 'change', '[data-issue-blocks]', (_e, el) => save(el, { blocksOccupancy: el.checked })));
+  cleanup.add(delegate(root, 'change', '[data-issue-vendor]', (_e, el) => save(el, { vendor: el.value })));
+  cleanup.add(delegate(root, 'change', '[data-issue-visit]', (_e, el) => save(el, { scheduledFor: el.value || null })));
   // Bring the issue into view when the page opened for it.
   const card = root.querySelector('[data-issue]');
   if (card) requestAnimationFrame(() => { card.scrollIntoView({ block: 'start', behavior: 'smooth' }); card.focus({ preventScroll: true }); });

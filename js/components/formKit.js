@@ -5,10 +5,12 @@
 
 import { html, $ } from '../utils/dom.js';
 import { icon } from './icons.js';
+import { isCloud } from '../services/environment.js';
 
 /** Honest note shown on every form that writes data. */
-export const demoNotice = () => html`
-  <div class="notice">${icon('database', 16)}<span>Demonstration mode: changes are saved in this browser only (local storage) and are not sent to a server. Shared, secure storage arrives with Supabase in a later phase.</span></div>`;
+// With real accounts the notice is not needed: changes are saved to the company's workspace.
+export const demoNotice = () => (isCloud ? '' : html`
+  <div class="notice">${icon('database', 16)}<span>Demonstration mode: changes are saved in this browser only (local storage) and are not sent to a server. Shared, secure storage arrives with Supabase in a later phase.</span></div>`);
 
 export function field({ name, label, control, hint = '', full = false, optional = false }) {
   return html`

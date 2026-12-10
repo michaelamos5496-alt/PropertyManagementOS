@@ -167,3 +167,20 @@ html[data-signed-out] .skip-link { display: none; }
   .splash__bar span { animation: none; width: 100%; opacity: 0.6; }
 }
 @media print { .splash, .signin { display: none !important; } }
+
+/* ---- Real accounts (Supabase mode): notes, onboarding ---------------- */
+.signin__note { margin: 0; padding: 10px 12px; border-radius: var(--radius-md, 10px); font-size: var(--text-sm, 14px); color: var(--color-ink-2); background: color-mix(in srgb, var(--color-accent, #3F5E4A) 9%, transparent); }
+.signin__help { margin: -4px 0 0; font-size: 12.5px; }
+.signin__card--wide { max-width: 460px; }
+.signin__pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.signin__pair > * { min-width: 0; }
+.signin__divider { display: flex; align-items: center; gap: 12px; color: var(--color-ink-3); font-size: 13px; }
+.signin__divider::before, .signin__divider::after { content: ""; flex: 1; height: 1px; background: var(--color-line, rgba(0,0,0,.1)); }
+.onboard-steps { margin: 0 0 4px; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; color: var(--color-ink-2); line-height: 1.45; }
+.onboard-steps strong { color: var(--color-ink, #1E2421); font-weight: 600; }
+.signin__panel { overflow-y: auto; }
+@media (max-width: 600px) {
+  .signin__pair { grid-template-columns: 1fr; gap: 10px; }
+  .onboard-steps { font-size: 13px; gap: 4px; }
+  .signin__card--wide { max-width: 100%; }
+}

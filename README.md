@@ -33,6 +33,34 @@ backed up, shared or secured. Settings → *Reset demonstration data* starts ove
 
 ---
 
+## Pilot (cloud) mode
+
+Version 0.5.0 adds a **cloud mode** for a controlled pilot with independent
+property managers:
+
+- Supabase sign-in;
+- one private workspace per company, isolated by Row Level Security;
+- onboarding and a separate GHS demo company (*Sankofa Homes (Demo)*);
+- *Send feedback*;
+- a pilot administration page;
+- restore points and off-site backups.
+
+The app runs in demo mode (as above) unless `FIE_DATA_SOURCE=cloud` is set.
+
+- [docs/FIE-PILOT-OPERATIONS.md](docs/FIE-PILOT-OPERATIONS.md): environments, Supabase and Vercel setup, accounts, monitoring, backups, deploying.
+- [docs/FIE-PILOT-TEST-PLAN.md](docs/FIE-PILOT-TEST-PLAN.md): scenarios and recorded results.
+- [docs/FIE-PILOT-ONBOARDING.md](docs/FIE-PILOT-ONBOARDING.md): the guide for pilot participants.
+- `database/migrations/`: the SQL to run on each Supabase project.
+
+```
+npm test                                  # business rules (Node)
+node tests/browser/cloud-smoke.mjs        # cloud UI end to end (Chrome, mocked Supabase)
+npm run test:cloud -- --dev               # live isolation test against the DEV Supabase project
+npm run build                             # dist/ for Vercel (refuses unsafe configurations)
+```
+
+---
+
 ## Run locally
 
 Requirements: Node.js 18 or later (used only for the tiny dev server; the app

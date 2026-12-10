@@ -1,0 +1,248 @@
+/**
+ * Pilot administration (cloud mode, pilot admins only).
+ *
+ * Deliberately simple. Shows who is on the pilot, each company's size and
+ * activity, feedback, errors and backups. Admins see COUNTS of a company's
+ * records, never the records themselves: the database gives them nothing
+ * else (see admin_overview()).
+ */
+
+import { html, mount, delegate, createCleanup, $ } from '../utils/dom.js';
+import { timeAgo, date, pluralize, number } from '../utils/format.js';
+import * as repo from '../services/repository.js';
+import { icon } from '../components/icons.js';
+import { badge, emptyState, cardHead } from '../components/ui.js';
+import { toast } from '../components/toast.js';
+import { openModal, confirmDialog } from '../components/modal.js';
+import { field, setBusy, applyServerError, formErrorBanner } from '../components/formKit.js';
+
+const TABS = { companies: 'Companies', access: 'Pilot access', feedback: 'Feedback', errors: 'Errors' };
+const FEEDBACK_STATUS = { new: ['New', 'warning'], reviewing: ['Reviewing', ''], planned: ['Planned', 'accent'], fixed: ['Fixed', 'success'], closed: ['Closed', ''] };
+
+export default async function pilotAdminPage(ctx) {
+  const admin = repo.pilotAdmin;
+  let tab = TABS[ctx.query.tab] ? ctx.query.tab : 'companies';
+  let overview = await admin.overview();
+  let feedback = null;
+  let events = null;
+
+  const memberEmail = (userId) => {
+    for (const c of overview.companies) { const m = c.members.find((x) => x.userId === userId); if (m) return m.email; }
+    return 'Unknown';
+  };
+
+  const companiesView = () => {
+    const list = overview.companies;
+    if (!list.length) return html`<div class="card">${emptyState({ iconName: 'building', title: 'No companies yet', text: 'Companies appear here when pilot participants create them.' })}</div>`;
+    return list.map((c) => html`
+      <article class="card" data-company="${c.id}">
+        ${cardHead(html`${c.name} ${c.isDemo ? badge('Demo', 'warning') : ''} ${c.status === 'disabled' ? badge('Disabled', 'danger') : ''}`, html`
+          <button class="btn btn--secondary btn--sm" type="button" data-act="backups" data-id="${c.id}">${icon('layers', 14)} Backups (${c.backups})</button>
+          <button class="btn btn--${c.status === 'active' ? 'ghost' : 'secondary'} btn--sm" type="button" data-act="company-status" data-id="${c.id}" data-to="${c.status === 'active' ? 'disabled' : 'active'}">${c.status === 'active' ? 'Disable' : 'Enable'}</button>`)}
+        <p class="meta">${c.city || 'No city'} · created ${date(c.createdAt)} · last change ${c.updatedAt ? timeAgo(c.updatedAt) : 'never'} · ${number(c.sizeKb)} KB · version ${c.version}</p>
+        <dl class="kv admin-counts">
+          <dt>Properties</dt><dd class="num">${c.counts.properties}</dd>
+          <dt>Units</dt><dd class="num">${c.counts.units}</dd>
+          <dt>Tenants</dt><dd class="num">${c.counts.tenants}</dd>
+          <dt>Leases</dt><dd class="num">${c.counts.leases}</dd>
+          <dt>Payments</dt><dd class="num">${c.counts.payments}</dd>
+          <dt>Expenses</dt><dd class="num">${c.counts.expenses}</dd>
+          <dt>Sign-ins (7 days)</dt><dd class="num">${c.signIns7d}${c.lastSignIn ? html` <span class="meta">· last ${timeAgo(c.lastSignIn)}</span>` : ''}</dd>
+          <dt>Errors (7 days)</dt><dd class="num ${c.errors7d ? 'text-danger' : ''}">${c.errors7d}</dd>
+          <dt>Feedback</dt><dd class="num">${c.feedback}</dd>
+        </dl>
+        <div class="table-wrap table-wrap--flat">
+          <table class="table table--compact">
+            <thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>${c.members.map((m) => html`
+              <tr>
+                <td>${m.email}</td><td>${m.role}</td>
+                <td>${m.status === 'active' ? badge('Active', 'success') : badge('Suspended', 'danger')}</td>
+                <td><button class="btn btn--ghost btn--sm" type="button" data-act="member-status" data-id="${c.id}" data-user="${m.userId}" data-to="${m.status === 'active' ? 'suspended' : 'active'}">${m.status === 'active' ? 'Suspend' : 'Reactivate'}</button></td>
+              </tr>`)}
+            </tbody>
+            ${c.invites ? html`<tfoot><tr><td colspan="4">${pluralize(c.invites, 'invitation')} not yet accepted</td></tr></tfoot>` : ''}
+          </table>
+        </div>
+      </article>`);
+  };
+
+  const accessView = () => html`
+    <article class="card">
+      ${cardHead('Who may join the pilot', html`<button class="btn btn--primary btn--sm" type="button" data-act="invite">${icon('plus', 14)} Invite a participant</button>`)}
+      <p class="meta">People on this list can sign in and create their own company. People they add to their company don’t need to be listed here.</p>
+      ${overview.access.length ? html`
+        <div class="table-wrap table-wrap--flat">
+          <table class="table table--compact">
+            <thead><tr><th scope="col">Email</th><th scope="col">Note</th><th scope="col">Added</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>${overview.access.map((a) => html`
+              <tr>
+                <td>${a.email}</td><td>${a.note || ''}</td><td class="num nowrap">${date(a.added_at)}</td>
+                <td>${a.status === 'active' ? badge('Allowed', 'success') : badge('Disabled', 'danger')}</td>
+                <td><button class="btn btn--ghost btn--sm" type="button" data-act="access" data-email="${a.email}" data-to="${a.status === 'active' ? 'disabled' : 'active'}">${a.status === 'active' ? 'Disable' : 'Allow again'}</button></td>
+              </tr>`)}
+            </tbody>
+          </table>
+        </div>` : emptyState({ iconName: 'users', title: 'No participants yet', text: 'Invite the property managers taking part in the pilot.' })}
+    </article>`;
+
+  const feedbackView = () => {
+    if (!feedback) return html`<div class="card"><p class="meta">Loading feedback…</p></div>`;
+    if (!feedback.length) return html`<div class="card">${emptyState({ iconName: 'message', title: 'No feedback yet', text: 'Messages sent with “Send feedback” appear here.' })}</div>`;
+    return html`<div class="card card--flush"><div class="table-wrap table-wrap--flat">
+      <table class="table">
+        <thead><tr><th scope="col">Date</th><th scope="col">Company</th><th scope="col">From</th><th scope="col">Type · area</th><th scope="col">Message</th><th scope="col">Status</th></tr></thead>
+        <tbody>${feedback.map((f) => html`
+          <tr>
+            <td class="num nowrap">${date(f.created_at)}<span class="table__sub">${f.environment || ''} ${f.app_version || ''}</span></td>
+            <td>${f.companies?.name || '—'}</td>
+            <td>${memberEmail(f.user_id)}</td>
+            <td>${repo.FEEDBACK_CATEGORIES[f.category] || f.category}<span class="table__sub">${repo.FEEDBACK_MODULES[f.module] || f.module || ''}${f.page ? ` · ${f.page}` : ''}</span></td>
+            <td style="white-space:pre-wrap;max-width:46ch">${f.description}</td>
+            <td><select class="input" data-act="feedback-status" data-id="${f.id}" aria-label="Status">${Object.entries(FEEDBACK_STATUS).map(([k, [label]]) => html`<option value="${k}" ${k === f.status ? 'selected' : ''}>${label}</option>`)}</select></td>
+          </tr>`)}
+        </tbody>
+      </table></div></div>`;
+  };
+
+  const errorsView = () => {
+    if (!events) return html`<div class="card"><p class="meta">Loading…</p></div>`;
+    const problems = events.filter((e) => e.kind !== 'sign_in');
+    if (!problems.length) return html`<div class="card">${emptyState({ iconName: 'check', title: 'No errors reported', text: 'Errors in testers’ browsers, failed saves and save conflicts appear here.' })}</div>`;
+    const KIND = { client_error: ['Error', 'danger'], save_failed: ['Save failed', 'danger'], save_conflict: ['Save conflict', 'warning'] };
+    return html`<div class="card card--flush"><div class="table-wrap table-wrap--flat">
+      <table class="table table--compact">
+        <thead><tr><th scope="col">When</th><th scope="col">Kind</th><th scope="col">Company</th><th scope="col">Page</th><th scope="col">Detail</th></tr></thead>
+        <tbody>${problems.map((e) => html`
+          <tr>
+            <td class="num nowrap">${timeAgo(e.at)}<span class="table__sub">${e.app_version || ''}</span></td>
+            <td>${badge(...(KIND[e.kind] || [e.kind, '']))}</td>
+            <td>${e.companies?.name || '—'}</td>
+            <td>${e.page || ''}</td>
+            <td style="max-width:60ch;overflow-wrap:anywhere">${e.detail || ''}</td>
+          </tr>`)}
+        </tbody>
+      </table></div></div>`;
+  };
+
+  const body = () => html`
+    <div class="segmented" role="group" aria-label="Pilot administration" style="margin-bottom:var(--space-4);max-width:100%;overflow-x:auto">
+      ${Object.entries(TABS).map(([id, label]) => html`<button class="segmented__option" type="button" aria-pressed="${id === tab}" data-tab="${id}">${label}</button>`)}
+    </div>
+    <div class="stack" style="display:grid;gap:var(--space-4)">
+      ${tab === 'companies' ? companiesView() : tab === 'access' ? accessView() : tab === 'feedback' ? feedbackView() : errorsView()}
+    </div>`;
+
+  const real = overview.companies.filter((c) => !c.isDemo);
+  return {
+    title: 'Pilot administration',
+    breadcrumbs: [{ label: 'Overview', href: '#/' }, { label: 'Pilot administration' }],
+    html: html`
+      <div class="page-head"><div>
+        <p class="page-head__meta">${pluralize(real.length, 'company', 'companies')} · ${pluralize(overview.access.filter((a) => a.status === 'active').length, 'participant')} allowed</p>
+        <h1 class="display">Pilot administration</h1>
+      </div></div>
+      <div data-admin-body>${body()}</div>`,
+    mount(root) {
+      const cleanup = createCleanup();
+      const host = $('[data-admin-body]', root);
+      const render = () => mount(host, body());
+      const refresh = async () => { overview = await admin.overview(); render(); };
+      const load = async () => {
+        try {
+          if (tab === 'feedback' && !feedback) { feedback = await admin.feedback(); render(); }
+          if (tab === 'errors' && !events) { events = await admin.events(); render(); }
+        } catch (e) { toast({ title: 'Couldn’t load', text: e.message, tone: 'danger' }); }
+      };
+      const attempt = async (fn, done) => {
+        try { await fn(); if (done) toast({ title: done, tone: 'success' }); } catch (e) { toast({ title: 'That didn’t work', text: e.message, tone: 'danger' }); }
+      };
+
+      cleanup.add(delegate(root, 'click', '[data-tab]', (_e, el) => { tab = el.dataset.tab; history.replaceState(null, '', `#/pilot-admin?tab=${tab}`); render(); load(); }));
+      cleanup.add(delegate(root, 'change', '[data-act="feedback-status"]', (_e, el) => attempt(async () => {
+        await admin.setFeedbackStatus(el.dataset.id, el.value);
+        const f = feedback.find((x) => x.id === el.dataset.id); if (f) f.status = el.value;
+      }, 'Feedback updated')));
+      cleanup.add(delegate(root, 'click', '[data-act]', async (_e, el) => {
+        const act = el.dataset.act;
+        if (act === 'company-status') {
+          const disabling = el.dataset.to === 'disabled';
+          if (disabling && !(await confirmDialog({ title: 'Disable this company?', text: 'Nobody in it can open it until you enable it again. Nothing is deleted.', confirmLabel: 'Disable', tone: 'danger' }))) return;
+          await attempt(() => admin.setCompanyStatus(el.dataset.id, el.dataset.to), disabling ? 'Company disabled' : 'Company enabled');
+          await refresh();
+        }
+        if (act === 'member-status') {
+          await attempt(() => admin.setMemberStatus(el.dataset.id, el.dataset.user, el.dataset.to), el.dataset.to === 'active' ? 'Access restored' : 'Access suspended');
+          await refresh();
+        }
+        if (act === 'access') {
+          await attempt(() => admin.setAccess(el.dataset.email, el.dataset.to), el.dataset.to === 'active' ? 'Participant allowed' : 'Participant disabled');
+          await refresh();
+        }
+        if (act === 'invite') openInvite(refresh);
+        if (act === 'backups') openBackups(overview.companies.find((c) => c.id === el.dataset.id), refresh);
+      }));
+      load();
+      return cleanup.run;
+    },
+  };
+}
+
+function openInvite(onDone) {
+  const dialog = openModal({
+    title: 'Invite a participant',
+    subtitle: 'They’ll get an email to set a password, then create their company.',
+    body: html`<form class="form" id="invite-form" novalidate>
+      ${formErrorBanner()}
+      ${field({ name: 'email', label: 'Email', control: html`<input class="input" name="email" type="email" autocomplete="off" required>` })}
+      ${field({ name: 'note', label: 'Note (optional)', control: html`<input class="input" name="note" maxlength="200" placeholder="e.g. company name, city">` })}
+    </form>`,
+    footer: html`<button class="btn btn--ghost" type="button" data-modal-close>Cancel</button><button class="btn btn--primary" type="submit" form="invite-form" data-submit>Send invitation</button>`,
+  });
+  const form = $('#invite-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    setBusy(submit, true, 'Send invitation');
+    try {
+      const r = await repo.pilotAdmin.invite(form.elements.email.value, form.elements.note.value);
+      dialog.close();
+      toast({
+        tone: 'success',
+        title: 'Participant added',
+        text: r.emailed ? 'The invitation email is on its way.' : r.reason === 'already_registered' ? 'They already have an account and can sign in now.' : 'They’re on the list, but no email was sent: check the email settings (see the operations guide).',
+      });
+      onDone();
+    } catch (error) {
+      setBusy(submit, false, 'Send invitation');
+      applyServerError(form, error);
+    }
+  });
+}
+
+async function openBackups(company, onDone) {
+  if (!company) return;
+  let list = [];
+  try { list = await repo.pilotAdmin.listBackups(company.id); } catch (e) { toast({ title: 'Couldn’t load backups', text: e.message, tone: 'danger' }); return; }
+  const REASON = { automatic: 'Automatic', manual: 'Manual', imported: 'Imported from an off-site backup', 'before reset': 'Before demo reset', 'before restore': 'Before a restore' };
+  const dialog = openModal({
+    title: `Backups · ${company.name}`,
+    subtitle: 'Automatic restore points are taken at most every 6 hours while the company is in use and kept for 30 days. Restoring keeps a copy of the current data first.',
+    body: html`
+      ${list.length ? html`<ul class="list" style="display:grid;gap:8px;list-style:none;padding:0;margin:0">${list.map((b) => html`
+        <li class="setting-row"><div><div class="setting-row__title">${date(b.takenAt)} · ${timeAgo(b.takenAt)}</div><div class="setting-row__text">${REASON[b.reason] || b.reason} · version ${b.version} · ${number(b.sizeKb)} KB</div></div>
+        <button class="btn btn--secondary btn--sm" type="button" data-restore="${b.id}">Restore</button></li>`)}</ul>` : html`<p class="muted">No backups yet.</p>`}`,
+    footer: html`<button class="btn btn--ghost" type="button" data-modal-close>Close</button><button class="btn btn--primary" type="button" data-backup-now>Back up now</button>`,
+  });
+  dialog.element.addEventListener('click', async (event) => {
+    if (event.target.closest('[data-backup-now]')) {
+      try { await repo.pilotAdmin.backupNow(company.id); toast({ title: 'Backup taken', tone: 'success' }); dialog.close(); onDone(); } catch (e) { toast({ title: 'Backup failed', text: e.message, tone: 'danger' }); }
+    }
+    const restore = event.target.closest('[data-restore]');
+    if (restore) {
+      const ok = await confirmDialog({ title: 'Restore this backup?', text: `${company.name} will go back to this point. Anyone using it will be asked to reload. The current data is kept as a backup first, so this can be undone.`, confirmLabel: 'Restore', tone: 'danger' });
+      if (!ok) return;
+      try { await repo.pilotAdmin.restoreBackup(Number(restore.dataset.restore)); toast({ title: 'Restored', text: 'Ask the company’s users to reload.', tone: 'success' }); dialog.close(); onDone(); } catch (e) { toast({ title: 'Restore failed', text: e.message, tone: 'danger' }); }
+    }
+  });
+}

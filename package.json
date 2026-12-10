@@ -1,13 +1,16 @@
 {
   "name": "estate-os",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "private": true,
-  "description": "EstateOS — property management and operations platform (Phase 1: foundation & design system).",
+  "description": "FIE \u2014 property management platform (pilot preparation).",
   "type": "module",
   "scripts": {
     "start": "node scripts/serve.mjs",
     "dev": "node scripts/serve.mjs",
-    "check": "node --check js/app.js && for f in $(find js scripts -name '*.js' -o -name '*.mjs'); do node --check \"$f\" || exit 1; done && echo 'Syntax OK'"
+    "check": "node --check js/app.js && for f in $(find js scripts tests -name '*.js' -o -name '*.mjs'); do node --check \"$f\" || exit 1; done && echo 'Syntax OK'",
+    "build": "node scripts/build.mjs",
+    "test": "node tests/run.mjs",
+    "test:cloud": "node tests/cloud/isolation.mjs"
   },
   "engines": {
     "node": ">=18"

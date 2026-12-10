@@ -364,3 +364,20 @@
   transform: translate(-50%, 16px);
   transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out), visibility 0s linear var(--dur-base);
 }
+
+/* Send feedback (pilot): same footprint as the collapse control, accent tint. */
+.sidebar__feedback {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 40px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  color: var(--color-accent-strong, #2E5551);
+  background: color-mix(in srgb, var(--color-accent, #3F5E4A) 9%, transparent);
+  white-space: nowrap;
+  font-weight: 500;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.sidebar__feedback:hover { background: color-mix(in srgb, var(--color-accent, #3F5E4A) 15%, transparent); }
+.sidebar__feedback svg { flex: none; }

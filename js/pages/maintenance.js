@@ -123,7 +123,7 @@ export default async function maintenancePage(ctx) {
         el.disabled = true;
         const record = await repo.updateMaintenanceStatus(el.dataset.advance, el.dataset.next);
         const readiness = record.blocksOccupancy && record.unitId ? (record.status === 'resolved' ? ` Unit ${record.unitLabel} is available to let again.` : ` Unit ${record.unitLabel} stays off the market.`) : '';
-        toast({ title: `${MAINTENANCE_STATUS[record.status].label}: ${record.title}`, text: `Saved in this browser.${readiness}`, tone: 'success' });
+        toast({ title: `${MAINTENANCE_STATUS[record.status].label}: ${record.title}`, text: `${repo.isCloud ? 'Saved.' : 'Saved in this browser.'}${readiness}`, tone: 'success' });
       }));
       return cleanup.run;
     },

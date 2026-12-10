@@ -264,7 +264,7 @@ export default async function reportsPage(ctx) {
           const { columns, rows } = await report.run(orgId);
           const slug = (org?.shortName || 'fie').toLowerCase().replace(/[^a-z0-9]+/g, '-');
           downloadCSV(`${slug}-${report.id}-${isoDate()}.csv`, columns, rows);
-          toast({ title: `${report.title} downloaded`, text: `${rows.length} rows · demonstration data`, tone: 'success' });
+          toast({ title: `${report.title} downloaded`, text: `${rows.length} rows${repo.isCloud ? '' : ' · demonstration data'}`, tone: 'success' });
         } catch (error) {
           toast({ title: 'Export failed', text: error.message, tone: 'warning' });
         } finally {

@@ -203,7 +203,7 @@ export default async function propertiesPage(ctx) {
   const page = html`
     <section class="page-head">
       <div>
-        <p class="page-head__meta">${pluralize(active.length, 'active property', 'active properties')}${archivedCount ? ` · ${archivedCount} archived` : ''} · Demonstration data</p>
+        <p class="page-head__meta">${pluralize(active.length, 'active property', 'active properties')}${archivedCount ? ` · ${archivedCount} archived` : ''}${repo.isCloud ? '' : ' · Demonstration data'}</p>
         <h1 class="display page-head__title">Properties</h1>
         <p class="page-head__lede">Every property, from standalone houses to complexes with many buildings, floors and rooms.</p>
       </div>

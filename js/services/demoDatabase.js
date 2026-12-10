@@ -13,7 +13,9 @@
 
 import { generateDemoDatabase } from '../data/generate.js';
 import { seedTeam } from '../data/team.js';
+import { normaliseWorkspace } from '../data/workspace.js';
 import { ymd } from '../utils/dates.js';
+import { isCloud } from './environment.js';
 
 // Kept as 'estateos.*' through the rename to FIE so saved demo data is not orphaned.
 const STORAGE_KEY = 'estateos.demo-db';
@@ -21,7 +23,9 @@ const STORAGE_KEY = 'estateos.demo-db';
 const SCHEMA_VERSION = 11; // 11: unedited demo data is rebuilt each day so every device shows the same figures; 10: G29 only (sample organisations removed); 4: unit variants, G29 client portfolio; 5: G29 website listings; 6: tenant profiles, lease lifecycle, real dates; 7–8: financial ledger (minor units, allocations, deposits, expenses, audit); 8 drops snapshots saved by in-progress Phase 4 builds; 9 rent periods follow the lease start date
 
 function readSnapshot() {
-  if (typeof localStorage === 'undefined') return null;
+  // Supabase mode never reads or writes company data in browser storage
+  // (testers may use shared computers); it lives in the company workspace.
+  if (isCloud || typeof localStorage === 'undefined') return null;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
@@ -56,13 +60,16 @@ const seededOn = restored?.seededOn || ymd(new Date());
 // Generated from a fixed time of day (06:00), so a phone and a laptop that
 // build the data on the same day get identical records, timestamps included.
 const generationTime = () => { const d = new Date(); d.setHours(6, 0, 0, 0); return d; };
-export const db = restored?.db || generateDemoDatabase(generationTime());
+// In Supabase mode the dataset starts empty and is replaced by the signed-in
+// person's company workspace (replaceData) before any page is shown.
+export const db = restored?.db || (isCloud ? normaliseWorkspace({ organisations: [], user: { name: '', memberships: [] } }) : generateDemoDatabase(generationTime()));
 db.variants ||= [];
 for (const key of ['charges', 'adjustments', 'payments', 'allocations', 'deposits', 'depositTransactions', 'expenses', 'followUps', 'auditLog']) db[key] ||= [];
 db.sequences ||= {};
 // Team members (mini accounts). Added to saved data too, so nothing is reset.
-const addedTeam = !Array.isArray(db.team);
+const addedTeam = !isCloud && !Array.isArray(db.team);
 if (addedTeam) db.team = seedTeam(db.organisations[0]?.id || 'org-g29');
+db.team ||= [];
 
 /* Who is acting, for activity entries. Set by access.js (the signed-in member). */
 let actorNameOf = () => db.user.name;
@@ -76,8 +83,10 @@ export const revision = () => rev;
 export const touch = () => { rev += 1; };
 
 export const persistence = {
-  /** 'restored' | 'fresh' | 'unavailable' | 'error' */
-  status: restored ? 'restored' : 'fresh',
+  /** 'demo' (this browser) or 'cloud' (Supabase company workspace). */
+  mode: isCloud ? 'cloud' : 'demo',
+  /** demo: 'restored' | 'fresh' | 'saved' | 'unavailable' | 'error'; cloud: 'loaded' | 'saving' | 'saved' | 'error' | 'conflict' */
+  status: isCloud ? 'empty' : restored ? 'restored' : 'fresh',
   /** True when this visit generated the data from scratch (first visit, reset or new schema). */
   generated: !restored,
   savedAt: null,
@@ -88,7 +97,27 @@ export const persistence = {
   seededOn,
 };
 
+/* Supabase mode: saving is handed to the workspace sync (cloudWorkspace.js). */
+let remoteSaver = null;
+/** Called by the workspace sync: `fn()` schedules a save of the whole workspace. */
+export function setRemoteSaver(fn) { remoteSaver = fn; }
+
+/**
+ * Replace the whole dataset with a company workspace (Supabase mode), in
+ * place, so every module holding `db` sees the new data.
+ */
+export function replaceData(next) {
+  for (const key of Object.keys(db)) delete db[key];
+  Object.assign(db, normaliseWorkspace(next));
+  rev += 1;
+}
+
 function save() {
+  if (isCloud) {
+    if (!remoteSaver) return true; // nothing loaded yet
+    remoteSaver();
+    return true;
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: SCHEMA_VERSION, anchor: new Date().toISOString(), seededOn, edited, db }));
     persistence.status = 'saved';
@@ -134,6 +163,36 @@ const listeners = new Set();
 export function onDataChange(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
+}
+
+/**
+ * Someone else changed the data (another tab in demo mode, another person in
+ * Supabase mode) and it has already been loaded into `db`. Tell the pages to
+ * redraw; nothing is saved, the change is already stored.
+ */
+export function notifyExternalChange(source) {
+  rev += 1;
+  listeners.forEach((fn) => fn({ type: 'external', source, external: true, saved: true, persistenceError: null }));
+}
+
+// Demo mode: another tab of this browser saved (e.g. an administrator
+// resolved a request while a facility officer's tab was open). Load its copy
+// in place, so this tab never shows, or saves back, out-of-date records.
+if (!isCloud && typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== STORAGE_KEY) return;
+    if (!event.newValue) { window.location.reload(); return; } // reset in another tab
+    try {
+      const snap = JSON.parse(event.newValue);
+      if (snap?.version !== SCHEMA_VERSION || !snap.db?.properties) return;
+      for (const key of Object.keys(db)) delete db[key];
+      Object.assign(db, snap.db);
+      edited = Boolean(snap.edited);
+      notifyExternalChange('tab');
+    } catch (error) {
+      console.warn('[FIE] Changes from another tab could not be read.', error);
+    }
+  });
 }
 
 /**
@@ -187,4 +246,4 @@ export function logActivity({ organisationId, propertyId, type, title, detail = 
 }
 
 // Save the first time, so a refresh shows the same generated portfolio.
-if (!restored || addedTeam) save();
+if (!isCloud && (!restored || addedTeam)) save();

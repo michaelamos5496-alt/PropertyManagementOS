@@ -13,6 +13,7 @@ import {
   field, group, section, options, readForm, bindValidation, applyServerError, formErrorBanner, setBusy, rules,
 } from './formKit.js';
 import * as repo from '../services/repository.js';
+import { isCloud } from '../services/environment.js';
 
 const LEVEL_TONE = { none: 'access-level--none', view: 'access-level--view', manage: 'access-level--manage' };
 
@@ -89,7 +90,7 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
             })}
           </div>`)}
 
-        <div class="notice">${icon('shield', 16)}<span>Demonstration: the account is a record in this browser and the access rules run here. With Supabase the person gets an email invitation, and the database enforces the same role and clearance (Row Level Security).</span></div>
+        <div class="notice">${icon('shield', 16)}<span>${isCloud ? 'They’ll get an email invitation to set a password. Their role and clearance apply from their first sign-in, and FIE’s server enforces them.' : 'Demonstration: the account is a record in this browser and the access rules run here. With Supabase the person gets an email invitation, and the database enforces the same role and clearance (Row Level Security).'}</span></div>
       </form>`,
     footer: html`
       <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
@@ -144,8 +145,8 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
       dialog.close();
       toast({
         tone: 'success',
-        title: editing ? `${saved.name} updated` : `${saved.name} can now sign in`,
-        text: editing ? `${saved.roleLabel} · ${saved.clearanceLabel}` : `${saved.roleLabel} · ${saved.clearanceLabel}. Demo: they sign in with ${saved.email} and any password.`,
+        title: editing ? `${saved.name} updated` : repo.isCloud ? `${saved.name} added` : `${saved.name} can now sign in`,
+        text: editing ? `${saved.roleLabel} · ${saved.clearanceLabel}` : `${saved.roleLabel} · ${saved.clearanceLabel}. ${inviteNote(saved)}`,
       });
       onSaved?.(saved);
     } catch (error) {
@@ -254,4 +255,14 @@ export async function openAssignPropertiesDialog({ orgId, member, onSaved }) {
     }
   });
   return dialog;
+}
+
+/** What the person being added needs to do next, in plain words. */
+function inviteNote(saved) {
+  if (!repo.isCloud) return `Demo: they sign in with ${saved.email} and any password.`;
+  const outcome = repo.lastInviteOutcome();
+  if (outcome?.status === 'added') return 'They already have an FIE account, so they will see this company next time they sign in.';
+  if (outcome?.emailed) return `An invitation email is on its way to ${saved.email}.`;
+  if (outcome?.reason === 'already_registered') return `${saved.email} already has an FIE account: they can sign in now.`;
+  return `Their access is saved, but no invitation email could be sent. Ask the FIE pilot team to send ${saved.email} an invitation.`;
 }

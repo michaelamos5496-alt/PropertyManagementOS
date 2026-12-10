@@ -196,6 +196,14 @@ export default async function overviewPage(ctx) {
     repo.listActivities(orgId, { limit: 8 }),
     repo.listProperties(orgId),
   ]);
+  const setup = repo.can('properties', 'manage') ? await repo.getSetupProgress(orgId) : null;
+  const setupSteps = setup ? [
+    { done: setup.properties > 0, title: 'Add your first property', text: 'A building with floors and rooms, or a standalone house or shop.', action: 'add-property', label: 'Add property' },
+    { done: setup.units > 0, title: 'Add its units or rooms', text: 'Each flat, room or shop you let, with its rent.', href: setup.firstPropertyId ? `#/properties/${setup.firstPropertyId}` : null, label: 'Open the property' },
+    { done: setup.leases > 0, title: 'Register a tenant and their lease', text: 'FIE then schedules the rent charges for the whole lease.', action: 'add-tenant', label: 'Add tenant' },
+    { done: setup.payments > 0, title: 'Record a payment', text: 'Cash, bank or mobile money you have received. FIE issues the receipt and updates the balance.', action: 'record-payment', label: 'Record payment' },
+  ] : [];
+  const showSetup = setupSteps.length && setupSteps.some((st) => !st.done);
 
   const org = ctx.session.organisations.find((o) => o.id === orgId);
   const now = new Date(briefing.generatedAt);
@@ -217,7 +225,7 @@ export default async function overviewPage(ctx) {
   const page = html`
     <section class="page-head briefing-head">
       <div>
-        <p class="page-head__meta">${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${org?.shortName || org?.name}${scoped ? ` · your ${pluralize(briefing.scope.properties, 'property', 'properties')}` : ''} · Demonstration data</p>
+        <p class="page-head__meta">${now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })} · ${org?.shortName || org?.name}${scoped ? ` · your ${pluralize(briefing.scope.properties, 'property', 'properties')}` : ''}${repo.isCloud ? (org?.demo ? ' · Demo company' : '') : ' · Demonstration data'}</p>
         <h1 class="display page-head__title">${greeting}, ${firstName}</h1>
         <p class="page-head__lede">${n
           ? `${pluralize(n, 'thing needs', 'things need')} your attention${urgent ? `, ${urgent} of them urgent` : ''}.`
@@ -225,6 +233,8 @@ export default async function overviewPage(ctx) {
       </div>
       <div class="briefing-head__actions">${quick}</div>
     </section>
+
+    ${showSetup ? getStartedCard(setupSteps) : ''}
 
     <section class="briefing" aria-label="Today">
       ${attentionCard(briefing.attention, { scoped, properties: briefing.scope.properties })}
@@ -386,4 +396,23 @@ export default async function overviewPage(ctx) {
       return cleanup.run;
     },
   };
+}
+
+/** Shown to a new company until the basics exist; each step opens the form for it. */
+function getStartedCard(steps) {
+  const next = steps.findIndex((st) => !st.done);
+  return html`
+    <section class="card get-started" aria-labelledby="get-started-title">
+      ${cardHead(html`<span id="get-started-title">Get started</span>`, html`<span class="meta">${steps.filter((st) => st.done).length} of ${steps.length} done</span>`)}
+      <ol class="get-started__steps">
+        ${steps.map((st, i) => html`
+          <li class="get-started__step ${st.done ? 'is-done' : ''} ${i === next ? 'is-next' : ''}">
+            <span class="get-started__mark" aria-hidden="true">${st.done ? icon('check', 14) : i + 1}</span>
+            <span class="get-started__body"><span class="get-started__title">${st.title}${st.done ? html`<span class="sr-only"> (done)</span>` : ''}</span><span class="meta">${st.text}</span></span>
+            ${!st.done && i === next ? (st.action
+              ? html`<button class="btn btn--primary btn--sm" type="button" data-action="${st.action}">${st.label}</button>`
+              : st.href ? html`<a class="btn btn--primary btn--sm" href="${st.href}">${st.label}</a>` : '') : ''}
+          </li>`)}
+      </ol>
+    </section>`;
 }

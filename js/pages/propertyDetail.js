@@ -564,7 +564,7 @@ function activityTab(p, filter) {
       ${cardHead('Activity history', html`<span class="meta">${pluralize(items.length, 'event')}</span>`)}
       ${items.length ? html`<div class="list">${items.slice(0, 60).map(activityItem)}</div>${items.length > 60 ? html`<p class="meta" style="margin-top:12px">Showing the latest 60 events.</p>` : ''}`
         : emptyState({ iconName: 'clock', title: 'Nothing here yet', text: 'Changes to this property, its rooms, rent and maintenance are recorded here.' })}
-      <p class="meta" style="margin-top:16px">History of changes made in this browser and the demonstration timeline. A full audit trail with user accounts arrives with Supabase.</p>
+      <p class="meta" style="margin-top:16px">${repo.isCloud ? 'History of changes to this property, newest first. Every change is also kept in the company’s audit trail with who made it.' : 'History of changes made in this browser and the demonstration timeline. A full audit trail with user accounts arrives with Supabase.'}</p>
     </article>`;
 }
 

@@ -14,7 +14,7 @@ import { toast } from './toast.js';
 
 const NOTIFICATION_ICONS = { danger: 'alert', warning: 'wrench', info: 'calendar', success: 'checkCircle' };
 
-export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation, getSession, getNotifications, onSignOut }) {
+export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation, getSession, getNotifications, onSignOut, onFeedback, getCloud, onAddDemo }) {
   let breadcrumbs = [];
   let actions = [];
 
@@ -131,6 +131,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
   function profileContent() {
     const session = getSession();
     const currentOrg = store.get().organisationId;
+    const cloudInfo = getCloud?.() || null;
     return html`
       <div class="popover__head" style="justify-content:flex-start">
         ${avatar(session.user.name, { size: 'lg', photo: session.user.photo })}
@@ -149,7 +150,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
               : html`<span class="avatar avatar--sm avatar--square" style="--avatar-bg:${o.avatarBg}" aria-hidden="true">${o.shortName.slice(0, 1)}</span>`}
             <span class="grow">
               <span style="display:block">${o.name}</span>
-              <span class="meta">${o.client ? 'Client' : 'Sample data'} · ${o.role} · ${o.currency}</span>
+              <span class="meta">${o.demo ? 'Demo company' : o.pilot ? 'Your company' : o.client ? 'Client' : 'Sample data'} · ${o.role} · ${o.currency}</span>
             </span>
             ${o.id === currentOrg && session.organisations.length > 1 ? html`<span class="menu-item__end">${icon('check', 16)}</span>` : ''}
           </button>`)}
@@ -157,6 +158,9 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
       <div class="popover__section">
         ${session.user.id ? html`<a class="menu-item" href="#/team/${session.user.id}">${icon('shield', 17)} My role &amp; access</a>` : ''}
         <a class="menu-item" href="#/settings">${icon('settings', 17)} Settings</a>
+        ${onFeedback ? html`<button class="menu-item" type="button" data-profile-action="feedback">${icon('message', 17)} Send feedback</button>` : ''}
+        ${cloudInfo?.canCreate && !cloudInfo.hasDemo ? html`<button class="menu-item" type="button" data-profile-action="add-demo">${icon('plus', 17)} Add a demo company to explore</button>` : ''}
+        ${cloudInfo?.isAdmin ? html`<a class="menu-item" href="#/pilot-admin">${icon('shield', 17)} Pilot administration</a>` : ''}
         <button class="menu-item" type="button" data-profile-action="shortcuts">${icon('help', 17)} Keyboard shortcuts</button>
         <button class="menu-item" type="button" data-profile-action="signout">${icon('logout', 17)} Sign out or switch account</button>
       </div>`;
@@ -179,6 +183,14 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
           if (action?.dataset.profileAction === 'shortcuts') {
             api.close({ restoreFocus: false });
             openShortcuts();
+          }
+          if (action?.dataset.profileAction === 'feedback') {
+            api.close({ restoreFocus: false });
+            onFeedback?.();
+          }
+          if (action?.dataset.profileAction === 'add-demo') {
+            api.close({ restoreFocus: false });
+            onAddDemo?.();
           }
           if (action?.dataset.profileAction === 'signout') {
             api.close({ restoreFocus: false });

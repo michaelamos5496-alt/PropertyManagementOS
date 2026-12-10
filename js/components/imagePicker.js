@@ -10,6 +10,7 @@ import { html, mount, delegate, createCleanup } from '../utils/dom.js';
 import { icon } from './icons.js';
 import { imageFileToDataUrl } from '../utils/images.js';
 import { toast } from './toast.js';
+import { isCloud } from '../services/environment.js';
 
 export function mountImagePicker(container, { library, value, multiple = false, max = 6, label = 'Photo', resize } = {}) {
   let selected = (Array.isArray(value) ? value : value ? [value] : []).filter(Boolean);
@@ -50,7 +51,7 @@ export function mountImagePicker(container, { library, value, multiple = false, 
             <input class="sr-only" id="${inputId}" type="file" accept="image/jpeg,image/png,image/webp" ${busy ? 'disabled' : ''}>
           </label>
         </div>
-        <p class="field__hint">Library photos from Pexels. Photos from your device are resized and kept in this browser only; nothing is uploaded.</p>
+        <p class="field__hint">Library photos from Pexels. ${isCloud ? 'Photos from your device are resized and saved with this company’s records (up to six per unit).' : 'Photos from your device are resized and kept in this browser only; nothing is uploaded.'}</p>
       </div>`);
   };
 

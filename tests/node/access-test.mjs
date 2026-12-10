@@ -1,0 +1,60 @@
+const P = process.argv[2];
+const repo = await import(P + '/js/services/repository.js');
+const { db } = await import(P + '/js/services/demoDatabase.js');
+let ok = 0, bad = 0;
+const t = (name, cond, extra = '') => { if (cond) { ok++; console.log('ok  ', name); } else { bad++; console.log('FAIL', name, extra); } };
+const rejects = async (name, fn, re) => { try { await fn(); t(name, false, 'did not throw'); } catch (e) { t(name, e.name === 'PermissionError' && (!re || re.test(e.message)), e.name + ': ' + e.message); } };
+const org = 'org-g29';
+
+t('team seeded with 14', db.team.length === 14);
+let s = await repo.getSession();
+t('default actor is the demo manager', s.user.name === 'Ama Owusu' && s.user.role === 'manager');
+const allProps = await repo.listProperties(org);
+const allTenants = await repo.listTenants(org);
+
+s = await repo.getSession('belinda.yiadom@example.com');
+t('belinda signed in as facility officer', s.user.role === 'facility_officer' && s.organisations[0].role === 'Facility officer');
+const props = await repo.listProperties(org);
+t('belinda sees only her 3 properties', props.length === 3 && props.every((p) => s.user.propertyIds.includes(p.id)), props.map(p=>p.name).join());
+const tenants = await repo.listTenants(org);
+t('belinda sees fewer tenants', tenants.length > 0 && tenants.length < allTenants.length, `${tenants.length}/${allTenants.length}`);
+const leasesOf = new Set(db.leases.filter((l) => s.user.propertyIds.includes(l.propertyId)).map((l) => l.tenantId));
+t('every visible tenant has a lease at her properties', tenants.every((x) => leasesOf.has(x.id)));
+const m = await repo.listMaintenance(org);
+t('maintenance scoped', m.every((x) => s.user.propertyIds.includes(x.propertyId)));
+const sr = await repo.search(org, 'court');
+t('search scoped', sr.properties.every((p) => s.user.propertyIds.includes(p.id)));
+const sum = await repo.getPortfolioSummary(org);
+t('summary counts her properties', sum.properties === 3);
+t('cannot see finance', !repo.can('finance') && repo.can('maintenance', 'manage') && repo.can('properties') && !repo.can('properties', 'manage') && !repo.can('leases'));
+const other = allProps.find((p) => !s.user.propertyIds.includes(p.id));
+t('cannot open other property', !repo.canSeeRecord('property', other.id) && repo.canSeeRecord('property', props[0].id));
+await rejects('cannot record payments', () => repo.recordPayment(org, {}), /can’t change rent/);
+await rejects('cannot edit property', () => repo.updateProperty(props[0].id, {}));
+await rejects('cannot create tenant', () => repo.createTenant(org, {}));
+await rejects('cannot log issue at another property', () => repo.createMaintenanceRequest(org, { propertyId: other.id, title: 'x' }), /outside your clearance/);
+const before = db.maintenance.length;
+await repo.createMaintenanceRequest(org, { propertyId: props[0].id, title: 'Leaking tap in the gatehouse', category: 'plumbing', priority: 'medium' });
+t('can log issue at own property', db.maintenance.length === before + 1);
+t('activity actor is belinda', db.activities[0].actor === 'Belinda Konadu Yiadom', db.activities[0].actor);
+await rejects('cannot manage team', () => repo.createMember(org, { name: 'X Y', email: 'x@y.com', role: 'accounts' }));
+const notes = await repo.listNotifications(org);
+t('notifications have no finance links', notes.every((n) => !/#\/(payments|charges|arrears|finance)/.test(n.href || '')));
+
+s = await repo.getSession('michael.ofori@example.com');
+t('accounts sees all properties', (await repo.listProperties(org)).length === allProps.length);
+t('accounts: finance manage, tenants view', repo.can('finance', 'manage') && repo.can('tenants') && !repo.can('tenants', 'manage'));
+await rejects('accounts cannot edit tenant', () => repo.updateTenant(allTenants[0].id, {}));
+
+s = await repo.getSession('ama.owusu@example.com');
+const nm = await repo.createMember(org, { name: 'Kwame Asante', email: 'kwame.asante@example.com', role: 'facility_officer', scope: 'assigned', propertyIds: [other.id], group: 'facilities' });
+t('manager creates a member', nm.clearanceLabel === '1 property');
+try { await repo.createMember(org, { name: 'Dup', email: 'kwame.asante@example.com', role: 'accounts' }); t('duplicate email refused', false); } catch (e) { t('duplicate email refused', e.field === 'email'); }
+try { await repo.createMember(org, { name: 'No props', email: 'np@example.com', role: 'facility_officer', scope: 'assigned', propertyIds: [] }); t('assigned needs properties', false); } catch (e) { t('assigned needs properties', e.field === 'propertyIds'); }
+try { await repo.setMemberStatus('mem-ama-owusu', 'suspended'); t('cannot suspend self', false); } catch (e) { t('cannot suspend self', /own account/.test(e.message)); }
+await repo.setMemberStatus(nm.id, 'suspended', { reason: 'Left' });
+s = await repo.getSession('kwame.asante@example.com');
+t('suspended member cannot sign in (falls back)', s.user.email !== 'kwame.asante@example.com');
+const upd = await repo.updateMember(nm.id, { ...nm, propertyIds: [other.id, props[0].id] });
+t('update records history', upd.history[0].text.includes('clearance'));
+console.log(`\n${ok} ok, ${bad} failed`);

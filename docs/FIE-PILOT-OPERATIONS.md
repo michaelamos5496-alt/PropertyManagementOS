@@ -1,0 +1,245 @@
+# FIE pilot operations
+
+This is for the person running the pilot. It covers setup, accounts, monitoring, backups and restores, deploying updates, handling bugs, and cutting off access.
+
+## How the pilot is put together
+
+```
+Browser (FIE app: HTML/CSS/JS, no secrets)
+   │  sign-in token (anon key + user JWT)
+   ▼
+Supabase project                      Vercel
+ ├─ Auth (email + password)            ├─ static app (dist/)
+ ├─ companies, members, invites        ├─ /env.js (public settings only)
+ ├─ workspaces (one per company)       └─ /api/invite (server function: holds
+ ├─ feedback, app_events                    the service-role key, sends invitations)
+ ├─ workspace_backups (restore points)
+ └─ Row Level Security + checked functions
+```
+
+- **Company isolation is enforced by the database.**
+  - Every read and write goes through Row Level Security policies, or through functions that check membership first.
+  - The browser never holds a key that can bypass them.
+- **Within a company**, what each role can see and do (e.g. a facility officer only sees their properties) is enforced by the app's service layer.
+  - That's fine for a pilot of trusted staff.
+  - It is a known limitation, listed under "Limits" below.
+- **Each company's records are one document (`workspaces.data`).**
+  - Saves are versioned: if two people save the same company at the same moment, the second is asked to reload instead of overwriting.
+- **Pilot admins see counts, not records.**
+  - The admin overview reports numbers of properties, tenants and so on, plus sign-ins and errors.
+  - Admins can't read a company's tenants or payments unless they are also a member of that company.
+
+## Environments
+
+| | Development | Pilot | Production (later) |
+|---|---|---|---|
+| Supabase project | `fie-dev` | `fie-pilot` | `fie-prod` |
+| Vercel project | `fie-dev` (deploys `main`) | `fie-pilot` (deploys **only** `pilot`) | separate |
+| `FIE_ENVIRONMENT` | `development` | `pilot` | `production` |
+| `FIE_DATA_SOURCE` | `cloud` (or `demo`) | `cloud` (the build refuses `demo`) | `cloud` |
+| Who uses it | you, test accounts | the five pilot managers | — |
+
+The current public demo site (the existing Vercel project, demo data in the browser) is unchanged. It needs no Supabase.
+
+### One-time setup
+
+**1. Supabase: two projects** (`fie-dev`, `fie-pilot`), region closest to Ghana, e.g. `eu-west` / Frankfurt.
+
+In each project:
+
+1. **SQL editor:** run `database/migrations/0001_pilot_workspaces.sql`, the whole file, once.
+2. **Make yourself a pilot admin.** Sign up once, or invite yourself under Authentication → Users, then run:
+   ```sql
+   insert into public.pilot_admins (user_id) select id from auth.users where email = 'you@yourdomain.com';
+   ```
+3. **Authentication → Providers → Email:** enabled. **Authentication → Sign In / Providers:** turn **off** "Allow new users to sign up" on the **pilot** project, so people can only join by invitation.
+4. **Authentication → URL configuration:** set Site URL to the pilot address (e.g. `https://fie-pilot.vercel.app`), and add it to Redirect URLs.
+5. **Authentication → Emails → SMTP:** connect a real sender (Resend, Postmark, Brevo, Amazon SES…).
+   - Supabase's built-in email only delivers to your own project team. Without custom SMTP, invitations and password resets **will not reach testers**.
+   - Optionally edit the Invite and Reset Password templates to say "FIE".
+6. **Settings → API:** copy the project URL, the **anon / publishable** key and the **service_role / secret** key.
+
+**2. Vercel: a new project `fie-pilot`** from the same GitHub repository.
+
+- **Production branch:** `pilot`.
+- **Environment variables:**
+
+  | Name | Value |
+  |---|---|
+  | `FIE_ENVIRONMENT` | `pilot` |
+  | `FIE_DATA_SOURCE` | `cloud` |
+  | `SUPABASE_URL` | pilot project URL |
+  | `SUPABASE_ANON_KEY` | pilot **anon / publishable** key |
+  | `SUPABASE_SERVICE_ROLE_KEY` | pilot **service_role** key (server function only) |
+  | `FIE_SITE_URL` | `https://<pilot address>` |
+  | `FIE_DEPLOY_BRANCH` | `pilot` |
+
+- Do the same for `fie-dev` with the dev values, `FIE_ENVIRONMENT=development` and `FIE_DEPLOY_BRANCH=main`.
+
+Safety built into the build (`scripts/build.mjs`):
+
+- **The build stops, and nothing is deployed, if:**
+  - `SUPABASE_ANON_KEY` is actually a secret key;
+  - cloud mode is missing its URL or key;
+  - pilot or production would run on demo data;
+  - any server secret string appears anywhere in the files to be published.
+- `scripts/vercel-ignore.mjs` skips every push that isn't on `FIE_DEPLOY_BRANCH`. Work on `main` therefore never reaches pilot testers.
+- `/env.js` contains only the environment name, the project URL and the anon key, all of which are public by design.
+
+**3. Local development.** Create `.env.local` (git-ignored; the dev server refuses to serve dotfiles):
+
+```
+FIE_DATA_SOURCE=cloud
+SUPABASE_URL=https://<fie-dev>.supabase.co
+SUPABASE_ANON_KEY=<dev anon key>
+SUPABASE_SERVICE_ROLE_KEY=<dev service key>   # only for invitations, tests and backups on this machine
+PILOT_SUPABASE_URL=https://<fie-pilot>.supabase.co   # lets the isolation test refuse to run against the pilot
+```
+
+`npm start` then serves the app at http://localhost:4310 in cloud mode against **dev**. Delete or comment out `FIE_DATA_SOURCE` to go back to the in-browser demo.
+
+## Before the pilot opens: the go/no-go checks
+
+Run all of these against **dev**, then deploy to pilot:
+
+1. `npm test`: all suites pass (business rules, finance integrity, permissions, the pilot workflow).
+2. `npm run test:cloud -- --dev`: the live cross-company isolation test against the dev project. **Every check must pass.** It creates throwaway `…@example.com` users and deletes them afterwards.
+3. `node tests/browser/cloud-smoke.mjs`: the cloud UI end to end in Chrome (sign-in, onboarding, saving, feedback, conflicts, demo company, admin, password recovery, phone widths).
+4. A manual run-through on the dev site with two accounts in two different companies:
+   - each sees only their own records;
+   - invite a team member;
+   - send feedback;
+   - reset the demo company.
+5. Run the migration on **pilot**, make yourself admin there, and then:
+   - deploy (see "Deploying updates");
+   - sign in;
+   - create a company;
+   - add one property;
+   - **Pilot administration → Backups → Back up now**;
+   - restore it.
+
+Don't invite testers until all five pass.
+
+## Accounts
+
+**Invite a participant** (a property manager joining the pilot): **Pilot administration → Pilot access → Invite a participant**.
+
+- This adds their email to the pilot list, which allows them to create a company, and sends the invitation email.
+- On first sign-in they create their company and become its owner.
+- Each participant can create up to 2 real companies and 1 demo company. Each company can have up to 25 people.
+
+**Team members** are added by each company's owner or manager in **Team & access**. They don't need to be on the pilot list.
+
+**Disable access:**
+
+| To stop… | Do this | Effect |
+|---|---|---|
+| one person in one company | Pilot administration → Companies → **Suspend** next to them (or the company owner does it in Team & access) | They can't open that company; nothing is deleted. **Reactivate** reverses it. |
+| a whole company | Companies → **Disable** | Nobody can open it until enabled; data kept. |
+| a participant creating companies | Pilot access → **Disable** | Existing companies unaffected. |
+| a person entirely | Supabase → Authentication → Users → the user → **Ban** (or delete) | Ends all sign-ins. |
+
+Signed-in sessions refresh hourly, so a suspension takes effect at the person's next save, or within the hour.
+
+## Monitoring
+
+**Pilot administration** (menu under your name; visible to pilot admins only) has four tabs:
+
+- **Companies:**
+  - each company's size (properties, units, tenants, leases, payments, expenses);
+  - last change;
+  - sign-ins and errors in the last 7 days;
+  - its people and their status.
+- **Pilot access:** who may join.
+- **Feedback:** every message, with company, person, type, area, page, app version, and a status (new → reviewing → planned → fixed → closed).
+- **Errors:** errors from testers' browsers, failed saves and save conflicts, with page and version. The app reports at most 30 events per browser session, and never sends record contents, passwords or tokens.
+
+Suggested routine:
+
+- **Daily:** check Feedback and Errors.
+- **Weekly:** check Companies, looking for anyone who hasn't signed in or has a rising error count.
+
+## Backups and restores
+
+There are three layers:
+
+1. **Automatic restore points**, inside the database.
+   - Before a company's data changes, at most every 6 hours, the previous version is kept in `workspace_backups`.
+   - Automatic points are kept for 30 days. Demo companies are excluded.
+2. **Manual restore points.** Use Pilot administration → Companies → Backups → **Back up now**. Do this before every deployment.
+3. **Off-site copies** on your computer:
+   ```
+   node scripts/backup.mjs export        # uses SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY from .env.local
+   ```
+   - This writes `backups/fie-<project>-<time>.json` (git-ignored) and reads it back to check it.
+   - It contains tenants' personal data. Store it encrypted, e.g. an encrypted disk or a password-protected archive, and delete old copies after the pilot.
+   - Run it weekly, and before risky changes. Point `.env.local` at the pilot project's URL and key while you do.
+
+Supabase's own daily database backups (paid plans) are a fourth layer for disasters.
+
+**To restore a company:**
+
+1. Pilot administration → Companies → the company → **Backups**.
+2. Choose the restore point and press **Restore**.
+3. The current data is saved as a "before restore" point first, so a restore can itself be undone.
+4. Tell the company's users to reload. Anyone still on an older copy is asked to reload; they can't overwrite the restored data.
+
+**To restore from an off-site copy:**
+
+```
+node scripts/backup.mjs import backups/<file>.json <companyId>
+```
+
+- This adds the copy as a restore point (reason "imported"). Then restore it as above.
+- The database refuses to restore a copy into a company it doesn't belong to.
+- The company must still exist. To recreate a deleted company, ask a developer.
+
+The recovery path is covered by the live isolation test: it backs up, changes data, restores, and imports and restores an off-site copy. Practise it once on dev before the pilot.
+
+## Deploying updates
+
+1. Work happens on `main`, which deploys to **dev** only.
+2. On dev:
+   - `npm test`;
+   - `node tests/browser/cloud-smoke.mjs`;
+   - if the database or permissions changed, `npm run test:cloud -- --dev`;
+   - a manual check of what changed.
+3. If there's a database change, add a **new** file `database/migrations/000N_<what>.sql`. Never edit one that has been run.
+   - Wrap it in `begin;` … `commit;`, so it applies completely or not at all.
+   - Include `insert into public.fie_migrations (name) values ('000N_<what>');`. The name is unique, so a second run fails and changes nothing.
+   - Run it on dev, test, then run it on pilot **before** deploying the app that needs it.
+   - Check what has been run with `select * from fie_migrations order by applied_at;`.
+4. In Pilot administration, use **Back up now** for any company that matters.
+5. Release to pilot:
+   ```
+   git checkout pilot && git merge --ff-only main && git push && git checkout main
+   ```
+   Vercel builds `pilot`. Check the build log for `FIE build: pilot, data source cloud`.
+6. Sign in to the pilot site, open your test company and confirm the version under Settings → About.
+7. **Roll back** if something is wrong: in Vercel → fie-pilot → Deployments, **Promote** the previous deployment. If a migration is involved, a developer writes a follow-up migration; don't undo it by hand.
+
+Testers get the new version when they reload. Cached app files are revalidated on every load, and `env.js` is never cached.
+
+## Handling bugs
+
+1. A tester reports through **Send feedback**, or an error appears under **Errors**.
+2. Set the feedback to **reviewing**, and reproduce it on dev, using the demo company or a test company.
+3. Decide:
+   - **Data wrong for one company:** restore a recent restore point if that's the quickest safe fix. Otherwise fix it forward.
+   - **Security or isolation problem:** disable the affected company or companies immediately, then investigate. Tell affected testers.
+   - **Otherwise:** fix it on `main`, test, and release (see above).
+4. Set the feedback to **fixed** when the release is live, and tell the tester.
+
+## Limits to keep in mind during the pilot
+
+- **Within-company permissions are enforced by the app, not the database.**
+  - A technically skilled member of a company could read that company's whole workspace, including properties not assigned to them, using browser tools.
+  - They can never reach another company.
+- **Payments are recorded, not processed.** There's no Paystack, Hubtel or mobile-money collection, and nothing claims money was received unless a person records it.
+- **Edits are one company document.** Two people saving the same company within the same second causes one of them to reload and repeat their last change. That's fine for small teams; a move to per-record tables comes before wider launch.
+- **Files** (photos and attachments):
+  - Images are resized in the browser and stored inside the company workspace (up to six per unit).
+  - There's no separate file storage or virus scanning yet.
+  - Ask testers not to upload ID documents.
+- **Password-reset and invitation email** depend on the SMTP provider you configure.
+- **Audit history** (who did what, with role and time) is kept per company in the workspace and shown in the app. A tester with technical skill and an owner role could alter their own company's history; a database-level audit table is a later step.

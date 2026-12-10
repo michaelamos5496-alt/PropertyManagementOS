@@ -5,10 +5,10 @@
 import { html, mount, $$ } from '../utils/dom.js';
 import { store } from '../utils/store.js';
 import { navFor } from '../navigation.js';
-import { can } from '../services/repository.js';
+import { can, isCloud } from '../services/repository.js';
 import { icon } from './icons.js';
 
-export function createSidebar(el, { onToggle } = {}) {
+export function createSidebar(el, { onToggle, onFeedback, isDemoCompany = () => false } = {}) {
   let counts = {};
 
   // Drops the bottom fade once the menu list is scrolled to its end (or fits).
@@ -45,10 +45,16 @@ export function createSidebar(el, { onToggle } = {}) {
       </nav>
 
       <div class="sidebar__footer">
+        ${isCloud ? html`
+          ${isDemoCompany() ? html`<div class="demo-flag" title="Sankofa Homes is a fictional company for exploring FIE. Your own company is kept separately.">${icon('info', 15)}<span>Demo company: sample data.</span></div>` : ''}
+          <button class="sidebar__feedback" type="button" data-action="feedback" title="Send feedback">
+            ${icon('message', 18)}
+            <span data-collapsible>Send feedback</span>
+          </button>` : html`
         <div class="demo-flag" title="All records are fictional demonstration data. Changes last for this browser session only.">
           ${icon('info', 15)}
           <span>Demonstration data, saved in this browser only.</span>
-        </div>
+        </div>`}
         <button class="sidebar__collapse" type="button" data-action="toggle-sidebar" aria-pressed="${collapsed}" aria-label="${collapsed ? 'Expand sidebar' : 'Collapse sidebar'}">
           ${icon('chevronLeft', 18)}
           <span data-collapsible>Collapse</span>
@@ -77,6 +83,7 @@ export function createSidebar(el, { onToggle } = {}) {
     if (event.target.closest('[data-action="toggle-sidebar"]')) {
       onToggle?.();
     }
+    if (event.target.closest('[data-action="feedback"]')) onFeedback?.();
     if (event.target.closest('.nav-link')) store.set({ navOpen: false });
   });
 

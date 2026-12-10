@@ -16,6 +16,7 @@
 
 import { db, byId, setActorResolver } from './demoDatabase.js';
 import { ROLES, LEVELS, MODULES } from '../data/team.js';
+import { isCloud } from './environment.js';
 
 export class PermissionError extends Error {
   constructor(message) {
@@ -52,6 +53,8 @@ export async function withChannel(next, fn) {
 /** The signed-in member, or the demonstration account before sign-in. */
 export function actor() {
   const team = db.team || [];
+  // With real accounts, the actor is exactly the signed-in member, never a stand-in.
+  if (isCloud) return byId(team, actorId);
   return byId(team, actorId) || team.find((m) => m.demoAccount) || team[0] || null;
 }
 

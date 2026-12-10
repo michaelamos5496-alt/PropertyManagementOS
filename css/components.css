@@ -1167,3 +1167,39 @@ textarea.input { height: auto; min-height: 88px; padding: var(--space-3); resize
 @media (max-width: 640px) {
   .stat-tile__note, .stat-tile__label, .briefing-kpi__note, .card p, .card dd, .list-row__sub { overflow-wrap: anywhere; }
 }
+
+/* Send feedback: category choices as calm, tappable rows. */
+.feedback-kinds { border: 0; margin: 0 0 var(--space-4); padding: 0; display: grid; gap: 6px; }
+.feedback-kinds legend { margin-bottom: 8px; }
+.feedback-kind { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--color-line, rgba(0,0,0,.08)); cursor: pointer; }
+.feedback-kind:has(input:checked) { border-color: var(--color-accent, #3F5E4A); background: color-mix(in srgb, var(--color-accent, #3F5E4A) 7%, transparent); }
+.feedback-kind input { accent-color: var(--color-accent, #3F5E4A); }
+
+/* Cloud sync banner: only visible when changes are not reaching the server. */
+.sync-banner { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 900; display: flex; align-items: center; gap: 10px; width: min(640px, calc(100vw - 24px)); padding: 10px 12px 10px 14px; border-radius: var(--radius-lg, 14px); background: var(--color-surface, #fff); box-shadow: 0 12px 32px rgba(0,0,0,.14); border: 1px solid var(--color-line, rgba(0,0,0,.08)); font-size: 14px; }
+.sync-banner[hidden] { display: none; }
+.sync-banner[data-tone="warning"] .sync-banner__icon { color: var(--color-warning, #9a6b12); }
+.sync-banner[data-tone="danger"] .sync-banner__icon { color: var(--color-danger, #a33a2f); }
+.sync-banner__text { flex: 1; min-width: 0; }
+.sync-banner .btn { flex: none; }
+
+/* Pilot administration: company counts in two columns of pairs on wide screens. */
+.admin-counts { grid-template-columns: repeat(auto-fill, minmax(110px, auto) minmax(60px, 1fr)); margin: var(--space-3) 0 var(--space-4); }
+@media (max-width: 640px) { .admin-counts { grid-template-columns: minmax(120px, auto) 1fr; } }
+
+/* Overview: "Get started" checklist for a new company. */
+.get-started { margin-bottom: var(--space-5); }
+.get-started__steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.get-started__step { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-top: 1px solid var(--color-line); }
+.get-started__step:first-child { border-top: 0; }
+.get-started__mark { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 600; background: var(--color-neutral-soft); color: var(--color-ink-3); }
+.get-started__step.is-next .get-started__mark { background: var(--color-accent, #3F5E4A); color: #fff; }
+.get-started__step.is-done .get-started__mark { background: color-mix(in srgb, var(--color-success, #3d7a55) 16%, transparent); color: var(--color-success, #3d7a55); }
+.get-started__step.is-done .get-started__title { color: var(--color-ink-3); text-decoration: line-through; text-decoration-color: var(--color-line); }
+.get-started__body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.get-started__title { font-weight: 550; }
+.get-started__step .btn { flex: none; }
+@media (max-width: 560px) {
+  .get-started__step { flex-wrap: wrap; }
+  .get-started__step .btn { margin-left: 38px; }
+}

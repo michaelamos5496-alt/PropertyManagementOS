@@ -41,9 +41,12 @@ export {
 } from './access.js';
 export { ValidationError } from './errors.js';
 export { suggestAllocation } from './ledger.js';
+export { isCloud } from './environment.js';
 import { setActorByEmail, actor, actorName, accessOf, assertCan, can, moduleOfPath, canSeeRecord, PermissionError, withChannel } from './access.js';
 import { audit } from './audit.js';
 import { saveQuietly } from './demoDatabase.js';
+import { isCloud } from './environment.js';
+import * as cloud from './cloudWorkspace.js';
 import { ValidationError } from './errors.js';
 import * as team from './teamService.js';
 import { ROLES } from '../data/team.js';
@@ -190,10 +193,70 @@ export const updateExpense = guard('finance', finance.updateExpense);
 export const voidExpense = guard('finance', finance.voidExpense);
 export const addFollowUp = guard('finance', finance.addFollowUp);
 
+/*
+ * Team access. In the demo, the team list is the access list. With real
+ * accounts (Supabase), who may open the company is decided on the server
+ * (company_members), so each change here is mirrored there: adding someone
+ * invites their email, a role change or suspension changes their real
+ * access. The local change runs first (same checks as always); if the server
+ * refuses, it is undone, so the two never disagree.
+ */
+async function withServer(localChange, serverChange) {
+  const before = structuredClone(db.team);
+  const result = await localChange();
+  if (!isCloud) return result;
+  try {
+    await serverChange(result);
+  } catch (e) {
+    db.team.length = 0;
+    db.team.push(...before);
+    commit({ type: 'team:reverted' });
+    throw new ValidationError(e.message, e.field || null);
+  }
+  return result;
+}
+const memberOf = (id) => byId(db.team, id);
+
+const cloudCreateMember = async (orgId, input = {}) => {
+  if (isCloud && input.role === 'owner') throw new ValidationError('Invite them as portfolio manager. Once they have joined, an owner can make them an owner too.', 'role');
+  return withServer(() => team.createMember(orgId, input), async (m) => {
+    lastInvite = await cloud.inviteMember(m.email, m.role);
+    const rec = memberOf(m.id);
+    if (rec) { rec.invited = true; commit({ type: 'team:invited', id: m.id }); }
+  });
+};
+let lastInvite = null;
+/** What happened to the last invitation: { status: 'added'|'invited', emailed, reason }. */
+export const lastInviteOutcome = () => lastInvite;
+const cloudUpdateMember = async (id, input = {}) => {
+  const prev = memberOf(id) ? { ...memberOf(id) } : null;
+  if (isCloud && prev?.userId && input.email && String(input.email).trim().toLowerCase() !== prev.email) {
+    throw new ValidationError('This is the email they sign in with. They can change it from their own account.', 'email');
+  }
+  return withServer(() => team.updateMember(id, input), async (m) => {
+    if (!prev) return;
+    if (prev.userId) {
+      if (m.role !== prev.role) await cloud.setMemberAccess(prev.userId, { role: m.role });
+    } else if (m.role !== prev.role || m.email !== prev.email) {
+      if (m.email !== prev.email) await cloud.cancelInvite(prev.email);
+      await cloud.inviteMember(m.email, m.role === 'owner' ? 'manager' : m.role);
+    }
+  });
+};
+const cloudSetMemberStatus = async (id, status, opts) => {
+  const prev = memberOf(id) ? { ...memberOf(id) } : null;
+  return withServer(() => team.setMemberStatus(id, status, opts), async () => {
+    if (!prev || prev.status === status) return;
+    if (prev.userId) await cloud.setMemberAccess(prev.userId, { status });
+    else if (status === 'suspended') await cloud.cancelInvite(prev.email);
+    else await cloud.inviteMember(prev.email, prev.role === 'owner' ? 'manager' : prev.role);
+  });
+};
+
 // Team access changes are audited too (teamService checks its own permissions).
-export const createMember = audited(null, 'member.created', team.createMember);
-export const updateMember = audited(null, 'member.updated', team.updateMember);
-export const setMemberStatus = audited(null, 'member.status_changed', team.setMemberStatus);
+export const createMember = audited(null, 'member.created', cloudCreateMember);
+export const updateMember = audited(null, 'member.updated', cloudUpdateMember);
+export const setMemberStatus = audited(null, 'member.status_changed', cloudSetMemberStatus);
 export const assignProperties = audited(null, 'member.access_changed', team.assignProperties);
 
 const DELETE_MODULE = { property: 'properties', building: 'properties', floor: 'properties', unit: 'properties', variant: 'properties', tenant: 'tenants', lease: 'leases', maintenance: 'maintenance' };
@@ -205,9 +268,6 @@ export const deleteRecord = async (kind, id, ...rest) => {
 // Bring occupancy and rent charges up to date with today's date.
 await withChannel('system', async () => { if (syncTenancies()) commit({ type: 'tenancy:synced', system: true }); });
 
-if (config.dataSource !== 'demo') {
-  throw new Error(`[EstateOS] Data source "${config.dataSource}" is not implemented yet. Only "demo" is available.`);
-}
 
 const DAY = 86400000;
 const { PROPERTY_TYPES, UNIT_TYPES } = catalogData;
@@ -570,7 +630,7 @@ export async function updateMaintenanceStatus(id, status) {
 
 /**
  * Change a request's status and/or whether it takes its unit out of service.
- * patch: { status?, blocksOccupancy? }. The unit's availability follows
+ * patch: { status?, blocksOccupancy?, vendor?, scheduledFor? }. The unit's availability follows
  * (syncTenancies): out of service while open, available again once resolved.
  */
 export async function updateMaintenance(id, patch) {
@@ -581,6 +641,17 @@ export async function updateMaintenance(id, patch) {
   if ('blocksOccupancy' in patch) {
     if (patch.blocksOccupancy && !record.unitId) throw new Error('Only a request for a specific unit can take it out of service.');
     record.blocksOccupancy = Boolean(patch.blocksOccupancy);
+  }
+  // Assignment: who is doing the work (a team member or an outside contractor) and when.
+  if ('vendor' in patch) {
+    const who = String(patch.vendor ?? '').trim().replace(/\s+/g, ' ');
+    if (who.length > 100) throw new ValidationError('Keep the name under 100 characters.', 'vendor');
+    record.vendor = who || null;
+  }
+  if ('scheduledFor' in patch) {
+    const day = patch.scheduledFor ? String(patch.scheduledFor) : null;
+    if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ValidationError('Choose a valid date.', 'scheduledFor');
+    record.scheduledFor = day;
   }
   const status = patch.status ?? record.status;
   if (!MAINTENANCE_STATUSES.includes(status)) throw new Error('Unknown status.');
@@ -600,18 +671,82 @@ export async function updateMaintenance(id, patch) {
 }
 
 /* ---------------------------------------------------------------------- */
+/* Pilot feedback                                                          */
+/* ---------------------------------------------------------------------- */
+
+export const FEEDBACK_CATEGORIES = cloud.FEEDBACK_CATEGORIES;
+
+/** How far a new company has got with setting up (drives the overview's "Get started" card). */
+export async function getSetupProgress(orgId) {
+  await latency(10);
+  const count = (list) => ofOrg(list || [], orgId).length;
+  const properties = ofOrg(db.properties, orgId);
+  return {
+    properties: properties.length,
+    firstPropertyId: properties[0]?.id || null,
+    units: liveUnitsOfOrg(orgId).length,
+    tenants: count(db.tenants),
+    leases: count(db.leases),
+    payments: count(db.payments),
+  };
+}
+
+/** Pilot administration (cloud only). Every call is checked by the database. */
+export const isPilotAdmin = () => isCloud && Boolean(cloud.context()?.isAdmin);
+export const pilotAdmin = cloud.admin;
+export const FEEDBACK_MODULES = {
+  overview: 'Overview', properties: 'Properties & rooms', tenants: 'Tenants', leases: 'Leases', finance: 'Rent & payments',
+  maintenance: 'Maintenance', reports: 'Reports', team: 'Team & access', settings: 'Settings', signin: 'Sign-in & account', other: 'Something else',
+};
+
+/**
+ * Send feedback to the FIE pilot team. With real accounts it is stored on
+ * the server for this company (only its owner/managers and the pilot team
+ * can read it); in the demo it is kept in this browser.
+ */
+export async function submitFeedback({ category, module, description, path = '' }) {
+  if (isCloud) return cloud.submitFeedback({ category, module, description, page: path });
+  await latency(150);
+  const text = String(description || '').trim();
+  if (!FEEDBACK_CATEGORIES[category]) throw new ValidationError('Choose what kind of feedback this is.', 'category');
+  if (text.length < 5) throw new ValidationError('Tell us a little more (at least a few words).', 'description');
+  db.feedback ||= [];
+  db.feedback.unshift({ id: `fb-${Date.now().toString(36)}`, category, module, description: text.slice(0, 4000), page: path, at: new Date().toISOString(), by: actorName() });
+  commit({ type: 'feedback:created' });
+}
+
+/** The module a page belongs to, for pre-filling feedback. */
+export const feedbackModuleOf = (path) => {
+  const m = moduleOfPath(path);
+  return FEEDBACK_MODULES[m] ? m : path.startsWith('/settings') ? 'settings' : 'other';
+};
+
+/* ---------------------------------------------------------------------- */
 /* Demo data management                                                    */
 /* ---------------------------------------------------------------------- */
 
 /** Where the demonstration data lives and whether the last save worked. */
 export async function getDataStatus() {
   await latency(20);
-  return { ...persistence, bytes: savedSize() };
+  if (isCloud) {
+    const company = cloud.currentCompany();
+    return { ...persistence, ...cloud.syncStatus(), cloud: true, company, canReset: Boolean(company?.isDemo) && can('team', 'manage') };
+  }
+  return { ...persistence, bytes: savedSize(), cloud: false, canReset: can('team', 'manage') };
 }
 
-/** Discard local changes. The page must reload to regenerate the dataset. */
+/**
+ * Demo mode: discard this browser's changes (the page reloads to regenerate).
+ * Cloud mode: regenerate the open company's sample data on the server. Only
+ * ever allowed for a company created as a demo; the server refuses others.
+ */
 export async function resetDemoData() {
   assertCan('team');
+  if (isCloud) {
+    const me = actor();
+    await cloud.resetDemoCompany({ userId: me?.userId, email: me?.email, name: me?.name });
+    return;
+  }
   clearSavedData();
 }
 
