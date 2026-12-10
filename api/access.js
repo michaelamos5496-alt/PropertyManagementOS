@@ -288,7 +288,12 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
     } catch (e) {
       return json(e.code === 'server_error' ? 502 : e.code === 'not_found' ? 404 : 403, { error: e.code });
     }
-    if (r?.signIn === 'pin' && !r.otherCompanies) await call(`/auth/v1/admin/users/${userId}`, { method: 'DELETE' });
+    // A PIN member's hidden sign-in is locked for good, not deleted, so
+    // everything tied to it stays: their feedback, and who did what in the
+    // server's audit log. (Their work in the company keeps their name.)
+    if (r?.signIn === 'pin' && !r.otherCompanies) {
+      await call(`/auth/v1/admin/users/${userId}`, { method: 'PUT', body: { password: randomBytes(24).toString('base64url'), ban_duration: '876000h' } });
+    }
     return json(200, { removed: true, name: r?.name || null });
   }
 

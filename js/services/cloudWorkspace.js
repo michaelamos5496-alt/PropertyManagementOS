@@ -68,8 +68,8 @@ export const syncStatus = () => ({ status: persistence.status, error: persistenc
 export async function loadContext() {
   const ctx = await sb.rpc('my_context');
   // Once someone belongs to a real company, the demo is closed to them (the
-  // database refuses it too: migration 0005). The platform owner keeps it.
-  if (ctx && !ctx.isAdmin && (ctx.companies || []).some((c) => !c.isDemo)) {
+  // database refuses it too: migrations 0005 and 0006), platform owner included.
+  if (ctx && (ctx.companies || []).some((c) => !c.isDemo)) {
     ctx.companies = ctx.companies.filter((c) => !c.isDemo);
     ctx.canCreateCompany = false;
   }

@@ -91,7 +91,7 @@ const pickSection = (data, keys) => Object.fromEntries(keys.filter((k) => k in d
 
 async function main() {
   const migrated = await admin('/rest/v1/fie_migrations?select=name');
-  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists']) {
+  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company']) {
     if (!migrated.ok || !migrated.data.some((m) => m.name === name)) throw new Error(`migration ${name} has not been run on this project.`);
   }
 
@@ -153,7 +153,18 @@ async function main() {
   const ownerDemoId = ownerDemo.data?.id;
   createdCompanies.push(ownerDemoId);
   const ownerRole = await rpc(D.token, 'company_role', { p_company: ownerDemoId });
-  check('the platform owner keeps the demo (to show FIE to prospects)', ownerDemo.ok && ownerRole.data === 'owner', `${ownerDemo.code} ${ownerRole.code}`);
+  check('someone with no company yet can explore the demo', ownerDemo.ok && ownerRole.data === 'owner', `${ownerDemo.code} ${ownerRole.code}`);
+  // The platform owner who also runs a company gets no demo either.
+  const ownerCo = await admin('/rest/v1/companies', { method: 'POST', body: { name: `Iso Owner Co ${tag}`, is_demo: false, created_by: D.id }, headers: { Prefer: 'return=representation' } });
+  const ownerCoId = ownerCo.data?.[0]?.id;
+  createdCompanies.push(ownerCoId);
+  await admin('/rest/v1/company_members', { method: 'POST', body: { company_id: ownerCoId, user_id: D.id, email: D.email, role: 'owner', authority: 'ceo' }, headers: { Prefer: 'return=minimal' } });
+  const ownerDemoLeft = await admin(`/rest/v1/companies?id=eq.${ownerDemoId}&select=id`);
+  const realLeft = await admin(`/rest/v1/companies?id=eq.${ownerCoId}&select=id`);
+  const demoNote = await admin(`/rest/v1/admin_audit?company_id=eq.${ownerCoId}&action=eq.demo.removed&select=target`);
+  check('once someone joins a real company, their demo is deleted (platform owner included)', Boolean(ownerCoId) && ownerDemoLeft.ok && ownerDemoLeft.data.length === 0 && realLeft.data?.length === 1, JSON.stringify(ownerDemoLeft.data));
+  check('…and the removal is noted in their company’s audit log', demoNote.ok && demoNote.data.length === 1, JSON.stringify(demoNote.data));
+  await admin(`/rest/v1/company_members?company_id=eq.${ownerCoId}`, { method: 'DELETE' });
   const dupName = await api({ action: 'register', companyName: `iso  LETTINGS a ${tag}.`, ceoName: 'Copy Cat', email: `copy-${tag}@example.com` });
   requestEmails.push(`copy-${tag}@example.com`);
   const dupList = await rpc(D.token, 'admin_list_requests');
@@ -375,6 +386,9 @@ async function main() {
   check('a setup link shows the company and “Efua B.” only', info.status === 200 && info.body.name === `Iso Lettings A ${tag}` && info.body.label === 'Efua B.' && info.body.needsSetup === true, JSON.stringify(info.body));
   const infoCross = await api({ action: 'join-info', companyId: coB, ref: o2.ref });
   check('the link doesn’t work through another company', infoCross.status === 404);
+  // Efua sets her PIN and sends feedback, so we can check her work survives removal.
+  const o2Set = await api({ action: 'setup', companyId: coA, ref: o2.ref, code: addO2.body.code, pin: '905172' });
+  const o2Feedback = await insert(o2Set.body.session?.access_token, 'feedback', { company_id: coA, category: 'suggestion', description: `Iso feedback from Efua ${tag}` });
   const sRemove = await api({ action: 'remove-member', companyId: coA, userId: o2.id }, S.token);
   check('an Assistant cannot remove anyone', sRemove.status === 403, JSON.stringify(sRemove.body));
   const mRemoveCeo = await api({ action: 'remove-member', companyId: coA, userId: A.id }, M.token);
@@ -386,7 +400,10 @@ async function main() {
   const mRemove = await api({ action: 'remove-member', companyId: coA, userId: o2.id }, M.token);
   check('the Administrator removes a Team member', mRemove.status === 200 && mRemove.body.removed, JSON.stringify(mRemove.body));
   const gone = await admin(`/auth/v1/admin/users/${o2.id}`);
-  check('…their hidden PIN account is deleted', gone.status === 404, `${gone.status}`);
+  const o2Again = await api({ action: 'signin', companyId: coA, ref: o2.ref, pin: '905172' });
+  check('…their sign-in is locked for good (PIN refused, account banned, not deleted)', gone.status === 200 && Boolean(gone.data?.banned_until) && o2Again.status !== 200, `${gone.status} ${gone.data?.banned_until} ${o2Again.status}`);
+  const fbKept = await admin(`/rest/v1/feedback?select=id&description=eq.${encodeURIComponent(`Iso feedback from Efua ${tag}`)}`);
+  check('…and what they did stays: their feedback is kept', o2Set.status === 200 && o2Feedback.ok && fbKept.ok && fbKept.data.length === 1, `${o2Set.status} ${o2Feedback.status} ${JSON.stringify(fbKept.data)}`);
   const infoGone = await api({ action: 'join-info', companyId: coA, ref: o2.ref });
   const lookGone = await api({ action: 'lookup', company: `Iso Lettings A ${tag}` });
   check('…their setup link stops working and they leave the sign-in list', infoGone.status === 404 && !lookGone.body.members.some((p) => p.ref === o2.ref));

@@ -47,7 +47,7 @@ The current public demo site (the existing Vercel project, demo data in the brow
 
 In each project:
 
-1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`), each whole file, once.
+1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`, `0006_demo_closed_for_everyone_with_a_company.sql`), each whole file, once.
 2. **Make yourself a pilot admin.** Sign up once, or invite yourself under Authentication → Users, then run:
    ```sql
    insert into public.pilot_admins (user_id) select id from auth.users where email = 'you@yourdomain.com';
@@ -135,7 +135,7 @@ Don't invite testers until all five pass.
    - If the invitation email can't be sent, the approval screen shows a one-time link to pass on yourself.
 4. Two companies can't share a name (case and punctuation ignored): team members find their company by name.
 
-Only pilot admins can create a real company directly. **Pilot access** now only allows a person to open a demo company. Once someone belongs to a real company, the demo is closed to them (the database refuses it, migration 0005); the platform owner keeps it, to show FIE to prospects.
+Only pilot admins can create a real company directly. **Pilot access** now only allows a person to open a demo company. Once someone belongs to a real company, the demo is closed to them (the database refuses it, migrations 0005–0006). This includes the platform owner: someone who runs a company is treated as its CEO.
 
 **Levels inside a company** (set in Team & access, enforced by the database):
 
@@ -155,7 +155,7 @@ Nobody but a CEO can give a job role with more module access than their own. Nob
 - Easy PINs (123456, 111111…) are refused.
 - 5 wrong PINs lock the account for 15 minutes; the third lock lasts until a manager presses **Unlock** on their page.
 - **Forgotten PIN, or someone else used the link:** **New setup link** on their page. The old PIN and old link stop working, and anyone signed in as them is signed out at once, on every device.
-- **Remove** (on their page): CEOs can remove anyone but themselves; Administrators can remove Assistants and Team members. Access ends at once, a PIN member's sign-in is deleted, and what they recorded keeps their name. **Suspend** is the reversible alternative.
+- **Remove** (on their page): CEOs can remove anyone but themselves; Administrators can remove Assistants and Team members. Access ends at once and a PIN member's sign-in is locked for good. Nothing they did is changed or deleted: their records, feedback and activity entries stay, with their name on them. **Suspend** is the reversible alternative.
 - **Devices:** on their own (or company-issued) phone, FIE remembers them, so next time it's PIN only. On a device several people use, they tick **This is a shared device**: FIE then remembers nobody, and signs out when the browser is closed or after 15 minutes without use.
 - The sign-in list shows first name and last initial only (plus department if two match). It shows no emails, phone numbers or roles.
 

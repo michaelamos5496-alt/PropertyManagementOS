@@ -478,7 +478,7 @@ await step('removing someone from the company', async () => {
   await click('[data-page-action=remove]');
   await until(`document.querySelector('[data-confirm]')`, 'confirm removal');
   const warning = await ev(`[...document.querySelectorAll('.modal-layer')].map(d=>d.innerText).join(' ')`);
-  check('removing explains it is immediate and records stay', /straight away/.test(warning) && /stays/.test(warning) && /Suspend instead/.test(warning), warning.slice(0, 200));
+  check('removing explains it is immediate and records stay', /straight away/.test(warning) && /all stay/.test(warning) && /changed or deleted/.test(warning) && /Suspend instead/.test(warning), warning.slice(0, 200));
   await click('[data-confirm]');
   await until(`location.hash === '#/team' && document.querySelector('#view h1')`, 'back on the team page');
   await sleep(800);

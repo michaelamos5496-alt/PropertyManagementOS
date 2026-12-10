@@ -63,7 +63,7 @@ export default async function teamMemberPage(ctx) {
   const remove = async () => {
     const ok = await confirmDialog({
       title: `Remove ${m.name} from the company?`,
-      text: `They lose access straight away, on every device${m.signIn === 'pin' ? ', and their PIN sign-in is deleted' : ''}. Everything they recorded stays, with their name on it. To bring them back later you’d add them again. (Suspend instead if it might be temporary.)`,
+      text: `They lose access straight away, on every device${m.signIn === 'pin' ? ', and their PIN stops working for good' : ''}. Nothing they did is changed or deleted: their payments, repairs, notes, feedback and activity entries all stay, with their name on them. To bring them back later you’d add them again. (Suspend instead if it might be temporary.)`,
       confirmLabel: `Remove ${m.name.split(' ')[0]}`,
       tone: 'danger',
     });
