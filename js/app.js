@@ -27,6 +27,7 @@ import { openPropertyForm } from './components/propertyForm.js';
 import { openTenantForm, openLeaseForm } from './components/tenancyForms.js';
 import { closeActivePopover } from './components/popover.js';
 import { toast } from './components/toast.js';
+import { openCompanyForm } from './components/companyForm.js';
 import { pageSkeleton, emptyState } from './components/ui.js';
 import { icon } from './components/icons.js';
 import { installFigureFit } from './utils/fit.js';
@@ -36,6 +37,7 @@ import * as cloud from './services/cloudWorkspace.js';
 import * as cloudAuth from './components/cloudAuth.js';
 import { openFeedback } from './components/feedback.js';
 import { createSyncBanner } from './components/syncBanner.js';
+import { createDemoStrip } from './components/demoStrip.js';
 import { ROLES } from './data/team.js';
 
 const routes = [
@@ -225,8 +227,14 @@ const topbar = createTopbar($('#topbar'), {
   getSession: () => session,
   onSignOut: () => (isCloud ? cloudSignOut() : signOut()),
   onFeedback: () => openFeedback({ path: current?.path || '/' }),
-  getCloud: () => (isCloud ? { isAdmin: Boolean(cloud.context()?.isAdmin), hasDemo: (cloud.context()?.companies || []).some((c) => c.isDemo), canCreate: Boolean(cloud.context()?.canCreateCompany) } : null),
+  getCloud: () => (isCloud ? {
+    isAdmin: Boolean(cloud.context()?.isAdmin),
+    hasDemo: (cloud.context()?.companies || []).some((c) => c.isDemo),
+    hasOwnCompany: (cloud.context()?.companies || []).some((c) => !c.isDemo),
+    canCreate: Boolean(cloud.context()?.canCreateCompany),
+  } : null),
   onAddDemo: () => addDemoCompany(),
+  onCreateCompany: () => openOwnCompanyForm(),
   getNotifications: () => notifications,
 });
 
@@ -274,6 +282,10 @@ function applyOrganisation(orgId) {
   setCurrency(org?.currency);
   appEl.dataset.currency = org?.currency || 'GHS';
   return org;
+}
+
+function openOwnCompanyForm() {
+  openCompanyForm({ displayName: session?.user?.name || '', create: (input) => cloud.createCompany(input), onCreated: (id) => switchOrganisation(id) });
 }
 
 async function switchOrganisation(orgId) {
@@ -589,6 +601,13 @@ async function bootCloud() {
   cloud.installErrorReporting();
   cloud.logEvent('sign_in');
   createSyncBanner(document.body, cloud);
+  createDemoStrip(view, {
+    company: cloud.currentCompany(),
+    companies: cloud.context()?.companies || [],
+    canCreate: Boolean(cloud.context()?.canCreateCompany),
+    onCreate: () => openOwnCompanyForm(),
+    onSwitch: (id) => switchOrganisation(id),
+  });
 
   session = await repo.getSession(user.email);
   if (session.user?.email !== user.email) {

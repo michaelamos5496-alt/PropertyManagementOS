@@ -263,14 +263,22 @@ declare
   v_uid uuid := auth.uid();
   v_email text := public.my_email();
   v_id uuid;
+  v_limit integer;
+  v_hint text;
 begin
   if v_uid is null then raise exception 'not_signed_in'; end if;
   if not (public.is_pilot_admin() or exists (select 1 from pilot_access a where a.email = v_email and a.status = 'active')) then
     raise exception 'not_on_pilot' using hint = 'Ask the FIE team to add your email to the pilot.';
   end if;
-  if (select count(*) from companies where created_by = v_uid and is_demo = coalesce(p_is_demo, false))
-     >= case when p_is_demo then 1 else 2 end then
-    raise exception 'company_limit' using hint = case when p_is_demo then 'You already have a demo company.' else 'You can create up to two companies during the pilot.' end;
+  -- (No CASE inside the IF: PL/pgSQL ends an IF condition at the first THEN.)
+  v_limit := 2;
+  v_hint := 'You can create up to two companies during the pilot.';
+  if coalesce(p_is_demo, false) then
+    v_limit := 1;
+    v_hint := 'You already have a demo company.';
+  end if;
+  if (select count(*) from companies where created_by = v_uid and is_demo = coalesce(p_is_demo, false)) >= v_limit then
+    raise exception 'company_limit' using hint = v_hint;
   end if;
   insert into companies (name, city, currency, is_demo, created_by)
   values (btrim(p_name), nullif(btrim(coalesce(p_city, '')), ''), coalesce(p_currency, 'GHS'), coalesce(p_is_demo, false), v_uid)

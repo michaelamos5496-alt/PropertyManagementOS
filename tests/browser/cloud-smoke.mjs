@@ -363,6 +363,42 @@ await step('password recovery', async () => {
   check('the new password is saved and the person is signed in', state.users[0].password === 'New-password-2026');
 });
 
+await step('demo first, then set up my own company', async () => {
+  state.users.push({ id: '00000000-0000-4000-8000-000000000002', email: 'kofi@example.com', password: 'Kofi-password-1' });
+  state.access.add('kofi@example.com');
+  await ev(`localStorage.clear(); sessionStorage.clear(); window.__stale = true`);
+  await send('Page.navigate', { url: BASE });
+  await until(`!window.__stale && document.querySelector('.signin form [name=password]')`, 'sign-in for second user', 15000);
+  await type('[name=email]', 'kofi@example.com'); await type('[name=password]', 'Kofi-password-1');
+  await click('.signin__submit');
+  await until(`document.querySelector('[data-demo]')`, 'onboarding with demo button');
+  check('the welcome screen says the company can be set up later', /from the menu under your name/.test(await text('.signin')));
+  await type('[name=displayName]', 'Kofi Boateng');
+  await click('[data-demo]');
+  await until(`window.__fieBooted && document.querySelector('#view h1') && /Sankofa/.test(document.documentElement.innerText)`, 'demo company open', 25000);
+  await sleep(500);
+  await menuItem('create-company');
+  await until(`document.querySelector('#company-form')`, 'company form');
+  await shot('11-set-up-company');
+  await click('[form=company-form][type=submit]');
+  await until(`document.querySelector('#company-form [aria-invalid=true]') || /company’s name/.test(document.querySelector('.modal-layer')?.innerText || '')`, 'validation');
+  check('the company form explains a missing name', true);
+  await type('#company-form [name=name]', 'Boateng Estates');
+  await type('#company-form [name=city]', 'Kumasi');
+  await ev(`window.__stale = true`);
+  await click('[form=company-form][type=submit]');
+  await until(`!window.__stale && window.__fieBooted && document.querySelector('#view h1')`, 'own company open', 25000);
+  await sleep(800);
+  const own = state.companies.find((c) => c.name === 'Boateng Estates');
+  const open = await ev(`(async()=>{const d=(await import('/js/services/demoDatabase.js')).db; return {org:d.organisations[0]?.name, props:d.properties.length}})()`);
+  check('my own company is created and opened, empty, separate from the demo', own && !own.is_demo && open.org === 'Boateng Estates' && open.props === 0, JSON.stringify(open));
+  await menuItem('shortcuts'); // menu opens; close it again
+  await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 1`);
+  await sleep(300);
+  await click('[data-action=profile]'); await sleep(500);
+  check('“Set up your company” is gone once I have one; both companies are listed', !(await ev(`!!document.querySelector('[data-profile-action=create-company]')`)) && /Boateng Estates/.test(await text('.popover')) && /Sankofa/.test(await text('.popover')));
+});
+
 const serious = errors.filter((e) => !/workspace_conflict|Failed to load resource|status of 4\d\d/.test(e));
 check('no unexpected console errors', serious.length === 0, serious.slice(0, 5).join(' | '));
 console.log(`\n${results.filter(Boolean).length}/${results.length} cloud UI checks passed · screenshots: ${SHOTS}`);

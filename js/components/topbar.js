@@ -14,7 +14,7 @@ import { toast } from './toast.js';
 
 const NOTIFICATION_ICONS = { danger: 'alert', warning: 'wrench', info: 'calendar', success: 'checkCircle' };
 
-export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation, getSession, getNotifications, onSignOut, onFeedback, getCloud, onAddDemo }) {
+export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation, getSession, getNotifications, onSignOut, onFeedback, getCloud, onAddDemo, onCreateCompany }) {
   let breadcrumbs = [];
   let actions = [];
 
@@ -159,6 +159,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
         ${session.user.id ? html`<a class="menu-item" href="#/team/${session.user.id}">${icon('shield', 17)} My role &amp; access</a>` : ''}
         <a class="menu-item" href="#/settings">${icon('settings', 17)} Settings</a>
         ${onFeedback ? html`<button class="menu-item" type="button" data-profile-action="feedback">${icon('message', 17)} Send feedback</button>` : ''}
+        ${cloudInfo?.canCreate && !cloudInfo.hasOwnCompany ? html`<button class="menu-item" type="button" data-profile-action="create-company">${icon('building', 17)} Set up your company</button>` : ''}
         ${cloudInfo?.canCreate && !cloudInfo.hasDemo ? html`<button class="menu-item" type="button" data-profile-action="add-demo">${icon('plus', 17)} Add a demo company to explore</button>` : ''}
         ${cloudInfo?.isAdmin ? html`<a class="menu-item" href="#/pilot-admin">${icon('shield', 17)} Pilot administration</a>` : ''}
         <button class="menu-item" type="button" data-profile-action="shortcuts">${icon('help', 17)} Keyboard shortcuts</button>
@@ -187,6 +188,10 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
           if (action?.dataset.profileAction === 'feedback') {
             api.close({ restoreFocus: false });
             onFeedback?.();
+          }
+          if (action?.dataset.profileAction === 'create-company') {
+            api.close({ restoreFocus: false });
+            onCreateCompany?.();
           }
           if (action?.dataset.profileAction === 'add-demo') {
             api.close({ restoreFocus: false });

@@ -1203,3 +1203,13 @@ textarea.input { height: auto; min-height: 88px; padding: var(--space-3); resize
   .get-started__step { flex-wrap: wrap; }
   .get-started__step .btn { margin-left: 38px; }
 }
+
+/* Demo strip: shown under the top bar while exploring a demo company. */
+.demo-strip { position: relative; z-index: var(--z-content); display: flex; align-items: center; gap: 12px; max-width: var(--content-max); margin: var(--space-3) auto 0; width: calc(100% - 2 * var(--content-pad)); padding: 10px 12px 10px 14px; border-radius: var(--radius-lg, 14px); background: var(--color-surface, #fff); border: 1px solid var(--color-line, rgba(0,0,0,.08)); box-shadow: 0 8px 24px rgba(0,0,0,.10); font-size: 14px; color: var(--color-ink, #1d2420); }
+.demo-strip__icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: color-mix(in srgb, #C9A27A 22%, transparent); color: #8C6440; }
+.demo-strip__text { flex: 1; min-width: 0; }
+.demo-strip .btn { flex: none; }
+@media (max-width: 640px) {
+  .demo-strip { flex-wrap: wrap; }
+  .demo-strip .btn { margin-left: 42px; }
+}

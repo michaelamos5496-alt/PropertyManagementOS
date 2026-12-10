@@ -246,7 +246,7 @@ export function onboarding({ email, canCreate, create, onSignOut }) {
         <button class="btn btn--primary signin__submit" type="submit">Create my workspace</button>
         <div class="signin__divider"><span>or</span></div>
         <button class="btn btn--secondary signin__submit" type="button" data-demo>Explore a demo company first</button>
-        <p class="meta">The demo company (“Sankofa Homes”) is fictional sample data in Ghana cedis. It is kept separate from your own records, and you can reset it at any time.</p>
+        <p class="meta">The demo company (“Sankofa Homes”) is fictional sample data in Ghana cedis. It is kept separate from your own records, and you can reset it at any time. Set up your own company whenever you’re ready, from the menu under your name.</p>
         <button class="signin__link" type="button" data-signout>Sign out</button>
       </form>`);
     const form = r.querySelector('form');

@@ -10,7 +10,8 @@
     "check": "node --check js/app.js && for f in $(find js scripts tests -name '*.js' -o -name '*.mjs'); do node --check \"$f\" || exit 1; done && echo 'Syntax OK'",
     "build": "node scripts/build.mjs",
     "test": "node tests/run.mjs",
-    "test:cloud": "node tests/cloud/isolation.mjs"
+    "test:cloud": "node tests/cloud/isolation.mjs",
+    "setup-admin": "node scripts/setup-admin.mjs"
   },
   "engines": {
     "node": ">=18"
