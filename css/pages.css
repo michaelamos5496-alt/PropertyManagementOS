@@ -435,7 +435,11 @@ a.kpi:hover { background: rgba(255, 255, 255, 0.1); }
 .briefing-kpi__label { font-size: var(--text-xs); color: var(--color-ink-3); font-weight: 500; }
 .briefing-kpi__value { font-size: min(2rem, 18.5cqi); line-height: 1.1; white-space: nowrap; }
 .briefing-kpi__note { font-size: var(--text-xs); color: var(--color-ink-3); }
-.briefing-kpi .meter { margin-top: 2px; }
+.briefing-kpi__top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.briefing-kpi__text { display: flex; flex-direction: column; gap: 6px; min-width: 0; container-type: inline-size; flex: 1; }
+.briefing-kpi--ring .briefing-kpi__value { font-size: min(2rem, 22cqi); }
+.briefing-kpi .ring { margin-top: 2px; }
+.outstanding-card__stack { margin: var(--space-3) 0 var(--space-2); }
 .kpi-compare-row { margin-top: auto; padding-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .kpi-compare {
   display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;

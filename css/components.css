@@ -1229,3 +1229,42 @@ textarea.input { height: auto; min-height: 88px; padding: var(--space-3); resize
 .setup-steps { margin: 0 0 var(--space-3); padding-left: 1.2em; display: grid; gap: 6px; }
 .role-cards--levels { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .form-section[hidden], [data-role-section][hidden] { display: none; }
+
+/* ---- Ring gauge ------------------------------------------------------------------ */
+.ring { position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size); height: var(--size); }
+.ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ring__track { fill: none; stroke: var(--color-line-strong); }
+.ring__value { fill: none; stroke: var(--ring-color, var(--color-accent)); stroke-linecap: round; stroke-dasharray: calc(var(--p) * 100) 100; }
+.ring__label { position: relative; font-size: calc(var(--size) * 0.24); font-weight: var(--weight-semibold); letter-spacing: -0.02em; }
+.ring--success { --ring-color: var(--color-success); }
+.ring--warning { --ring-color: #C48C34; }
+.ring--danger { --ring-color: var(--color-danger); }
+.ring--info { --ring-color: var(--color-info); }
+
+/* ---- Stacked bar ----------------------------------------------------------------- */
+.stack-bar { display: grid; gap: var(--space-3); }
+.stack-bar__track { display: flex; gap: 3px; height: 12px; border-radius: var(--radius-pill); background: var(--color-surface-sunken, var(--color-neutral-soft)); overflow: hidden; }
+.stack-bar__part { width: var(--w); min-width: 4px; background: var(--c); border-radius: 3px; outline-offset: 2px; }
+.stack-bar__part:first-child { border-radius: var(--radius-pill) 3px 3px var(--radius-pill); }
+.stack-bar__part:last-child { border-radius: 3px var(--radius-pill) var(--radius-pill) 3px; }
+.stack-bar__part:only-child { border-radius: var(--radius-pill); }
+.stack-bar__legend strong { font-weight: var(--weight-semibold); color: var(--color-ink); }
+
+/* ---- Trend line ------------------------------------------------------------------ */
+.trend__plot { position: relative; height: var(--plot-h, 110px); }
+.trend__plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.trend__line { fill: none; stroke: var(--color-accent); stroke-width: 2.2px; stroke-linejoin: round; stroke-linecap: round; }
+.trend__area { fill: var(--color-accent-soft); }
+.trend__dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 4px var(--color-accent-soft); }
+.trend__hits { position: absolute; inset: 0; display: flex; }
+.trend__hit { flex: 1; outline-offset: -2px; }
+.trend__hit:hover, .trend__hit:focus-visible { background: linear-gradient(transparent, var(--color-accent-softer)); }
+
+/* ---- Bar list -------------------------------------------------------------------- */
+.bar-list { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.bar-list__row { display: grid; grid-template-columns: 1fr auto; gap: 4px var(--space-3); font-size: var(--text-sm); }
+.bar-list__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-list__value { font-weight: var(--weight-semibold); }
+.bar-list__track { grid-column: 1 / -1; height: 6px; border-radius: var(--radius-pill); background: var(--color-surface-sunken, var(--color-neutral-soft)); overflow: hidden; }
+.bar-list__fill { display: block; height: 100%; width: var(--w); border-radius: inherit; background: var(--bar-color, var(--color-accent)); }
+.bar-list--info { --bar-color: var(--color-info); }

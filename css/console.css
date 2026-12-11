@@ -96,3 +96,9 @@ html[data-console] .demo-strip { display: none !important; }
 }
 
 .admin-main [hidden] { display: none !important; }
+
+/* Dashboard charts and KPI rings */
+.admin-kpi__top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
+.admin-kpi__text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.admin-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-4); margin: var(--space-4) 0; }
+.admin-charts .card { display: flex; flex-direction: column; gap: var(--space-3); }

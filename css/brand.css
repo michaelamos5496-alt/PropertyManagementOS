@@ -1,20 +1,24 @@
-/* FIE logo (js/components/brand.js). Original colours on light surfaces;
-   on dark ones the mark sits on a white tile and the wordmark turns white. */
+/* FIE logo (js/components/brand.js). Full colour on light surfaces; the
+   black-and-white version on dark ones (white, the window a cut-out). */
 .fie-logo { display: block; width: auto; overflow: visible; }
 .brand-name .fie-logo, .console__mark .fie-logo, .splash__name .fie-logo { height: 100%; }
+.fie-logo path { transition: fill 0.2s; }
 .fie-logo__green { fill: #02301C; }
 .fie-logo__ink { fill: #161E21; }
 .fie-logo__gold { fill: #CF9927; }
 .fie-logo__word { fill: #161E21; }
-.fie-logo__tile { fill: #fff; display: none; }
 
-.fie-logo--on-dark .fie-logo__tile,
-[data-theme="dark"] .fie-logo__tile { display: inline; }
+.fie-logo--black .fie-logo__green,
+.fie-logo--black .fie-logo__ink,
+.fie-logo--black .fie-logo__word { fill: #161E21; }
+
+.fie-logo--on-dark .fie-logo__green,
+.fie-logo--on-dark .fie-logo__ink,
 .fie-logo--on-dark .fie-logo__word,
-[data-theme="dark"] .fie-logo__word { fill: #fff; }
+[data-theme="dark"] .fie-logo:not(.fie-logo--black) .fie-logo__green,
+[data-theme="dark"] .fie-logo:not(.fie-logo--black) .fie-logo__ink,
+[data-theme="dark"] .fie-logo:not(.fie-logo--black) .fie-logo__word { fill: #fff; }
 
-/* With the tile showing, the wordmark steps right to keep its gap. */
-.fie-logo__wordset { transition: transform 0.2s; }
-.fie-logo--on-dark .fie-logo__wordset,
-[data-theme="dark"] .fie-logo__wordset { transform: translateX(44px); }
-[data-theme="dark"] .brand-name { margin-left: 0; }
+.fie-logo--black .fie-logo__gold,
+.fie-logo--on-dark .fie-logo__gold,
+[data-theme="dark"] .fie-logo__gold { fill: transparent; }

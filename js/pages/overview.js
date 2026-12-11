@@ -13,7 +13,7 @@ import { money, moneyCompact, number, percent, dateShort, timeAgo, monthShort, p
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, cardHead, expandLink, emptyState, meter, priorityTag, statusBadge, MAINTENANCE_STATUS, ACTIVITY_ICONS } from '../components/ui.js';
-import { tickChart, dotMatrix, ruler, bindTooltips } from '../components/charts.js';
+import { tickChart, dotMatrix, ruler, ring, stackBar, bindTooltips } from '../components/charts.js';
 import { propertyCard, addPropertyCard } from '../components/propertyCard.js';
 
 const PERIODS = [
@@ -129,15 +129,22 @@ function compareChip(k) {
     </span>`;
 }
 
-function kpiCard(k) {
+const KPI_RING_TONE = (k) => (k.value == null ? 'accent' : k.value >= 0.9 ? 'success' : k.value >= 0.7 ? 'accent' : k.value >= 0.5 ? 'warning' : 'danger');
+
+function kpiCard(k, i) {
   const value = k.kind === 'percent' ? (k.value == null ? '—' : percent(k.value, 0))
     : k.kind === 'money' ? money(k.value, { whole: true }) : number(k.value);
+  const gauge = k.kind === 'percent' && k.value != null;
   return html`
-    <a class="card briefing-kpi" href="${k.href}">
-      <span class="briefing-kpi__label">${k.label}</span>
-      <span class="briefing-kpi__value figure num">${value}</span>
+    <a class="card briefing-kpi ${gauge ? 'briefing-kpi--ring' : ''}" href="${k.href}" style="--i:${i}">
+      <span class="briefing-kpi__top">
+        <span class="briefing-kpi__text">
+          <span class="briefing-kpi__label">${k.label}</span>
+          <span class="briefing-kpi__value figure num">${value}</span>
+        </span>
+        ${gauge ? ring(Math.min(1, k.value), { size: 52, stroke: 6, tone: KPI_RING_TONE(k), center: false, label: `${k.label}: ${percent(k.value, 0)}` }) : ''}
+      </span>
       <span class="briefing-kpi__note">${k.moneyA != null ? html`<span class="num">${money(k.moneyA, { whole: true })}</span> of <span class="num">${money(k.moneyB, { whole: true })}</span> due so far` : k.note}</span>
-      ${k.id === 'collection' && k.value != null ? meter(Math.min(1, k.value), { label: 'Share of this month’s rent collected' }) : ''}
       ${compareChip(k)}
     </a>`;
 }
@@ -239,7 +246,7 @@ export default async function overviewPage(ctx) {
     <section class="briefing" aria-label="Today">
       ${attentionCard(briefing.attention, { scoped, properties: briefing.scope.properties })}
       <div class="briefing-kpis" data-swipe="tiles" data-swipe-label="Key figures">
-        ${briefing.kpis.slice(0, 4).map(kpiCard)}
+        ${briefing.kpis.slice(0, 4).map((k, i) => kpiCard(k, i))}
       </div>
     </section>
 
@@ -274,6 +281,12 @@ export default async function overviewPage(ctx) {
         <div class="outstanding-card__ruler" data-tip="Outstanding rent\n${money(summary.outstanding)}">
           ${ruler(summary.outstanding, rulerMax, { label: `Outstanding ${money(summary.outstanding)} against a monthly rent roll of ${money(summary.monthlyRentRoll)}` })}
         </div>
+        <div class="outstanding-card__stack">${stackBar([
+          { label: '0–30 days', value: summary.aging.current, color: 'var(--color-info)' },
+          { label: '31–60 days', value: summary.aging.d30, color: '#C48C34' },
+          { label: '61–90 days', value: summary.aging.d60, color: 'var(--color-danger)' },
+          { label: '90+ days', value: summary.aging.d90, color: '#7A2E22' },
+        ], { label: 'Outstanding rent by age', format: (v) => money(v, { whole: true }), legend: false })}</div>
         <div class="aging">
           <div><div class="aging__label"><span class="legend__swatch" style="--swatch:var(--color-info)"></span>0–30 days</div><div class="aging__value figure num">${moneyCompact(summary.aging.current)}</div></div>
           <div><div class="aging__label"><span class="legend__swatch" style="--swatch:#C48C34"></span>31–60 days</div><div class="aging__value figure num">${moneyCompact(summary.aging.d30)}</div></div>

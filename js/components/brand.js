@@ -5,10 +5,11 @@
  *   brandLogo()  the mark and the FIE wordmark together
  *   brandMark()  the mark alone (collapsed sidebar, small spaces)
  *
- * Colours: ink #161E21, green #02301C, gold #CF9927. On dark surfaces
- * (dark mode, the green hero, the splash) the mark sits on a white tile
- * and the wordmark turns white, so the original colours are never lost:
- * add the class "fie-logo--on-dark" or rely on dark mode (css/brand.css).
+ * Colours: ink #161E21, green #02301C, gold #CF9927. Black-and-white
+ * versions: on dark surfaces (dark mode, the green hero, the splash, the
+ * console bar) the whole logo turns white, with the window left as a
+ * cut-out; "fie-logo--black" gives the all-black version (css/brand.css).
+ * Files: assets/brand/fie-logo{,-black,-white}.svg and fie-mark{…}.svg.
  */
 
 import { raw } from '../utils/dom.js';
@@ -18,19 +19,16 @@ const INK_MARK = 'M301.0 514.2L301.0 414.2L307.8 410.5C322.0 402.6 388.4 366.2 4
 const GOLD = 'M385.0 530.6L385.0 517.3L393.8 513.3C398.6 511.1 403.5 509.0 404.8 508.6L407.0 507.9L407.0 521.3L407.0 534.7L396.6 539.3C390.9 541.9 385.9 544.0 385.6 544.0C385.3 544.0 385.0 538.0 385.0 530.6ZM413.2 518.3L413.5 504.6L424.0 499.8C429.8 497.2 434.9 495.1 435.3 495.1C435.7 495.0 435.9 501.1 435.8 508.7L435.5 522.3L424.5 527.2C418.5 529.8 413.4 532.0 413.3 532.0C413.1 532.0 413.1 525.8 413.2 518.3ZM385.0 496.6L385.0 483.3L395.1 478.7C400.6 476.1 405.6 474.0 406.1 474.0C406.7 474.0 406.9 479.4 406.8 487.0L406.5 500.0L395.8 504.9L385.0 509.8L385.0 496.6ZM413.2 483.9L413.5 470.6L424.0 465.4C429.8 462.5 434.8 460.1 435.2 460.1C435.7 460.0 436.0 466.2 436.0 473.8L436.0 487.5L426.1 491.7C420.7 494.1 415.5 496.3 414.6 496.6C413.1 497.2 413.0 495.9 413.2 483.9Z';
 const WORD = 'M1308.0 600.9C1297.0 599.7 1282.1 594.5 1273.6 589.0C1257.4 578.4 1247.8 565.0 1242.9 546.1L1241.0 538.7L1241.0 474.8C1241.0 419.3 1241.2 409.9 1242.6 403.7C1249.1 375.2 1273.8 351.5 1303.8 345.0L1312.5 343.1L1401.5 343.0C1450.5 342.9 1492.4 342.8 1494.7 342.9L1499.0 343.0L1498.9 372.5L1498.8 402.0L1409.6 402.0L1320.5 402.0L1316.3 403.9C1313.3 405.3 1311.5 407.0 1310.0 409.9L1307.9 414.0L1308.2 428.8L1308.5 443.5L1396.8 443.8L1485.0 444.0L1484.8 471.3L1484.5 498.5L1396.5 499.0L1308.5 499.5L1308.2 514.5C1307.9 532.2 1308.8 535.1 1316.0 538.8L1320.4 541.0L1410.2 541.0L1500.0 541.0L1500.0 570.9L1500.0 600.8L1497.2 601.3C1492.4 602.2 1315.8 601.8 1308.0 600.9ZM827.3 501.2L827.6 401.5L829.4 395.5C830.4 392.2 833.0 385.7 835.2 381.0C838.5 374.0 840.8 371.0 847.9 364.0C857.6 354.3 866.1 349.3 878.7 345.8L886.5 343.6L989.5 343.6L1092.5 343.6L1092.8 372.2L1093.0 400.8L1086.8 401.4C1083.3 401.7 1040.0 402.2 990.5 402.5L900.5 403.1L897.1 404.8C891.0 407.8 890.0 411.2 890.0 429.8L890.0 446.2L983.5 445.9C1065.9 445.5 1077.2 445.7 1078.0 447.0C1078.6 447.9 1078.9 460.1 1078.7 477.0L1078.5 505.5L985.8 506.1C934.8 506.5 892.3 507.0 891.5 507.4C890.2 507.9 890.0 513.8 890.0 554.5L890.0 601.0L858.5 601.0L826.9 601.0L827.3 501.2ZM1131.0 472.6L1131.0 344.1L1151.8 343.8C1163.2 343.6 1178.9 343.6 1186.8 343.8L1201.0 344.1L1201.0 472.6L1201.0 601.0L1166.0 601.0L1131.0 601.0L1131.0 472.6Z';
 
-/* Tile behind the mark on dark surfaces (hidden on light ones). */
-const TILE = '<rect class="fie-logo__tile" x="220" y="196" width="600" height="492" rx="100"/>';
-const MARK = `${TILE}<path class="fie-logo__green" d="${GREEN}"/><path class="fie-logo__ink" d="${INK_MARK}"/><path class="fie-logo__gold" d="${GOLD}"/>`;
+const MARK = `<path class="fie-logo__green" d="${GREEN}"/><path class="fie-logo__ink" d="${INK_MARK}"/><path class="fie-logo__gold" d="${GOLD}"/>`;
 
 const svg = (cls, viewBox, body, label) => label
   ? `<svg class="fie-logo ${cls}" viewBox="${viewBox}" role="img" aria-label="${label}">${body}</svg>`
   : `<svg class="fie-logo ${cls}" viewBox="${viewBox}" aria-hidden="true" focusable="false">${body}</svg>`;
 
 const WORD_PATH = `<path class="fie-logo__word" d="${WORD}"/>`;
-const WORD_SHIFTED = `<g class="fie-logo__wordset">${WORD_PATH}</g>`;
 
 /** Plain SVG strings. Pass label for a labelled image; omit it when text beside it already says "FIE". */
-export const brandLogoSvg = ({ className = '', label = 'FIE' } = {}) => svg(className, '206 182 1350 520', MARK + WORD_SHIFTED, label);
+export const brandLogoSvg = ({ className = '', label = 'FIE' } = {}) => svg(className, '206 182 1310 520', MARK + WORD_PATH, label);
 export const brandMarkSvg = ({ className = '', label = '' } = {}) => svg(`fie-logo--mark ${className}`, '206 182 628 520', MARK, label);
 export const brandWordSvg = ({ className = '', label = '' } = {}) => svg(`fie-logo--word ${className}`, '814 182 702 520', WORD_PATH, label);
 

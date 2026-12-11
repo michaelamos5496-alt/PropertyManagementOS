@@ -3,6 +3,10 @@
  *   tickChart  — thin-bar series with hover tooltips (single series, no legend)
  *   dotMatrix  — composition: one dot per unit, filled = occupied
  *   ruler      — vertical gauge with a single marker
+ *   ring       — a share of a whole (0–1) as a circular gauge
+ *   stackBar   — parts of a whole side by side in one bar, with a legend
+ *   trend      — a line with a soft area under it (activity over days)
+ *   barList    — labelled horizontal bars, largest first
  *
  * Charts are plain HTML/CSS (no canvas, no dependencies). Each chart also
  * renders an accessible text alternative.
@@ -126,4 +130,91 @@ export function ruler(value, max, { ticks = 24, label = '' } = {}) {
       ${Array.from({ length: ticks + 1 }, (_, i) => html`<span class="ruler__tick ${i % 6 === 0 ? 'ruler__tick--major' : ''}"></span>`)}
       <span class="ruler__marker" style="--pos:${pos.toFixed(1)}%"></span>
     </div>`;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Ring gauge                                                              */
+/* ---------------------------------------------------------------------- */
+
+const pct0 = (v) => `${Math.round(v * 100)}%`;
+
+/** A share of a whole. value 0–1 (null shows an empty ring). tone: accent | success | warning | danger | info. */
+export function ring(value, { size = 56, stroke = 7, tone = 'accent', label = '', center = true } = {}) {
+  const v = value == null || Number.isNaN(value) ? 0 : Math.max(0, Math.min(1, value));
+  const r = (size - stroke) / 2;
+  const c = size / 2;
+  return html`
+    <span class="ring ring--${tone}" role="img" aria-label="${label || pct0(v)}" style="--size:${size}px;--p:${v.toFixed(4)}">
+      <svg viewBox="0 0 ${size} ${size}" aria-hidden="true">
+        <circle class="ring__track" cx="${c}" cy="${c}" r="${r}" stroke-width="${stroke}"/>
+        <circle class="ring__value" cx="${c}" cy="${c}" r="${r}" stroke-width="${stroke}" pathLength="100" transform="rotate(-90 ${c} ${c})"/>
+      </svg>
+      ${center ? html`<span class="ring__label num">${value == null ? '–' : pct0(v)}</span>` : ''}
+    </span>`;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Stacked bar                                                             */
+/* ---------------------------------------------------------------------- */
+
+/** parts: [{ label, value, color, tip }] — one bar split by share, then a legend. */
+export function stackBar(parts, { label = 'Breakdown', format = (v) => v, legend = true } = {}) {
+  const total = parts.reduce((s, p) => s + Math.max(0, p.value), 0);
+  return html`
+    <div class="stack-bar">
+      <div class="stack-bar__track" role="img" aria-label="${label}: ${parts.map((p) => `${p.label} ${format(p.value)}`).join(', ')}">
+        ${total ? parts.filter((p) => p.value > 0).map((p, i) => html`<span class="stack-bar__part" tabindex="0" style="--w:${((p.value / total) * 100).toFixed(2)}%;--c:${p.color};--i:${i}" data-tip="${p.tip || `${p.label}\n${format(p.value)} · ${pct0(p.value / total)}`}"></span>`) : ''}
+      </div>
+      ${legend ? html`<div class="legend stack-bar__legend">${parts.map((p) => html`<span class="legend__item"><span class="legend__swatch" style="--swatch:${p.color}"></span>${p.label} <strong class="num">${format(p.value)}</strong></span>`)}</div>` : ''}
+    </div>`;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Trend line                                                              */
+/* ---------------------------------------------------------------------- */
+
+/** points: [{ label, value, tooltip }] in order. A line with a soft area under it. */
+export function trend(points, { height = 110, ariaLabel = 'Trend', axisLabels } = {}) {
+  const W = 300;
+  const H = 100;
+  const max = Math.max(...points.map((p) => p.value), 1);
+  const step = points.length > 1 ? W / (points.length - 1) : W;
+  const xy = points.map((p, i) => [i * step, H - 6 - (p.value / max) * (H - 14)]);
+  const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
+  const area = `${line} L${W} ${H} L0 ${H} Z`;
+  const axis = axisLabels || [points[0]?.label, points[points.length - 1]?.label];
+  const last = xy[xy.length - 1] || [0, H];
+  return html`
+    <figure class="trend" style="--plot-h:${height}px">
+      <div class="trend__plot">
+        <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+          <path class="trend__area" d="${area}"/>
+          <path class="trend__line" d="${line}" pathLength="1" vector-effect="non-scaling-stroke"/>
+        </svg>
+        <span class="trend__dot" style="left:${((last[0] / W) * 100).toFixed(2)}%;top:${((last[1] / H) * 100).toFixed(2)}%"></span>
+        <div class="trend__hits" role="list" aria-label="${ariaLabel}">
+          ${points.map((p) => html`<span class="trend__hit" role="listitem" tabindex="0" data-tip="${p.tooltip || `${p.label}: ${p.value}`}" aria-label="${p.tooltip || `${p.label}: ${p.value}`}"></span>`)}
+        </div>
+      </div>
+      <figcaption class="tick-chart__axis"><span>${axis[0]}</span><span>${axis[1]}</span></figcaption>
+    </figure>`;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Bar list                                                                */
+/* ---------------------------------------------------------------------- */
+
+/** items: [{ label, value, sub, tip }] — horizontal bars against the largest. */
+export function barList(items, { format = (v) => v, max: forcedMax, limit = 6, tone = 'accent' } = {}) {
+  const shown = items.slice().sort((a, b) => b.value - a.value).slice(0, limit);
+  const max = forcedMax || Math.max(...shown.map((i) => i.value), 1);
+  return html`
+    <ul class="bar-list bar-list--${tone}">
+      ${shown.map((it, i) => html`
+        <li class="bar-list__row" data-tip="${it.tip || `${it.label}\n${format(it.value)}`}" tabindex="0">
+          <span class="bar-list__label">${it.label}${it.sub ? html`<span class="meta"> · ${it.sub}</span>` : ''}</span>
+          <span class="bar-list__value num">${format(it.value)}</span>
+          <span class="bar-list__track"><span class="bar-list__fill" style="--w:${((it.value / max) * 100).toFixed(1)}%;--i:${i}"></span></span>
+        </li>`)}
+    </ul>`;
 }

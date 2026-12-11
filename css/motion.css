@@ -46,8 +46,40 @@
   animation-delay: 200ms;
 }
 
+/* Ring gauges, stacked bars, trend lines and bar lists (overview and the
+   FIE Console dashboard; the console sets .is-entering on its main area). */
+:is(#view, .admin-main).is-entering .ring__value {
+  animation: fie-ring 1100ms var(--ease-out) both;
+  animation-delay: calc(180ms + var(--i, 0) * 90ms);
+}
+:is(#view, .admin-main).is-entering .ring__label { animation: fie-fade 500ms ease 420ms both; }
+:is(#view, .admin-main).is-entering .stack-bar__part {
+  transform-origin: 0 50%;
+  animation: fie-grow-x 760ms var(--ease-out) both;
+  animation-delay: calc(200ms + var(--i, 0) * 120ms);
+}
+:is(#view, .admin-main).is-entering .trend__plot svg { animation: fie-reveal 1300ms var(--ease-out) 160ms both; }
+:is(#view, .admin-main).is-entering .trend__dot { animation: fie-dot 420ms var(--ease-out) 1300ms both; }
+:is(#view, .admin-main).is-entering .bar-list__fill {
+  transform-origin: 0 50%;
+  animation: fie-grow-x 860ms var(--ease-out) both;
+  animation-delay: calc(160ms + var(--i, 0) * 80ms);
+}
+.admin-main.is-entering .admin-kpi { animation: fie-card-in 520ms var(--ease-out) both; }
+.admin-main.is-entering .admin-kpi:nth-child(2) { animation-delay: 50ms; }
+.admin-main.is-entering .admin-kpi:nth-child(3) { animation-delay: 100ms; }
+.admin-main.is-entering .admin-kpi:nth-child(4) { animation-delay: 150ms; }
+.admin-main.is-entering .admin-kpi:nth-child(5) { animation-delay: 200ms; }
+.admin-main.is-entering .admin-kpi:nth-child(6) { animation-delay: 250ms; }
+
+@keyframes fie-ring { from { stroke-dasharray: 0 100; } }
+@keyframes fie-reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes fie-card-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
 /* Hold everything until the splash has gone. */
 body:has(#splash:not(.is-leaving)) #view * { animation-play-state: paused !important; }
+/* While it closes, the page's sections arrive; their charts start once it has gone. */
+body:has(#splash.is-leaving) #view > * * { animation-play-state: paused !important; }
 
 @keyframes fie-grow-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 @keyframes fie-grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
@@ -70,24 +102,54 @@ body:has(#splash:not(.is-leaving)) #view * { animation-play-state: paused !impor
   opacity: 0;
 }
 .splash__mark { animation: fie-splash-pop 700ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
-.splash__mark .fie-logo__gold { animation: fie-splash-fade 500ms ease 520ms both; }
 
 .splash__name { animation: fie-splash-rise 600ms var(--ease-out, ease) 380ms both; }
 .splash__tagline { animation: fie-splash-rise 600ms var(--ease-out, ease) 500ms both; }
 .splash__bar { animation: fie-splash-fade 500ms ease 700ms both; }
 
-.splash.is-leaving .splash__inner {
-  transform: scale(1.04);
-  opacity: 0;
-  transition: transform 400ms var(--ease-out, ease), opacity 300ms ease;
+/* Leaving: the splash closes like an iris onto the logo, which settles
+   back, while the app arrives underneath (html.is-revealing, set by
+   hideSplash in js/components/signIn.js). */
+.splash.is-leaving {
+  opacity: 1;
+  visibility: visible;
+  transition: none;
+  pointer-events: none;
+  animation: fie-splash-iris 760ms cubic-bezier(0.65, 0, 0.25, 1) both;
 }
+.splash.is-leaving .splash__inner {
+  transform: scale(0.82);
+  opacity: 0;
+  transition: transform 640ms cubic-bezier(0.65, 0, 0.25, 1), opacity 420ms ease 220ms;
+}
+.splash.is-leaving .splash__bar { opacity: 0; transition: opacity 160ms; }
+
+html.is-revealing .sidebar { animation: fie-arrive-x 820ms var(--ease-out) 160ms both; }
+html.is-revealing .topbar { animation: fie-arrive-y 760ms var(--ease-out) 240ms both; --arrive-y: -14px; }
+html.is-revealing .hero-canvas { animation: fie-fade 1000ms ease 80ms both; }
+html.is-revealing #view > * { animation: fie-arrive-y 760ms var(--ease-out) both; animation-delay: 300ms; }
+html.is-revealing #view > :nth-child(2) { animation-delay: 380ms; }
+html.is-revealing #view > :nth-child(3) { animation-delay: 460ms; }
+html.is-revealing #view > :nth-child(4) { animation-delay: 540ms; }
+html.is-revealing #view > :nth-child(n+5) { animation-delay: 620ms; }
+html.is-revealing :is(.mobile-nav, .dock) { animation: fie-arrive-y 760ms var(--ease-out) 420ms both; --arrive-y: 24px; }
+html.is-revealing .signin { animation: fie-fade 600ms ease 120ms both; }
+
+@keyframes fie-splash-iris {
+  from { clip-path: circle(120vmax at 50% 46%); }
+  to { clip-path: circle(0 at 50% 46%); visibility: hidden; }
+}
+/* translate (not transform), so the elements' own transforms are kept. */
+@keyframes fie-arrive-x { from { opacity: 0; translate: -28px 0; } to { opacity: 1; translate: 0 0; } }
+@keyframes fie-arrive-y { from { opacity: 0; translate: 0 var(--arrive-y, 18px); } to { opacity: 1; translate: 0 0; } }
 
 @keyframes fie-splash-pop { from { opacity: 0; transform: scale(0.6) rotate(-8deg); } to { opacity: 1; transform: none; } }
 @keyframes fie-splash-rise { from { opacity: 0; transform: translateY(10px); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
 @keyframes fie-splash-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fie-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fie-splash-glow { 0%, 100% { opacity: 0; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.08); } }
 @keyframes fie-splash-drift { from { background-position: center, 45% 30%; } to { background-position: center, 55% 36%; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .splash__mark .fie-logo__gold { animation: none; }
+  .splash.is-leaving { animation: none; opacity: 0; visibility: hidden; }
 }

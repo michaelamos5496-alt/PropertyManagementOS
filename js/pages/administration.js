@@ -13,6 +13,8 @@ import { timeAgo, date, pluralize, number } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { badge, emptyState, cardHead } from '../components/ui.js';
+import { ring, trend, barList, bindTooltips } from '../components/charts.js';
+import { countUp } from '../utils/countUp.js';
 import { toast } from '../components/toast.js';
 import { openModal, confirmDialog } from '../components/modal.js';
 import { field, setBusy, applyServerError, formErrorBanner } from '../components/formKit.js';
@@ -58,7 +60,7 @@ export default async function administrationPage(ctx) {
   let section = SECTIONS[ctx.query.tab] ? ctx.query.tab : 'home';
   // Loaded when first needed.
   let requests = null; let feedback = null; let events = null; let people = null; let developers = null;
-  let activity = null; let activityFilter = { companyId: '', action: '' }; let recent = null;
+  let activity = null; let activityFilter = { companyId: '', action: '' }; let recent = null; let recentAll = null;
   let problem = '';
 
   const real = () => overview.companies.filter((c) => !c.isDemo);
@@ -94,12 +96,26 @@ export default async function administrationPage(ctx) {
     ].filter(Boolean);
     return html`
       <div class="admin-kpis">
-        ${kpi('Companies', number(activeCompanies.length), `${companies.length - activeCompanies.length ? `${companies.length - activeCompanies.length} disabled · ` : ''}${pluralize(overview.companies.length - companies.length, 'demo')}`, 'companies')}
-        ${kpi('People', number(everyone.filter((m) => m.status === 'active').length), `${everyone.filter((m) => m.status !== 'active').length} suspended`, 'people')}
+        ${kpi('Companies', number(activeCompanies.length), `${companies.length - activeCompanies.length ? `${companies.length - activeCompanies.length} disabled · ` : ''}${pluralize(overview.companies.length - companies.length, 'demo')}`, 'companies', companies.length ? activeCompanies.length / companies.length : null)}
+        ${kpi('People', number(everyone.filter((m) => m.status === 'active').length), `${everyone.filter((m) => m.status !== 'active').length} suspended`, 'people', everyone.length ? everyone.filter((m) => m.status === 'active').length / everyone.length : null)}
         ${kpi('Sign-ins (7 days)', number(signIns), 'across all companies', 'companies')}
         ${kpi('Requests waiting', number(overview.pendingRequests || 0), 'companies asking to join', 'requests')}
         ${kpi('New feedback', newFeedback == null ? '…' : number(newFeedback), feedback ? `${feedback.length} in total` : 'loading', 'feedback')}
         ${kpi('Errors (7 days)', number(errors), errors ? 'needs a look' : 'none reported', 'errors')}
+      </div>
+      <div class="admin-charts">
+        <article class="card">
+          ${cardHead('Activity', html`<button class="btn btn--ghost btn--sm" type="button" data-go="activity">Activity log ${icon('arrowRight', 14)}</button>`)}
+          ${activityTrend()}
+        </article>
+        <article class="card">
+          ${cardHead('Sign-ins by company · 7 days')}
+          ${companyBars(companies, (c) => c.signIns7d || 0, { sub: (c) => (c.lastSignIn ? `last ${timeAgo(c.lastSignIn)}` : 'never') })}
+        </article>
+        <article class="card">
+          ${cardHead('Units by company')}
+          ${companyBars(companies, (c) => c.counts.units || 0, { sub: (c) => `${pluralize(c.counts.properties, 'property', 'properties')} · ${pluralize(c.counts.tenants, 'tenant')}`, tone: 'info' })}
+        </article>
       </div>
       <div class="admin-grid">
         <article class="card">
@@ -133,12 +149,37 @@ export default async function administrationPage(ctx) {
           </tr>`)}</tbody></table></div>` : emptyState({ iconName: 'building', title: 'No companies yet', text: 'Approve a request to create the first one.' })}
       </article>`;
   };
-  const kpi = (label, value, note, go) => html`
+  const kpi = (label, value, note, go, share = null) => html`
     <button class="card admin-kpi" type="button" data-go="${go}">
-      <span class="admin-kpi__label">${label}</span>
-      <span class="admin-kpi__value figure num">${value}</span>
+      <span class="admin-kpi__top">
+        <span class="admin-kpi__text">
+          <span class="admin-kpi__label">${label}</span>
+          <span class="admin-kpi__value figure num">${value}</span>
+        </span>
+        ${share != null ? ring(share, { size: 44, stroke: 5, tone: share >= 0.999 ? 'success' : 'accent', center: false, label: `${label}: ${Math.round(share * 100)}% active` }) : ''}
+      </span>
       <span class="meta">${note}</span>
     </button>`;
+
+  /* ---- Dashboard charts ---- */
+  const DAYS = 14;
+  const activityTrend = () => {
+    if (recentAll == null) return html`<p class="meta">Loading…</p>`;
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const days = Array.from({ length: DAYS }, (_, i) => { const d = new Date(today); d.setDate(d.getDate() - (DAYS - 1 - i)); return d; });
+    const key = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const counts = new Map(days.map((d) => [key(d), 0]));
+    recentAll.forEach((a) => { const k = key(new Date(a.at)); if (counts.has(k)) counts.set(k, counts.get(k) + 1); });
+    const fmt = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const points = days.map((d) => ({ label: fmt(d), value: counts.get(key(d)), tooltip: `${fmt(d)}\n${pluralize(counts.get(key(d)), 'change')}` }));
+    const total = points.reduce((sum, p) => sum + p.value, 0);
+    return html`
+      <div class="card__figure-row"><span class="card__figure figure num">${number(total)}</span><span class="card__figure-note">changes recorded in ${DAYS} days</span></div>
+      ${trend(points, { ariaLabel: 'Changes recorded per day', height: 104 })}`;
+  };
+  const companyBars = (companies, value, { format = number, sub, tone } = {}) => (companies.length
+    ? barList(companies.map((c) => ({ label: c.name, value: value(c), sub: sub?.(c), tip: `${c.name}\n${format(value(c))}${sub ? ` · ${sub(c)}` : ''}` })), { format, tone })
+    : html`<p class="meta">No companies yet.</p>`);
 
   /* ---- Companies ---- */
   const companiesView = () => {
@@ -391,13 +432,23 @@ export default async function administrationPage(ctx) {
       const host = $('[data-admin-body]', root);
       const navHost = $('[data-admin-nav]', root);
       const render = () => { mount(navHost, nav()); mount(host, body()); };
+      // Charts and figures animate when a section is arrived at, not on later refreshes.
+      let enterTimer = 0; let stopCount = null;
+      const enter = () => {
+        clearTimeout(enterTimer);
+        host.classList.remove('is-entering'); void host.offsetWidth; host.classList.add('is-entering');
+        stopCount?.(); stopCount = countUp(host);
+        enterTimer = setTimeout(() => host.classList.remove('is-entering'), 2400);
+      };
+      cleanup.add(() => { clearTimeout(enterTimer); stopCount?.(); });
+      cleanup.add(bindTooltips(root));
       const guard = async (fn) => {
         try { problem = ''; await fn(); } catch (e) { problem = `Couldn’t load: ${e.message}`; }
       };
       const load = async () => {
         if (section === 'home') {
           await guard(async () => { if (!feedback) feedback = await admin.feedback(); });
-          await guard(async () => { recent = await admin.activity({ limit: 8 }); });
+          await guard(async () => { recentAll = await admin.activity({ limit: 400 }); recent = recentAll.slice(0, 8); });
         }
         if (section === 'requests' && !requests) await guard(async () => { requests = await admin.requests(); });
         if (section === 'feedback' && !feedback) await guard(async () => { feedback = await admin.feedback(); });
@@ -406,10 +457,12 @@ export default async function administrationPage(ctx) {
         if (section === 'developers' && !developers) await guard(async () => { developers = await admin.developers(); });
         if (section === 'activity' && activity == null) await guard(async () => { activity = await admin.activity(activityFilter); });
         render();
+        // Arrived moments ago: the new figures count up too (the charts animate by themselves).
+        if (host.classList.contains('is-entering')) { stopCount?.(); stopCount = countUp(host); }
       };
       const refresh = async () => {
         await guard(async () => { overview = await admin.overview(); });
-        requests = null; people = null; developers = null; activity = null; recent = null;
+        requests = null; people = null; developers = null; activity = null; recent = null; recentAll = null;
         await load();
       };
       const go = (id) => {
@@ -417,6 +470,7 @@ export default async function administrationPage(ctx) {
         history.replaceState(null, '', `#tab=${id}`);
         problem = '';
         render();
+        enter();
         window.scrollTo({ top: 0 });
         load();
       };
@@ -508,6 +562,7 @@ export default async function administrationPage(ctx) {
           if (await attempt(() => admin.removeDeveloper(el.dataset.user), 'Developer removed')) await refresh();
         }
       }));
+      enter();
       load();
       return cleanup.run;
     },
