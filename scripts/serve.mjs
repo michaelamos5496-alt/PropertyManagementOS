@@ -39,6 +39,9 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host}`);
     let pathname = decodeURIComponent(url.pathname);
+    // The developer's FIE Console: /admin is the app's page too.
+    if (pathname === '/admin/') { res.writeHead(308, { Location: `/admin${url.search}` }).end(); return; }
+    if (pathname === '/admin') pathname = '/index.html';
     if (pathname.endsWith('/')) pathname += 'index.html';
 
     // /env.js: built from .env.local (if present), as Vercel builds it from

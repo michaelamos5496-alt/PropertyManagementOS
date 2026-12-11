@@ -39,6 +39,7 @@ import { openFeedback } from './components/feedback.js';
 import { createSyncBanner } from './components/syncBanner.js';
 import { createDemoStrip } from './components/demoStrip.js';
 import { ROLES } from './data/team.js';
+import { countUp } from './utils/countUp.js';
 
 const routes = [
   { path: '/', load: () => import('./pages/overview.js') },
@@ -65,7 +66,6 @@ const routes = [
   { path: '/settings', load: () => import('./pages/settings.js') },
   { path: '/team', load: () => import('./pages/team.js') },
   { path: '/team/:id', load: () => import('./pages/teamMember.js') },
-  { path: '/pilot-admin', load: () => import('./pages/pilotAdmin.js') },
 ];
 
 /* ---------------------------------------------------------------------- */
@@ -90,7 +90,6 @@ function recordOfPath(path) {
 }
 
 function canOpen(path) {
-  if (path.startsWith('/pilot-admin')) return repo.isPilotAdmin(); // the database checks again on every call
   if (session?.user.id && path === `/team/${session.user.id}`) return true; // everyone may see their own access
   const module = repo.moduleOfPath(path);
   if (module && !repo.can(module)) return false;
@@ -389,7 +388,10 @@ async function renderRoute({ route, params, query, path }, { preserveScroll = fa
   }
 
   current.page = page;
-  current.cleanup = page.mount?.(view) || null;
+  const pageCleanup = page.mount?.(view) || null;
+  // Figures count up when a page is arrived at (not when it refreshes in place).
+  const stopCount = samePage ? null : countUp(view);
+  current.cleanup = () => { stopCount?.(); pageCleanup?.(); };
   topbar.refresh();
 }
 
@@ -581,14 +583,34 @@ async function bootCloud() {
       notice = '';
     }
   }
+  // The developer's FIE Console lives at /admin, apart from the company app.
+  const atConsole = /^\/admin\/?$/.test(location.pathname);
   user ||= await sb.restoreSession();
   if (!user) {
     window.__fieBooted = true;
     await hideSplash();
-    user = await cloudAuth.start({ notice });
+    user = atConsole ? await cloudAuth.signIn({ notice, console: true }) : await cloudAuth.start({ notice });
   }
 
   let ctx = await cloud.loadContext();
+  // The developer (platform owner) account belongs to no company: it opens the
+  // FIE Console, never a company workspace (migration 0011).
+  const developer = Boolean(ctx?.isAdmin) && !(ctx.companies || []).some((c) => !c.isDemo);
+  if (developer && !atConsole) { location.replace('/admin'); return; }
+  if (atConsole) {
+    window.__fieBooted = true;
+    await hideSplash();
+    if (!developer) {
+      return cloudAuth.blocked({
+        title: 'This account can’t open the FIE Console',
+        text: 'The console is only for the FIE developer account. Company accounts, CEOs included, use FIE at the main address.',
+        onSignOut: cloudSignOut,
+      });
+    }
+    cloudAuth.done();
+    const { openConsole } = await import('./components/console.js');
+    return openConsole({ email: user.email, onSignOut: cloudSignOut });
+  }
   let companyId = cloud.preferredCompanyId(ctx);
   if (!companyId) {
     window.__fieBooted = true;

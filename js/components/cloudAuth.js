@@ -109,13 +109,13 @@ const passwordField = (name, labelText, autocomplete) => html`
 /* ---------------------------------------------------------------------- */
 
 /** Sign in. Resolves with the user { id, email }. `notice` shows above the form (e.g. "link expired"). */
-export function signIn({ notice = '', email = '' } = {}) {
+export function signIn({ notice = '', email = '', console: forConsole = false } = {}) {
   return new Promise((resolve) => {
     const r = shell(html`
       <form class="signin__card" novalidate>
         ${brandSmall()}
-        <h2 class="signin__title">Sign in</h2>
-        <p class="signin__lede">Welcome to FIE. Sign in with the email your invitation was sent to.</p>
+        <h2 class="signin__title">${forConsole ? 'FIE Console' : 'Sign in'}</h2>
+        <p class="signin__lede">${forConsole ? 'Developer sign-in. Company accounts can’t open the console.' : 'Welcome to FIE. Sign in with the email your invitation was sent to.'}</p>
         <p class="signin__note" role="status" ${notice ? '' : 'hidden'}>${notice}</p>
         <label class="signin__field">
           <span>Email</span>
@@ -129,17 +129,18 @@ export function signIn({ notice = '', email = '' } = {}) {
         <p class="signin__error" role="alert" hidden></p>
         <button class="btn btn--primary signin__submit" type="submit">Sign in</button>
         <p class="signin__help meta">On a shared computer, untick “Keep me signed in” and sign out when you finish.</p>
+        ${forConsole ? '' : html`
         <div class="signin__divider"><span>or</span></div>
         <button class="btn btn--secondary signin__submit" type="button" data-team>Sign in with your company and PIN</button>
-        <p class="signin__alt meta">New to FIE? <button class="signin__link" type="button" data-register>Request access for your company</button></p>
+        <p class="signin__alt meta">New to FIE? <button class="signin__link" type="button" data-register>Request access for your company</button></p>`}
       </form>`);
     const form = r.querySelector('form');
     form.querySelector('[data-forgot]').addEventListener('click', async () => {
       await forgot(form.elements.email.value.trim());
-      resolve(await signIn({ email: form.elements.email.value.trim() }));
+      resolve(await signIn({ email: form.elements.email.value.trim(), console: forConsole }));
     });
-    form.querySelector('[data-team]').addEventListener('click', async () => { rememberMode('team'); resolve(await teamSignIn()); });
-    form.querySelector('[data-register]').addEventListener('click', async () => { await register(); resolve(await signIn({ email })); });
+    form.querySelector('[data-team]')?.addEventListener('click', async () => { rememberMode('team'); resolve(await teamSignIn()); });
+    form.querySelector('[data-register]')?.addEventListener('click', async () => { await register(); resolve(await signIn({ email })); });
     wire(form, async (ui) => {
       const value = form.elements.email.value.trim().toLowerCase();
       if (!EMAIL.test(value)) return ui.error('Enter the email address you were invited with.', 'email');

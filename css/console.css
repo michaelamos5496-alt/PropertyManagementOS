@@ -1,0 +1,60 @@
+/* ==========================================================================
+   FIE Console — the developer's dashboard (js/components/console.js).
+   Its own screen: no company sidebar, top bar or hero.
+   ========================================================================== */
+
+html[data-console] .app,
+html[data-console] .skip-link,
+html[data-console] .sync-banner,
+html[data-console] .demo-strip { display: none !important; }
+
+.console { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+
+.console__bar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-topbar);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 12px clamp(16px, 3vw, 32px);
+  padding-top: max(12px, env(safe-area-inset-top));
+  color: #fff;
+  background-color: var(--hero-base);
+  background-image: var(--hero-scrim), url("../assets/images/hero-flow.svg");
+  background-size: cover;
+  background-position: center 40%;
+  box-shadow: var(--shadow-md);
+}
+.console__brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.console__mark {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
+  background: linear-gradient(145deg, #8DB3A2, #2E5551);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+.console__name { font-size: var(--text-lg); font-weight: var(--weight-medium); letter-spacing: var(--tracking-title); white-space: nowrap; }
+.console__tag {
+  padding: 2px 9px; border-radius: var(--radius-pill); font-size: var(--text-2xs); font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-caps); text-transform: uppercase;
+  color: #2b1c08; background: #E7B66A;
+}
+.console__right { display: flex; align-items: center; gap: var(--space-2); }
+.console__who { font-size: var(--text-xs); color: rgba(255, 255, 255, 0.78); max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.console__bar .icon-btn { color: #fff; background: var(--glass-dark-bg); border: 1px solid var(--glass-dark-border); }
+
+.console__main {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: clamp(20px, 3vw, 36px) clamp(16px, 3vw, 32px) 64px;
+  outline: none;
+}
+.console__main .page-head { margin-bottom: var(--space-5); }
+.console__main .page-head .display { color: var(--color-ink); }
+.console__main .page-head__meta { color: var(--color-ink-3); }
+
+@media (max-width: 640px) {
+  .console__who { display: none; }
+  .console__name { font-size: var(--text-md); }
+}

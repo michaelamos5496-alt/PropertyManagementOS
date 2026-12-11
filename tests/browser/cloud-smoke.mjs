@@ -41,6 +41,7 @@ const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const AMA = '00000000-0000-4000-8000-000000000001';
 const YAW = '00000000-0000-4000-8000-000000000003';
 const KOJO = '00000000-0000-4000-8000-000000000004';
+const DEV = '00000000-0000-4000-8000-000000000009';
 const KWAHU = '10000000-0000-4000-8000-000000000001';
 const SECTIONS = ['settings', 'structure', 'tenancy', 'finance', 'maintenance', 'team', 'activity'];
 const SECTION_KEYS = {
@@ -79,6 +80,8 @@ const memberOf = (user, companyId) => {
   const m = state.members.find((x) => x.company_id === companyId && x.user_id === user?.id);
   return c?.status === 'active' && m?.status === 'active' ? m : null;
 };
+// Platform owner: on the admin list AND in no real company (migration 0011).
+const isAdmin = (user) => Boolean(user) && state.admins.has(user.id) && !state.members.some((m) => m.user_id === user.id && !state.companies.find((c) => c.id === m.company_id)?.is_demo);
 const roleIn = (user, companyId) => memberOf(user, companyId)?.role || null;
 /** The whole workspace as one document (what a CEO sees). */
 const docOf = (companyId) => Object.assign({}, ...SECTIONS.map((s) => state.workspaces[companyId].sections[s].data));
@@ -165,7 +168,7 @@ function accessApi(body, me) {
     const target = state.members.find((m) => m.company_id === body.companyId && m.user_id === body.userId);
     if (!target) return { status: 404, body: { error: 'not_found' } };
     if (target.sign_in !== 'email') return { status: 400, body: { error: 'not_an_email_member' } };
-    if (!state.admins.has(me.id) && (!mine || (mine.authority !== 'ceo' && rank[target.authority] >= rank[mine.authority]))) return { status: 403, body: { error: 'authority_too_high' } };
+    if (!isAdmin(me) && (!mine || (mine.authority !== 'ceo' && rank[target.authority] >= rank[mine.authority]))) return { status: 403, body: { error: 'authority_too_high' } };
     const link = `${SUPA}/auth/v1/verify?token=one-time-${uuid()}&type=recovery`;
     state.resetLinks = [...(state.resetLinks || []), { by: me.id, for: target.user_id }];
     return { status: 200, body: { link, email: target.email } };
@@ -202,16 +205,16 @@ function mock(method, url, headers, raw) {
     const isCeo = state.members.some((m) => m.user_id === me.id && m.authority === 'ceo' && m.status === 'active');
     if (fn === 'my_context') {
       return { status: 200, body: {
-        userId: me.id, email: me.email, isAdmin: state.admins.has(me.id),
-        canCreateCompany: state.access.has(me.email) || state.admins.has(me.id) || isCeo,
-        canCreateOwnCompany: state.admins.has(me.id),
+        userId: me.id, email: me.email, isAdmin: isAdmin(me),
+        canCreateCompany: state.access.has(me.email) || isAdmin(me) || isCeo,
+        canCreateOwnCompany: isAdmin(me),
         companies: state.members.filter((m) => m.user_id === me.id).map((m) => { const c = state.companies.find((x) => x.id === m.company_id); return { id: c.id, name: c.name, city: c.city, currency: c.currency, isDemo: c.is_demo, status: c.status, role: m.role, authority: m.authority, memberStatus: m.status }; }),
       } };
     }
     if (fn === 'create_company') {
-      if (!body.p_is_demo && !state.admins.has(me.id)) return fail(400, 'registration_required');
-      if (body.p_is_demo && !state.admins.has(me.id) && state.members.some((m) => m.user_id === me.id && !state.companies.find((c) => c.id === m.company_id)?.is_demo)) return fail(400, 'demo_closed');
-      if (!(state.access.has(me.email) || state.admins.has(me.id) || isCeo)) return fail(400, 'not_on_pilot');
+      if (!body.p_is_demo && !isAdmin(me)) return fail(400, 'registration_required');
+      if (body.p_is_demo && !isAdmin(me) && state.members.some((m) => m.user_id === me.id && !state.companies.find((c) => c.id === m.company_id)?.is_demo)) return fail(400, 'demo_closed');
+      if (!(state.access.has(me.email) || isAdmin(me) || isCeo)) return fail(400, 'not_on_pilot');
       const id = uuid();
       state.companies.push({ id, name: body.p_name, city: body.p_city, currency: body.p_currency, is_demo: body.p_is_demo, status: 'active', created_by: me.id });
       state.members.push({ company_id: id, user_id: me.id, email: me.email, display_name: body.p_display_name, role: 'owner', authority: 'ceo', sign_in: 'email', status: 'active' });
@@ -261,7 +264,7 @@ function mock(method, url, headers, raw) {
       return { status: 200, body: { version: state.workspaces[body.p_company].version, sections: versionsOf(body.p_company) } };
     }
     if (fn.startsWith('admin_')) {
-      if (!state.admins.has(me.id)) return fail(400, 'no_access');
+      if (!isAdmin(me)) return fail(400, 'no_access');
       if (fn === 'admin_overview') return { status: 200, body: {
         pendingRequests: state.requests.filter((r) => r.status === 'pending').length,
         companies: state.companies.map((c) => { const d = docOf(c.id); const n = (k) => (d[k] || []).length;
@@ -294,10 +297,10 @@ function mock(method, url, headers, raw) {
     return { status: 201, body: null };
   }
   if (path === '/rest/v1/feedback' && method === 'GET') {
-    return { status: 200, body: state.feedback.filter((f) => state.admins.has(me.id) || f.user_id === me.id).map((f) => ({ ...f, companies: { name: state.companies.find((c) => c.id === f.company_id)?.name } })) };
+    return { status: 200, body: state.feedback.filter((f) => isAdmin(me) || f.user_id === me.id).map((f) => ({ ...f, companies: { name: state.companies.find((c) => c.id === f.company_id)?.name } })) };
   }
   if (path === '/rest/v1/app_events' && method === 'POST') { state.events.push({ ...body, at: new Date().toISOString() }); return { status: 201, body: null }; }
-  if (path === '/rest/v1/app_events' && method === 'GET') return { status: 200, body: state.admins.has(me.id) ? state.events : [] };
+  if (path === '/rest/v1/app_events' && method === 'GET') return { status: 200, body: isAdmin(me) ? state.events : [] };
   return { status: 404, body: { message: `mock: no route ${method} ${path}` } };
 }
 
@@ -579,17 +582,37 @@ await step('CEO changes what a job role can do', async () => {
 });
 
 await step('pilot admin', async () => {
-  await send('Page.navigate', { url: `${BASE}#/pilot-admin` });
-  await sleep(1500);
-  check('a participant cannot open pilot administration', !/Pilot administration/.test(await text('#view h1')));
-  state.admins.add(state.users[0].id);
+  // A company's CEO never gets the developer console, even if their account
+  // were put on the admin list by mistake (migration 0011).
+  state.admins.add(AMA);
   await reloadApp();
-  await send('Page.navigate', { url: `${BASE}#/pilot-admin` });
-  await until(`/Pilot administration/.test(document.querySelector('#view h1')?.innerText||'')`, 'admin page');
+  await click('[data-action=profile]');
+  await sleep(500);
+  check('a CEO’s menu has no Pilot administration', !/Pilot administration|Console/.test(await ev(`document.querySelector('.popover')?.innerText || ''`)));
+  await ev(`document.querySelector('.popover') && document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+  check('…and a CEO on the admin list by mistake still can’t use admin functions', await ev(`(async()=>{const r=await fetch('${SUPA}/rest/v1/rpc/admin_overview',{method:'POST',headers:{apikey:'x',Authorization:'Bearer tok-${AMA}','Content-Type':'application/json'},body:'{}'}); return r.status >= 400})()`));
+  state.admins.delete(AMA);
+  // The developer's own account: in no company, opens the FIE Console at /admin.
+  state.users.push({ id: DEV, email: 'dev@example.com', password: 'Dev-password-2026' });
+  state.admins.add(DEV);
+  await ev(`window.__stale = true`);
+  await send('Page.navigate', { url: `${BASE}admin` });
+  await until(`!window.__stale && window.__fieBooted && /can’t open the FIE Console/.test(document.querySelector('.signin')?.innerText||'')`, 'CEO refused at /admin', 20000);
+  check('a CEO who opens /admin is told the console isn’t for company accounts', true);
+  await ev(`window.__stale = true`);
+  await click('.signin [data-signout]');
+  await until(`!window.__stale && document.querySelector('.signin form [name=password]')`, 'console sign-in', 15000);
+  check('/admin has its own developer sign-in (no company/PIN sign-in, no access requests)', /FIE Console/.test(await text('.signin')) && await ev(`!document.querySelector('.signin [data-team]') && !document.querySelector('.signin [data-register]')`) && await ev(`location.pathname === '/admin'`));
+  await type('[name=email]', 'dev@example.com'); await type('[name=password]', 'Dev-password-2026');
+  await click('.signin__submit');
+  await until(`/Pilot administration/.test(document.querySelector('.console__main h1')?.innerText||'')`, 'FIE Console', 20000);
+  check('the developer account opens the FIE Console, not a company workspace', await ev(`!!document.querySelector('.console__bar') && /FIE Console/.test(document.querySelector('.console__bar').innerText) && getComputedStyle(document.querySelector('.app')).display === 'none'`));
+  await sleep(700);
+  check('…and the sign-in screen is gone', await ev(`!document.querySelector('.signin') || getComputedStyle(document.querySelector('.signin')).display === 'none'`));
   check('pilot admin opens on Requests, with the waiting count', /Requests\s*1/.test(await text('.segmented')), await text('.segmented'));
   await click('[data-tab=companies]');
-  await until(`/Kwahu Lettings/.test(document.querySelector('#view')?.innerText||'')`, 'companies tab');
-  check('a pilot admin sees companies with counts', /Kwahu Lettings/.test(await text('#view')) && /Properties/.test(await text('#view')));
+  await until(`/Kwahu Lettings/.test(document.querySelector('.console__main')?.innerText||'')`, 'companies tab');
+  check('a pilot admin sees companies with counts', /Kwahu Lettings/.test(await text('.console__main')) && /Properties/.test(await text('.console__main')));
   check('PIN team members get “New setup link”, email users “Reset link”', await ev(`!!document.querySelector('[data-act="setup-link"][data-user="${YAW}"]') && !document.querySelector('[data-act="reset-link"][data-user="${YAW}"]') && !!document.querySelector('[data-act="reset-link"]')`));
   const yawBefore = { code: state.codes[YAW], pinSet: state.members.find((m) => m.user_id === YAW)?.pin_set, password: state.users.find((u) => u.id === YAW)?.password, signedOut: [...(state.signedOut || [])] };
   await click(`[data-act="setup-link"][data-user="${YAW}"]`);
@@ -619,13 +642,31 @@ await step('pilot admin', async () => {
   Object.assign(state.members.find((m) => m.user_id === YAW && m.company_id === KWAHU), { authority: yawRole.authority, role: yawRole.role });
   await click('[data-tab=feedback]');
   await sleep(1500);
-  if (!/deposit/.test(await text('#view'))) console.log('   debug admin feedback:', (await text('#view')).slice(0, 400).replace(/\n/g, ' | '), 'feedback rows in mock:', state.feedback.length);
-  await until(`/deposit/.test(document.querySelector('#view')?.innerText||'')`, 'feedback tab');
+  if (!/deposit/.test(await text('.console__main'))) console.log('   debug admin feedback:', (await text('.console__main')).slice(0, 400).replace(/\n/g, ' | '), 'feedback rows in mock:', state.feedback.length);
+  await until(`/deposit/.test(document.querySelector('.console__main')?.innerText||'')`, 'feedback tab');
   check('feedback is listed for the admin', true);
   await click('[data-tab=requests]');
-  await until(`/Adenta Rentals/.test(document.querySelector('#view')?.innerText||'')`, 'requests tab');
-  check('the platform owner sees waiting registration requests', /Esi Owusu/.test(await text('#view')) && /esi@example\.com/.test(await text('#view')));
+  await until(`/Adenta Rentals/.test(document.querySelector('.console__main')?.innerText||'')`, 'requests tab');
+  check('the platform owner sees waiting registration requests', /Esi Owusu/.test(await text('.console__main')) && /esi@example\.com/.test(await text('.console__main')));
+  await click('[data-tab=companies]');
+  await sleep(800);
   await shot('07-pilot-admin');
+  // Back to the CEO for the steps below.
+  await ev(`window.__stale = true`);
+  await send('Page.navigate', { url: BASE });
+  await until(`!window.__stale && location.pathname === '/admin' && document.querySelector('.console__bar')`, 'developer sent to /admin', 20000);
+  check('the developer account opening the main address is taken to /admin', true);
+  await ev(`window.__stale = true`);
+  await click('[data-console=signout]');
+  await until(`!window.__stale && document.querySelector('.signin form [name=password]')`, 'sign-in after console sign-out', 15000);
+  await ev(`window.__stale = true`);
+  await send('Page.navigate', { url: BASE });
+  await until(`!window.__stale && document.querySelector('.signin form')`, 'main sign-in', 15000);
+  if (await ev(`!document.querySelector('.signin form [name=password]')`)) await click('[data-email]');
+  await until(`document.querySelector('.signin form [name=password]')`, 'email form');
+  await type('[name=email]', 'ama@example.com'); await type('[name=password]', 'Correct-horse-1');
+  await click('.signin__submit');
+  await until(`window.__fieBooted && document.querySelector('#view h1')`, 'CEO back in their company', 20000);
 });
 
 await step('phone widths', async () => {

@@ -36,7 +36,7 @@ export function tickChart(points, { height = 120, highlight = 'max', flagFormat 
           const h = p.value > 0 ? Math.max(3, (p.value / max) * 100) : 0;
           const cls = i === hi ? 'tick-chart__col--strong' : p.value === 0 ? 'tick-chart__col--muted' : '';
           return html`
-            <div class="tick-chart__col ${cls}" role="listitem" tabindex="0" style="--h:${h.toFixed(1)}%" data-tip="${p.tooltip || `${p.label}: ${p.value}`}" aria-label="${p.tooltip || `${p.label}: ${p.value}`}">
+            <div class="tick-chart__col ${cls}" role="listitem" tabindex="0" style="--h:${h.toFixed(1)}%;--i:${i}" data-tip="${p.tooltip || `${p.label}: ${p.value}`}" aria-label="${p.tooltip || `${p.label}: ${p.value}`}">
               <span class="tick-chart__mark"></span>
               ${i === hi && p.value > 0 ? html`<span class="tick-chart__flag">${flagFormat(p.value)}</span>` : ''}
             </div>`;
@@ -107,7 +107,7 @@ export function dotMatrix(groups) {
           <div class="dot-matrix__group" data-tip="${g.label}\n${g.filled} of ${g.total} occupied (${pct}%)" tabindex="0" aria-label="${g.label}: ${g.filled} of ${g.total} occupied">
             <span class="dot-matrix__pct">${pct}%</span>
             <div class="dot-matrix__grid" aria-hidden="true">
-              ${Array.from({ length: g.total }, (_, i) => html`<span class="dot-matrix__dot ${i < g.filled ? '' : 'dot-matrix__dot--empty'}"></span>`)}
+              ${Array.from({ length: g.total }, (_, i) => html`<span class="dot-matrix__dot ${i < g.filled ? '' : 'dot-matrix__dot--empty'}" style="--i:${Math.min(i, 60)}"></span>`)}
             </div>
             <span class="dot-matrix__label">${g.label} · ${g.total}</span>
           </div>`;

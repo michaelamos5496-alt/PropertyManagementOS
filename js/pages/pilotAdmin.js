@@ -198,7 +198,7 @@ export default async function pilotAdminPage(ctx) {
         try { await fn(); if (done) toast({ title: done, tone: 'success' }); } catch (e) { toast({ title: 'That didn’t work', text: e.message, tone: 'danger' }); }
       };
 
-      cleanup.add(delegate(root, 'click', '[data-tab]', (_e, el) => { tab = el.dataset.tab; history.replaceState(null, '', `#/pilot-admin?tab=${tab}`); render(); load(); }));
+      cleanup.add(delegate(root, 'click', '[data-tab]', (_e, el) => { tab = el.dataset.tab; history.replaceState(null, '', `#tab=${tab}`); render(); load(); }));
       cleanup.add(delegate(root, 'change', '[data-act="feedback-status"]', (_e, el) => attempt(async () => {
         await admin.setFeedbackStatus(el.dataset.id, el.value);
         const f = feedback.find((x) => x.id === el.dataset.id); if (f) f.status = el.value;

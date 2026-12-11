@@ -40,7 +40,7 @@ function remember(email, persist) {
 }
 
 /** Fade the splash out, keeping it up for a short minimum so it doesn't flash. */
-export function hideSplash({ min = 700 } = {}) {
+export function hideSplash({ min = 1150 } = {}) {
   const el = document.getElementById('splash');
   if (!el) return Promise.resolve();
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;

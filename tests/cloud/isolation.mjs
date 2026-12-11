@@ -91,7 +91,7 @@ const pickSection = (data, keys) => Object.fromEntries(keys.filter((k) => k in d
 
 async function main() {
   const migrated = await admin('/rest/v1/fie_migrations?select=name');
-  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company', '0007_leadership_and_role_permissions', '0008_member_access', '0009_setup_links_and_ceo_prices', '0010_platform_owner_appoints_ceo']) {
+  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company', '0007_leadership_and_role_permissions', '0008_member_access', '0009_setup_links_and_ceo_prices', '0010_platform_owner_appoints_ceo', '0011_platform_owner_separate_account']) {
     if (!migrated.ok || !migrated.data.some((m) => m.name === name)) throw new Error(`migration ${name} has not been run on this project.`);
   }
 
@@ -164,7 +164,15 @@ async function main() {
   const demoNote = await admin(`/rest/v1/admin_audit?company_id=eq.${ownerCoId}&action=eq.demo.removed&select=target`);
   check('once someone joins a real company, their demo is deleted (platform owner included)', Boolean(ownerCoId) && ownerDemoLeft.ok && ownerDemoLeft.data.length === 0 && realLeft.data?.length === 1, JSON.stringify(ownerDemoLeft.data));
   check('…and the removal is noted in their company’s audit log', demoNote.ok && demoNote.data.length === 1, JSON.stringify(demoNote.data));
+  // The platform owner is a separate account (migration 0011): an admin-list
+  // account that belongs to a real company has no admin powers at all.
+  const inCoOverview = await rpc(D.token, 'admin_overview');
+  const inCoCtx = await rpc(D.token, 'my_context');
+  const inCoMakeCeo = await rpc(D.token, 'admin_make_ceo', { p_company: ownerCoId, p_user: D.id, p_reason: 'testing the separation rule' });
+  check('someone on the admin list who belongs to a company gets no Pilot administration', !inCoOverview.ok && inCoOverview.code === 'no_access' && inCoCtx.ok && inCoCtx.data?.isAdmin === false && !inCoMakeCeo.ok, `${inCoOverview.code} ${inCoCtx.data?.isAdmin} ${inCoMakeCeo.code}`);
   await admin(`/rest/v1/company_members?company_id=eq.${ownerCoId}`, { method: 'DELETE' });
+  const outOverview = await rpc(D.token, 'admin_overview');
+  check('…and the separate developer account (in no company) has it', outOverview.ok, outOverview.code);
   const dupName = await api({ action: 'register', companyName: `iso  LETTINGS a ${tag}.`, ceoName: 'Copy Cat', email: `copy-${tag}@example.com` });
   requestEmails.push(`copy-${tag}@example.com`);
   const dupList = await rpc(D.token, 'admin_list_requests');

@@ -47,12 +47,9 @@ The current public demo site (the existing Vercel project, demo data in the brow
 
 In each project:
 
-1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`, `0006_demo_closed_for_everyone_with_a_company.sql`, `0007_leadership_and_role_permissions.sql`, `0008_member_access.sql`, `0009_setup_links_and_ceo_prices.sql`, `0010_platform_owner_appoints_ceo.sql`), each whole file, once.
-2. **Make yourself a pilot admin.** Sign up once, or invite yourself under Authentication → Users, then run:
-   ```sql
-   insert into public.pilot_admins (user_id) select id from auth.users where email = 'you@yourdomain.com';
-   ```
-3. **Authentication → Providers → Email:** enabled. **Authentication → Sign In / Providers:** turn **off** "Allow new users to sign up" on the **pilot** project, so people can only join by invitation.
+1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`, `0006_demo_closed_for_everyone_with_a_company.sql`, `0007_leadership_and_role_permissions.sql`, `0008_member_access.sql`, `0009_setup_links_and_ceo_prices.sql`, `0010_platform_owner_appoints_ceo.sql`, `0011_platform_owner_separate_account.sql`), each whole file, once. Create the developer account (step 2) before running 0011.
+2. **Create the developer (platform owner) account:** `npm run setup-admin`, with an email that is **not** in any company (for example `yourname+fie@gmail.com`; Gmail delivers it to the same inbox). The platform owner is a separate account from every company: an account that belongs to a company never gets Pilot administration, even if it is on the admin list (migration 0011). Your own company uses your normal account, as its CEO.
+. **Authentication → Providers → Email:** enabled. **Authentication → Sign In / Providers:** turn **off** "Allow new users to sign up" on the **pilot** project, so people can only join by invitation.
 4. **Authentication → URL configuration:** set Site URL to the pilot address (e.g. `https://fie-pilot.vercel.app`), and add it to Redirect URLs.
 5. **Authentication → Emails → SMTP:** connect a real sender (Resend, Postmark, Brevo, Amazon SES…).
    - Supabase's built-in email only delivers to your own project team. Without custom SMTP, invitations and password resets **will not reach testers**.
@@ -197,7 +194,7 @@ Signed-in sessions refresh hourly, so a suspension takes effect at the person's 
 
 ## Monitoring
 
-**Pilot administration** (menu under your name; visible to pilot admins only) has four tabs:
+**FIE Console** (the developer's dashboard) is at **/admin** (e.g. `https://propertymanagementos-alpha.vercel.app/admin`), with its own developer sign-in. The developer account opening the main address is taken there; a company account opening /admin is refused. Nobody in a company can open it, CEOs included. It shows **Pilot administration**, with these tabs:
 
 - **Companies:**
   - each company's size (properties, units, tenants, leases, payments, expenses);

@@ -50,6 +50,7 @@ export function fitFigures(root = document) {
   // never disturbs layout (or a swipe in progress) when nothing needs fitting.
   const plan = [];
   for (const el of root.querySelectorAll(FIGURES)) {
+    if (el.dataset.counting) continue; // counting up (countUp.js): fitted at its final value already
     if (!el.getClientRects().length) continue;
     const box = el.parentElement?.closest(BOXES);
     if (!box) continue;

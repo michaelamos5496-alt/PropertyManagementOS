@@ -166,7 +166,6 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
         ${onFeedback ? html`<button class="menu-item" type="button" data-profile-action="feedback">${icon('message', 17)} Send feedback</button>` : ''}
         ${cloudInfo?.canCreate && !cloudInfo.hasOwnCompany ? html`<button class="menu-item" type="button" data-profile-action="create-company">${icon('building', 17)} Set up your company</button>` : ''}
         ${cloudInfo?.canCreate && !cloudInfo.hasDemo ? html`<button class="menu-item" type="button" data-profile-action="add-demo">${icon('plus', 17)} Add a demo company to explore</button>` : ''}
-        ${cloudInfo?.isAdmin ? html`<a class="menu-item" href="#/pilot-admin">${icon('shield', 17)} Pilot administration</a>` : ''}
         <button class="menu-item" type="button" data-profile-action="shortcuts">${icon('help', 17)} Keyboard shortcuts</button>
         <button class="menu-item" type="button" data-profile-action="signout">${icon('logout', 17)} Sign out or switch account</button>
       </div>`;

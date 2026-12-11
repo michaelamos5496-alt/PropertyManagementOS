@@ -61,6 +61,18 @@ const list = await call('/auth/v1/admin/users?per_page=1000');
 if (!list.ok) { console.error(`Couldn’t reach Supabase Auth (${list.status}). Check the keys in .env.local.`); process.exit(1); }
 let user = (list.data.users || []).find((u) => String(u.email).toLowerCase() === email);
 
+// The developer account is kept apart from every company: an account that
+// belongs to a real company can't be the platform owner (migration 0011).
+if (user) {
+  const inCompany = await call(`/rest/v1/company_members?select=companies(name,is_demo)&user_id=eq.${user.id}`);
+  const real = (inCompany.data || []).filter((m) => m.companies && !m.companies.is_demo);
+  if (real.length) {
+    console.error(`This email belongs to ${real.map((m) => m.companies.name).join(', ')}. The developer account must be separate from every company.`);
+    console.error('Use another email, for example yourname+fie@gmail.com (Gmail delivers it to the same inbox). Nothing changed.');
+    process.exit(1);
+  }
+}
+
 if (user) {
   const r = await call(`/auth/v1/admin/users/${user.id}`, { method: 'PUT', body: JSON.stringify({ password: pw, email_confirm: true, ban_duration: 'none' }) });
   if (!r.ok) { console.error(`Supabase refused the update: ${r.status} ${JSON.stringify(r.data).slice(0, 200)}`); process.exit(1); }
@@ -81,4 +93,4 @@ if (!signIn.ok) { console.error(`✗ Test sign-in failed (${signIn.status}). Tel
 const ctx = await fetch(`${URL_}/rest/v1/rpc/my_context`, { method: 'POST', headers: { apikey: ANON, Authorization: `Bearer ${(await signIn.json()).access_token}`, 'Content-Type': 'application/json' }, body: '{}' });
 const me = ctx.ok ? await ctx.json() : null;
 console.log(me?.isAdmin ? '✓ Test sign-in works, and FIE sees you as pilot admin' : `✗ Signed in, but FIE didn’t confirm admin access (${ctx.status}).`);
-console.log('\nNow open http://localhost:4310 and sign in with this email and password.\n');
+console.log('\nSign in with this email and password (Sign in with email): FIE opens the FIE Console, your developer dashboard.\n');

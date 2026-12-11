@@ -899,7 +899,6 @@ export async function getSetupProgress(orgId) {
 }
 
 /** Pilot administration (cloud only). Every call is checked by the database. */
-export const isPilotAdmin = () => isCloud && Boolean(cloud.context()?.isAdmin);
 /** The open company's name (for instructions such as the setup code). */
 export const currentCompanyName = () => (isCloud ? cloud.currentCompany()?.name : db.organisations?.[0]?.name) || '';
 /** Administrative actions in the open company (CEOs and Administrators; cloud only). */

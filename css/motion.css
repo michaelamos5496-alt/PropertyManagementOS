@@ -1,0 +1,101 @@
+/* ==========================================================================
+   FIE — Entrance motion for figures and charts, and the splash sequence.
+
+   Charts animate only when a page is arrived at (#view.is-entering, set by
+   the router on navigation), not when the same page refreshes its data. They
+   hold still while the splash screen is still up. Figures count up in
+   js/utils/countUp.js. Reduced-motion users get none of it (main.css cuts
+   every animation to 1ms; countUp.js skips).
+   ========================================================================== */
+
+/* ---- Charts ------------------------------------------------------------- */
+#view.is-entering .tick-chart__mark {
+  transform-origin: 50% 100%;
+  animation: fie-grow-y 720ms var(--ease-out) both;
+  animation-delay: calc(120ms + var(--i, 0) * 22ms);
+}
+#view.is-entering .tick-chart__flag {
+  animation: fie-fade-up 420ms var(--ease-out) both;
+  animation-delay: calc(520ms + var(--i, 0) * 22ms);
+}
+
+#view.is-entering .meter__fill,
+#view.is-entering .perf-bar__fill {
+  transform-origin: 0 50%;
+  animation: fie-grow-x 900ms var(--ease-out) both;
+  animation-delay: 160ms;
+}
+#view.is-entering .occupancy-row:nth-child(2) .meter__fill { animation-delay: 220ms; }
+#view.is-entering .occupancy-row:nth-child(3) .meter__fill { animation-delay: 280ms; }
+#view.is-entering .occupancy-row:nth-child(4) .meter__fill { animation-delay: 340ms; }
+#view.is-entering .occupancy-row:nth-child(n+5) .meter__fill { animation-delay: 400ms; }
+
+#view.is-entering .pair-chart__bar {
+  transform-origin: 50% 100%;
+  animation: fie-grow-y 720ms var(--ease-out) both;
+  animation-delay: 140ms;
+}
+
+#view.is-entering .dot-matrix__dot {
+  animation: fie-dot 380ms var(--ease-out) both;
+  animation-delay: calc(100ms + var(--i, 0) * 9ms);
+}
+
+#view.is-entering .ruler__marker {
+  animation: fie-ruler 1000ms var(--ease-out) both;
+  animation-delay: 200ms;
+}
+
+/* Hold everything until the splash has gone. */
+body:has(#splash:not(.is-leaving)) #view * { animation-play-state: paused !important; }
+
+@keyframes fie-grow-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes fie-grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes fie-fade-up { from { opacity: 0; transform: translate(-50%, 4px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes fie-dot { from { opacity: 0; transform: scale(0.2); } 60% { opacity: 1; transform: scale(1.25); } to { opacity: 1; transform: scale(1); } }
+@keyframes fie-ruler { from { bottom: 0%; opacity: 0; } 30% { opacity: 1; } }
+
+/* ---- Splash ------------------------------------------------------------- */
+.splash { animation: fie-splash-drift 9s ease-in-out infinite alternate; }
+.splash__inner { animation: none; }
+
+.splash__mark-wrap { position: relative; display: grid; place-items: center; }
+.splash__mark-wrap::before {
+  content: "";
+  position: absolute;
+  inset: -14px;
+  border-radius: 30px;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.22), transparent);
+  animation: fie-splash-glow 2.4s ease-in-out 700ms infinite;
+  opacity: 0;
+}
+.splash__mark { animation: fie-splash-pop 700ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
+.splash__mark .splash__draw path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: fie-splash-draw 700ms var(--ease-out, ease) forwards;
+}
+.splash__mark .splash__draw path:nth-child(1) { animation-delay: 260ms; }
+.splash__mark .splash__draw path:nth-child(2) { animation-delay: 480ms; }
+.splash__mark .splash__draw path:nth-child(3) { animation-delay: 380ms; }
+
+.splash__name { animation: fie-splash-rise 600ms var(--ease-out, ease) 380ms both; }
+.splash__tagline { animation: fie-splash-rise 600ms var(--ease-out, ease) 500ms both; }
+.splash__bar { animation: fie-splash-fade 500ms ease 700ms both; }
+
+.splash.is-leaving .splash__inner {
+  transform: scale(1.04);
+  opacity: 0;
+  transition: transform 400ms var(--ease-out, ease), opacity 300ms ease;
+}
+
+@keyframes fie-splash-pop { from { opacity: 0; transform: scale(0.6) rotate(-8deg); } to { opacity: 1; transform: none; } }
+@keyframes fie-splash-draw { to { stroke-dashoffset: 0; } }
+@keyframes fie-splash-rise { from { opacity: 0; transform: translateY(10px); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes fie-splash-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fie-splash-glow { 0%, 100% { opacity: 0; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.08); } }
+@keyframes fie-splash-drift { from { background-position: center, 45% 30%; } to { background-position: center, 55% 36%; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .splash__mark .splash__draw path { stroke-dashoffset: 0; }
+}
