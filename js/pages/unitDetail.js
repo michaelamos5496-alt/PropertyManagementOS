@@ -79,7 +79,7 @@ export default async function unitDetailPage(ctx) {
       <div>
         <p class="page-head__meta"><a class="unit-head__crumb" href="${propertyHref}">${p.name}</a> · ${u.placement}</p>
         <h1 class="display page-head__title" style="max-width:none">Unit ${u.label}</h1>
-        <p class="page-head__lede">${u.variantName || u.typeLabel}${u.sizeSqm ? ` · ${u.sizeSqm} m²` : ''}</p>
+        <p class="page-head__lede">${u.room ? `Bed ${u.bed} in room ${u.room} · ` : ''}${u.variantName || u.typeLabel}${u.sizeSqm ? ` · ${u.sizeSqm} m²` : ''}</p>
         <div class="property-head__tags">
           <span class="glass-tag"><span class="status-dot" style="--dot:var(--unit-${u.status})"></span>${UNIT_STATUS[u.status].label}</span>
           ${u.rentFrequency !== 'monthly' ? html`<span class="glass-tag">${u.frequencyLabel} rent</span>` : ''}
@@ -107,6 +107,7 @@ export default async function unitDetailPage(ctx) {
         <p class="meta">per ${u.rentPer}${u.rentFrequency !== 'monthly' ? ` · ${money(u.monthlyRent, { whole: true })} a month` : ''}</p>
         <div class="unit-facts">
           ${fact('door', 'Category', u.typeLabel)}
+          ${u.room ? fact('users', 'Shared room', `Bed ${u.bed} of room ${u.room}, let on its own lease`) : ''}
           ${u.variantName ? fact('layers', 'Variant', html`<a href="${propertyHref}?tab=variants">${u.variantName}</a>`) : ''}
           ${fact('layers', 'Placement', html`<a href="${propertyHref}?tab=structure">${u.placement}</a>`)}
           ${specs}

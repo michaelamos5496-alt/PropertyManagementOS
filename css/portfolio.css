@@ -321,7 +321,7 @@ a.unit-tile { color: inherit; text-decoration: none; }
 .variant-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) repeat(3, minmax(0, 0.8fr)) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.8fr) auto;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) repeat(4, minmax(0, 0.8fr)) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.8fr) auto;
   gap: var(--space-2);
   align-items: end;
   padding: var(--space-3);
@@ -366,4 +366,27 @@ a.unit-tile { color: inherit; text-decoration: none; }
 .listing-gallery:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 @media (min-width: 900px) {
   .listing-card__facts { grid-template-columns: minmax(110px, max-content) 1fr minmax(110px, max-content) 1fr; column-gap: 24px; }
+}
+
+/* Floor by floor (js/components/floorPlan.js) */
+.floor-plan { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
+.floor-plan__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.floor-plan__head > div { display: flex; flex-direction: column; gap: 2px; }
+.floor-plan__title { font-weight: var(--weight-semibold); font-size: var(--text-sm); }
+.floor-plan__wrap { max-height: 420px; overflow: auto; border: 1px solid var(--color-line); border-radius: var(--radius-md); }
+.floor-plan__table th, .floor-plan__table td { vertical-align: middle; }
+.floor-plan__table thead th { position: sticky; top: 0; z-index: 1; background: var(--color-surface); }
+.floor-plan__input { width: 72px; margin-left: auto; text-align: right; }
+.floor-plan .field__error:empty { display: none; }
+.floor-plan[hidden] { display: none; }
+
+/* Variant rows wrap by the width of the form they sit in, not the window. */
+.variant-rows { container-type: inline-size; }
+@container (max-width: 980px) {
+  .variant-row { grid-template-columns: repeat(5, minmax(0, 1fr)) auto; }
+  .variant-row [data-field$=".name"], .variant-row [data-field$=".unitType"] { grid-column: span 2; }
+}
+@container (max-width: 520px) {
+  .variant-row { grid-template-columns: 1fr 1fr; }
+  .variant-row [data-field$=".name"], .variant-row [data-field$=".unitType"] { grid-column: span 2; }
 }

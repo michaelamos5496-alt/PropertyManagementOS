@@ -20,7 +20,7 @@ import { confirmDialog } from '../components/modal.js';
 import { toast } from '../components/toast.js';
 import { openActionMenu } from '../components/actionMenu.js';
 import {
-  openBuildingForm, openFloorForm, openUnitForm, openDocumentForm, archiveWithConfirm, restoreArchived,
+  openBuildingForm, openFloorForm, openCopyFloorForm, openUnitForm, openDocumentForm, archiveWithConfirm, restoreArchived,
   openVariantForm, openVariantUnitsForm, variantPrice,
 } from '../components/structureForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
@@ -864,12 +864,14 @@ export default async function propertyDetailPage(ctx) {
     const f = findFloor(id);
     openActionMenu(trigger, [
       { id: 'unit', label: 'Add a unit to this floor', icon: 'plus' },
+      { id: 'copy', label: 'Copy to new floors above', icon: 'layers' },
       { id: 'edit', label: p.buildings.length > 1 ? 'Edit or move floor' : 'Edit floor', icon: 'edit' },
       'divider',
       { id: 'archive', label: 'Archive floor', icon: 'archive', danger: true },
       { id: 'delete', label: 'Delete floor', icon: 'trash', danger: true },
     ], (choice) => {
       if (choice === 'unit') openUnitForm({ property: p, preset: { buildingId: f.building.id, floorId: id } });
+      if (choice === 'copy') openCopyFloorForm({ property: p, floor: f });
       if (choice === 'edit') openFloorForm({ property: p, floor: { ...f, buildingId: f.building.id } });
       if (choice === 'archive') archiveWithConfirm('floor', id, `${f.building.name} · ${f.name}`);
       if (choice === 'delete') deleteWithConfirm('floor', id, `${f.building.name} · ${f.name}`, { confirmText: f.name });

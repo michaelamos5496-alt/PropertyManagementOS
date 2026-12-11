@@ -150,6 +150,7 @@ export const updateBuilding = audited('properties', 'building.updated', portfoli
 export const archiveBuilding = audited('properties', 'building.archived', portfolio.archiveBuilding);
 export const restoreBuilding = audited('properties', 'building.restored', portfolio.restoreBuilding);
 export const createFloor = audited('properties', 'floor.created', portfolio.createFloor);
+export const copyFloor = audited('properties', 'floor.copied', portfolio.copyFloor);
 export const updateFloor = audited('properties', 'floor.updated', portfolio.updateFloor);
 export const archiveFloor = audited('properties', 'floor.archived', portfolio.archiveFloor);
 export const restoreFloor = audited('properties', 'floor.restored', portfolio.restoreFloor);
@@ -898,7 +899,7 @@ export async function getSetupProgress(orgId) {
   };
 }
 
-/** Pilot administration (cloud only). Every call is checked by the database. */
+/** Administration — the FIE Console (cloud only). Every call is checked by the database. */
 /** The open company's name (for instructions such as the setup code). */
 export const currentCompanyName = () => (isCloud ? cloud.currentCompany()?.name : db.organisations?.[0]?.name) || '';
 /** Administrative actions in the open company (CEOs and Administrators; cloud only). */

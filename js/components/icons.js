@@ -35,6 +35,7 @@ const paths = {
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8.5 12.3 2.4 2.4 4.6-4.9"/>',
   arrowUpRight: '<path d="M7 17 17 7M8 7h9v9"/>',
+  arrowUp: '<path d="M12 19V5M5 12l7-7 7 7"/>',
   arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   arrowDownLeft: '<path d="M17 7 7 17M16 17H7V8"/>',
   sliders: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',

@@ -1,0 +1,100 @@
+/**
+ * Floor-by-floor building setup, copying a floor upwards, and beds let
+ * separately (a room with 4 beds takes 4 leases at once).
+ */
+globalThis.FIE_ENV = { dataSource: 'cloud', environment: 'local', supabaseUrl: 'https://example.supabase.co', supabaseAnonKey: 'sb_publishable_test' };
+
+const P = process.argv[2];
+const dbm = await import(P + '/js/services/demoDatabase.js');
+const repo = await import(P + '/js/services/repository.js');
+const { emptyWorkspace } = await import(P + '/js/data/workspace.js');
+const { ymd } = await import(P + '/js/utils/dates.js');
+const { setActorByEmail } = await import(P + '/js/services/access.js');
+
+const t = (name, cond, extra = '') => console.log(cond ? 'ok  ' : 'FAIL', name, cond ? '' : (typeof extra === 'string' ? extra : JSON.stringify(extra)));
+const throws = async (name, fn, re, field) => {
+  try { await fn(); t(name, false, 'did not refuse'); } catch (e) { t(name, (!re || re.test(e.message)) && (!field || e.field === field), `${e.message} (${e.field})`); }
+};
+
+const company = { id: '6a1e0e9e-2222-4c1d-9a5e-0000000000b2', name: 'Bed Test Lettings', city: 'Kumasi', currency: 'GHS' };
+const ceo = { userId: 'b2c3d4e5-0000-4000-8000-0000000000cd', email: 'ceo@bedtest.example.com', name: 'Akua Boateng' };
+dbm.replaceData(emptyWorkspace(company, ceo));
+setActorByEmail(ceo.email);
+const org = company.id;
+const db = dbm.db;
+const base = { type: 'apartments', address: '3 Hostel Road', area: 'Ayeduase', city: 'Kumasi', region: 'Ashanti', owner: 'Bed Test Lettings', manager: 'Akua Boateng', ownershipType: 'company', rentFrequency: 'monthly' };
+const unitsOn = (floorId) => db.units.filter((u) => u.floorId === floorId && !u.archivedAt);
+
+// ---- 1. A building planned floor by floor, with a 4-bed room type
+const variants = [
+  { name: '1-bedroom apartment', unitType: 'apartment', bedrooms: 1, bathrooms: 1, rent: 1500, rentFrequency: 'monthly', count: 0 },
+  { name: 'Hostel room (4 beds)', unitType: 'room', bedrooms: 1, bathrooms: 0, bedSpaces: 4, rent: 400, rentFrequency: 'monthly', count: 0 },
+];
+const prop = await repo.createProperty(org, {
+  ...base, name: 'Ayeduase Hall',
+  setup: { layout: 'building', buildingName: 'Main Block', floors: 3 },
+  variants,
+  floorPlan: [[2, 1], [2, 1], [0, 3]],
+});
+const building = db.buildings.find((b) => b.propertyId === prop.id);
+const floors = db.floors.filter((f) => f.buildingId === building.id).sort((a, b) => a.level - b.level);
+t('the planned building has 3 floors', floors.length === 3, floors.length);
+const g = unitsOn(floors[0].id);
+t('ground floor: 2 apartments and one 4-bed room (6 lettable)', g.filter((u) => u.type === 'apartment').length === 2 && g.filter((u) => u.room).length === 4, g.map((u) => u.label));
+const top = unitsOn(floors[2].id);
+t('second floor: 3 hostel rooms → 12 beds, no apartments', top.length === 12 && top.every((u) => u.room && u.bed), top.map((u) => u.label));
+const rooms = [...new Set(top.map((u) => u.room))];
+t('…in 3 rooms, beds A to D in each', rooms.length === 3 && rooms.every((r) => ['A', 'B', 'C', 'D'].every((b) => top.some((u) => u.room === r && u.bed === b && u.label === `${r}-${b}`))), rooms);
+const all = db.units.filter((u) => u.propertyId === prop.id);
+t('every room and bed name is unique', new Set(all.map((u) => u.label.toLowerCase())).size === all.length);
+t('each bed carries the per-bed rent and the variant', top.every((u) => u.rent === 400 && u.variantId));
+t('the variant remembers its beds', db.variants.find((v) => v.propertyId === prop.id && v.name.startsWith('Hostel')).bedSpaces === 4);
+
+await throws('a floor plan cell over 60 is refused', () => repo.createProperty(org, { ...base, name: 'Too Big Hall', setup: { layout: 'building', buildingName: 'B', floors: 2 }, variants, floorPlan: [[61, 0], [0, 0]] }), /0 to 60/, 'floorPlan');
+await throws('an empty floor plan is refused', () => repo.createProperty(org, { ...base, name: 'Empty Hall', setup: { layout: 'building', buildingName: 'B', floors: 2 }, variants, floorPlan: [[0, 0], [0, 0]] }), /at least one floor/, 'floorPlan');
+
+// ---- 2. Adding a building to the property, floor by floor
+const vApt = db.variants.find((v) => v.propertyId === prop.id && v.unitType === 'apartment');
+const vRoom = db.variants.find((v) => v.propertyId === prop.id && v.unitType === 'room');
+const b2 = await repo.createBuilding(prop.id, { name: 'Annex', floors: 2, floorPlan: [{ [vApt.id]: 1, [vRoom.id]: 2 }, { [vApt.id]: 3 }] });
+const b2floors = db.floors.filter((f) => f.buildingId === b2.id).sort((a, b) => a.level - b.level);
+t('a new building is filled floor by floor', b2.unitsCreated === 1 + 8 + 3 && unitsOn(b2floors[0].id).length === 9 && unitsOn(b2floors[1].id).length === 3, b2.unitsCreated);
+
+// ---- 3. Copying a floor upwards
+const copied = await repo.copyFloor(floors[1].id, { copies: 2 });
+const now = db.floors.filter((f) => f.buildingId === building.id && !f.archivedAt).sort((a, b) => a.level - b.level);
+t('copying a floor adds new floors above the top one', copied.floorsCreated === 2 && now.length === 5 && now.at(-1).level === 4, now.map((f) => f.level));
+const src = unitsOn(floors[1].id);
+const c1 = unitsOn(now[3].id);
+const sig = (list) => list.map((u) => `${u.type}|${u.variantId}|${u.rent}|${u.room ? 'bed' : 'whole'}`).sort().join(',');
+t('…each with the same rooms, beds and rents', c1.length === src.length && sig(c1) === sig(src), { src: src.map((u) => u.label), c1: c1.map((u) => u.label) });
+t('…numbered for their own floor, all names still unique', !c1.some((u) => src.some((s) => s.label === u.label)) && new Set(db.units.filter((u) => u.propertyId === prop.id).map((u) => u.label)).size === db.units.filter((u) => u.propertyId === prop.id).length, c1.map((u) => u.label));
+t('…and vacant', c1.every((u) => u.status === 'vacant' && !u.leaseId));
+const emptyFloor = await repo.createFloor({ buildingId: building.id, level: 9 });
+await throws('an empty floor can’t be copied', () => repo.copyFloor(emptyFloor.id, { copies: 1 }), /no rooms or units/);
+await throws('copies must be 1 to 40', () => repo.copyFloor(floors[1].id, { copies: 0 }), /1 to 40/, 'copies');
+
+// ---- 4. A single room with beds
+const r50 = await repo.createUnit(prop.id, { label: 'R-50', type: 'room', rent: 350, rentFrequency: 'monthly', status: 'vacant', bedSpaces: 4 });
+const r50beds = db.units.filter((u) => u.room === 'R-50');
+t('a room with 4 beds becomes 4 lettable beds', r50.unitsCreated === 4 && r50beds.map((u) => u.label).sort().join(',') === 'R-50-A,R-50-B,R-50-C,R-50-D', r50beds.map((u) => u.label));
+await throws('a room whose bed names are taken is refused', () => repo.createUnit(prop.id, { label: 'R-50', type: 'room', rent: 350, rentFrequency: 'monthly', status: 'vacant', bedSpaces: 2 }), /already used/, 'label');
+await throws('more than 20 beds is refused', () => repo.createUnit(prop.id, { label: 'R-60', type: 'room', rent: 350, rentFrequency: 'monthly', status: 'vacant', bedSpaces: 21 }), /Beds let separately/, 'bedSpaces');
+const nextRoom = await repo.suggestUnitLabels(prop.id, { unitType: 'room' });
+t('the next room name continues from rooms, not beds', nextRoom.labels[0] === 'R-51', nextRoom.labels[0]);
+
+// ---- 5. Four tenants, four leases, one room
+const today = ymd();
+const leases = [];
+for (const [i, bed] of r50beds.entries()) {
+  const tenant = await repo.createTenant(org, { type: 'individual', name: `Student ${'ABCD'[i]} Mensah`, phone: `024400010${i}` });
+  leases.push(await repo.createLease(org, { tenantId: tenant.id, unitId: bed.id, startDate: today, termMonths: 9, rent: 350, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 }));
+}
+t('room R-50 takes 4 leases at the same time, one per bed', leases.length === 4 && new Set(leases.map((l) => l.unitId)).size === 4);
+t('…and all 4 beds are occupied by different tenants', r50beds.every((u) => u.status === 'occupied') && new Set(r50beds.map((u) => u.tenantId)).size === 4);
+const extra = await repo.createTenant(org, { type: 'individual', name: 'Late Comer', phone: '0244000199' });
+await throws('a fifth tenant can’t take a bed that is already let', () => repo.createLease(org, { tenantId: extra.id, unitId: r50beds[0].id, startDate: today, termMonths: 6, rent: 350, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 }), /let to|booked/);
+const charges = db.charges.filter((c) => leases.some((l) => l.id === c.leaseId));
+t('each bed’s lease has its own rent schedule', new Set(charges.map((c) => c.leaseId)).size === 4, charges.length);
+const summary = await repo.getPortfolioSummary(org);
+t('occupancy counts beds', summary.occupied === 4, summary);

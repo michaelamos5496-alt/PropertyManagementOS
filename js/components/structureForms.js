@@ -19,6 +19,7 @@ const openModal = (options) => {
 import { toast } from './toast.js';
 import { icon } from './icons.js';
 import { mountImagePicker } from './imagePicker.js';
+import { createFloorPlan } from './floorPlan.js';
 import {
   field, group, section, options, checkboxGroup, readForm, bindValidation, applyServerError,
   formErrorBanner, setBusy, demoNotice, rules,
@@ -52,6 +53,7 @@ async function save(form, submit, run, { success, onSaved, dialog }) {
 
 export function openBuildingForm({ property, building = null, onSaved }) {
   const editing = Boolean(building);
+  const variants = editing ? [] : (property.variants || []).filter((v) => !v.archived);
   const dialog = openModal({
     title: editing ? `Edit ${building.name}` : 'Add a building',
     subtitle: `${property.name}${editing ? '' : ' · You can add floors now or later.'}`,
@@ -61,9 +63,11 @@ export function openBuildingForm({ property, building = null, onSaved }) {
         <div class="form-grid">
           ${field({ name: 'name', label: 'Building name', control: html`<input class="input" name="name" value="${building?.name || ''}" placeholder="e.g. Block C" autocomplete="off" autofocus>` })}
           ${field({ name: 'code', label: 'Code', optional: true, hint: 'Prefixes unit numbers, e.g. C-101.', control: html`<input class="input input--caps" name="code" value="${building?.code || ''}" maxlength="4" placeholder="Auto" autocomplete="off" data-caps>` })}
-          ${editing ? '' : field({ name: 'floors', label: 'Floors to create', optional: true, hint: 'Empty floors from the ground up. Add units to them afterwards.', control: html`<input class="input num" name="floors" type="number" min="0" max="40" value="1" inputmode="numeric">` })}
+          ${editing ? '' : field({ name: 'floors', label: 'Floors to create', optional: true, hint: variants.length ? 'From the ground up. Say below what is on each floor.' : 'Empty floors from the ground up. Add units to them afterwards.', control: html`<input class="input num" name="floors" type="number" min="0" max="40" value="1" inputmode="numeric">` })}
           ${field({ name: 'description', label: 'Notes', full: true, optional: true, control: html`<textarea class="input" name="description" maxlength="400" placeholder="Access, lift, meter room…">${building?.description || ''}</textarea>` })}
         </div>
+        ${!editing && variants.length ? html`<div class="floor-plan field" data-field="floorPlan"><div data-floor-plan></div><p class="field__error" role="alert"></p></div>` : ''}
+        ${!editing && !variants.length ? html`<p class="meta">To fill the floors with rooms by kind, add the kinds first (Variants), or add rooms to each floor afterwards.</p>` : ''}
         ${demoNotice()}
       </form>`,
     footer: html`
@@ -72,6 +76,14 @@ export function openBuildingForm({ property, building = null, onSaved }) {
   });
   const form = $('#building-form', dialog.element);
   const submit = $('[data-submit]', dialog.element);
+  const planHost = $('[data-floor-plan]', form);
+  const plan = planHost ? createFloorPlan(planHost) : null;
+  const syncPlan = () => plan?.set({
+    floors: Number(form.elements.floors.value) || 0,
+    columns: variants.map((v) => ({ key: v.id, label: v.name, beds: v.bedSpaces || 0 })),
+    defaults: (floors, columns) => Array.from({ length: floors }, () => Object.fromEntries(columns.map((c) => [c.key, 0]))),
+  });
+  if (plan) { syncPlan(); form.elements.floors.addEventListener('input', syncPlan); }
   const validate = bindValidation(form, {
     name: rules.minLength(2, 'Enter a building name.'),
     code: (v) => (!v || /^[A-Za-z0-9]{1,4}$/.test(v) ? '' : 'Use 1–4 letters or numbers.'),
@@ -81,9 +93,10 @@ export function openBuildingForm({ property, building = null, onSaved }) {
     event.preventDefault();
     if (!validate()) return;
     const data = readForm(form);
+    if (plan) data.floorPlan = plan.values();
     save(form, submit, () => (editing ? repo.updateBuilding(building.id, data) : repo.createBuilding(property.id, data)), {
       dialog, onSaved,
-      success: (b) => ({ title: editing ? 'Building updated' : `${b.name} added`, text: property.name }),
+      success: (b) => ({ title: editing ? 'Building updated' : `${b.name} added`, text: b.unitsCreated ? `${property.name} · ${b.unitsCreated} vacant ${b.unitsCreated === 1 ? 'room or unit' : 'rooms and units'} ready to let.` : property.name }),
     });
   });
 }
@@ -91,6 +104,65 @@ export function openBuildingForm({ property, building = null, onSaved }) {
 /* ---------------------------------------------------------------------- */
 /* Floor                                                                   */
 /* ---------------------------------------------------------------------- */
+
+/** Copy a floor's rooms to new floors above the building's top floor. */
+export function openCopyFloorForm({ property, floor, onSaved }) {
+  const units = floor.units || [];
+  const rooms = new Map();
+  for (const u of units) {
+    const key = u.room || u.label;
+    const r = rooms.get(key) || { kind: u.variantName || u.typeLabel, beds: 0 };
+    if (u.room) r.beds += 1;
+    rooms.set(key, r);
+  }
+  const kinds = new Map();
+  for (const r of rooms.values()) {
+    const name = r.beds > 1 ? `${r.kind} (${r.beds} beds)` : r.kind;
+    kinds.set(name, (kinds.get(name) || 0) + 1);
+  }
+  const mix = [...kinds].map(([name, n]) => `${n} × ${name}`).join(', ');
+  const top = Math.max(...floor.building.floors.map((f) => f.level));
+  const topName = floor.building.floors.find((f) => f.level === top)?.name || 'the top floor';
+  if (!units.length) {
+    toast({ tone: 'info', title: `${floor.name} is empty`, text: 'Add rooms or units to it first, then copy it.' });
+    return;
+  }
+  const dialog = openModal({
+    title: `Copy ${floor.name}`,
+    subtitle: `${floor.building.name} · ${property.name}`,
+    body: html`
+      <form class="form" id="copy-floor-form" novalidate>
+        ${formErrorBanner()}
+        <p class="muted">Each new floor gets the same rooms as ${floor.name}: ${mix}. They are numbered for their own floor and start vacant.${pricesLocked() ? ' Rent comes from each room’s variant (the CEO sets prices).' : ''}</p>
+        <div class="form-grid">
+          ${field({ name: 'copies', label: 'How many new floors', hint: `Added above ${topName}.`, control: html`<input class="input num" name="copies" type="number" min="1" max="40" value="1" inputmode="numeric" autofocus>` })}
+        </div>
+        <p class="meta" data-copy-summary aria-live="polite"></p>
+        ${demoNotice()}
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="copy-floor-form" data-submit>Create floors</button>`,
+  });
+  const form = $('#copy-floor-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  const summary = () => {
+    const n = Math.max(0, Math.floor(Number(form.elements.copies.value) || 0));
+    $('[data-copy-summary]', form).textContent = n ? `Creates ${n} ${n === 1 ? 'floor' : 'floors'} with ${n * units.length} vacant ${n * units.length === 1 ? 'room or bed' : 'rooms and beds'} in all.` : '';
+  };
+  summary();
+  form.addEventListener('input', summary);
+  const validate = bindValidation(form, { copies: rules.number('Floors', { min: 1, max: 40, integer: true, optional: false }) });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    const data = readForm(form);
+    save(form, submit, () => repo.copyFloor(floor.id, data), {
+      dialog, onSaved,
+      success: (r) => ({ title: `${r.floorsCreated} ${r.floorsCreated === 1 ? 'floor' : 'floors'} added`, text: `${r.unitsCreated} vacant ${r.unitsCreated === 1 ? 'room or bed' : 'rooms and beds'} ready to let in ${floor.building.name}.` }),
+    });
+  });
+}
 
 export async function openFloorForm({ property, floor = null, buildingId = null, onSaved }) {
   const buildings = await repo.listBuildingsForProperty(property.id);
@@ -190,7 +262,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
     ...(presetVariant ? {
       variantId: presetVariant.id, type: presetVariant.unitType, bedrooms: presetVariant.bedrooms, bathrooms: presetVariant.bathrooms,
       sizeSqm: presetVariant.sizeSqm, rent: presetVariant.rent ?? '', rentFrequency: presetVariant.rentFrequency,
-      furnishing: presetVariant.furnishing, amenities: presetVariant.amenities, images: presetVariant.images,
+      furnishing: presetVariant.furnishing, amenities: presetVariant.amenities, images: presetVariant.images, bedSpaces: presetVariant.bedSpaces,
     } : {}),
   };
   // An archived variant stays selectable for the units already linked to it.
@@ -233,6 +305,10 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
             ${field({ name: 'bathrooms', label: 'Bathrooms', optional: true, control: html`<input class="input num" name="bathrooms" type="number" min="0" max="20" step="0.5" value="${u.bathrooms ?? ''}" inputmode="decimal">` })}
             ${field({ name: 'sizeSqm', label: 'Size (m²)', optional: true, control: html`<input class="input num" name="sizeSqm" type="number" min="1" step="0.1" value="${u.sizeSqm ?? ''}" inputmode="decimal">` })}
           </div>
+          ${editing ? (unit.room ? html`<p class="meta">Bed ${unit.bed} in room ${unit.room}, let on its own lease.</p>` : '') : html`<div class="form-grid">
+            ${field({ name: 'bedSpaces', label: 'Beds let separately', optional: true, hint: 'For a room shared by several tenants (e.g. a hostel room with 4 beds): each bed gets its own tenant, lease and rent. The rent above is per bed. Leave blank to let the room whole.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${u.bedSpaces ?? ''}" inputmode="numeric" placeholder="–">` })}
+          </div>
+          <p class="meta" data-beds-note aria-live="polite"></p>`}
           <div class="form-grid">
             ${field({ name: 'furnishing', label: 'Furnishing', control: html`<select class="input" name="furnishing">${options(Object.entries(FURNISHING), u.furnishing)}</select>` })}
           </div>
@@ -272,6 +348,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
     set('bedrooms', v.bedrooms);
     set('bathrooms', v.bathrooms);
     set('sizeSqm', v.sizeSqm);
+    set('bedSpaces', v.bedSpaces);
     set('furnishing', v.furnishing);
     if (!occupied) {
       if (v.rent != null) set('rent', v.rent);
@@ -332,6 +409,16 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
   form.addEventListener('input', rentNote);
   form.addEventListener('change', rentNote);
   rentNote();
+  const bedsNote = () => {
+    const note = $('[data-beds-note]', form);
+    if (!note) return;
+    const beds = Math.floor(Number(form.elements.bedSpaces.value) || 0);
+    const label = form.elements.label.value.trim() || 'the room';
+    note.textContent = beds > 1 ? `Creates ${beds} beds: ${label}-A to ${label}-${'ABCDEFGHJKLMNPQRSTUV'[Math.min(beds, 20) - 1]}, each let on its own lease.` : '';
+  };
+  form.addEventListener('input', bedsNote);
+  form.addEventListener('change', bedsNote);
+  bedsNote();
 
   const validate = bindValidation(form, {
     label: rules.required('Room / unit number'),
@@ -340,6 +427,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
     bathrooms: halfRule('Bathrooms'),
     sizeSqm: rules.number('Size', { min: 1, max: 100000 }),
     rent: rules.number('Rent', { min: 0, max: 10_000_000, optional: false }),
+    ...(editing ? {} : { bedSpaces: rules.number('Beds let separately', { min: 1, max: 20, integer: true }) }),
   });
 
   form.addEventListener('submit', (event) => {
@@ -350,7 +438,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
     if (!form.elements.buildingId.value) Object.assign(data, { buildingId: '', floorId: '' });
     save(form, submit, () => (editing ? repo.updateUnit(unit.id, data) : repo.createUnit(property.id, data)), {
       dialog, onSaved,
-      success: (saved) => ({ title: editing ? `Unit ${saved.label} updated` : `Unit ${saved.label} added`, text: `${property.name} · ${saved.placement}` }),
+      success: (saved) => ({ title: editing ? `Unit ${saved.label} updated` : saved.room ? `Room ${saved.room} added with ${saved.unitsCreated} beds` : `Unit ${saved.label} added`, text: `${property.name} · ${saved.placement}` }),
     });
   });
 }
@@ -449,6 +537,9 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
             ${field({ name: 'bedrooms', label: 'Bedrooms', optional: true, hint: '0 for a studio', control: html`<input class="input num" name="bedrooms" type="number" min="0" max="20" value="${v.bedrooms ?? ''}" inputmode="numeric">` })}
             ${field({ name: 'bathrooms', label: 'Bathrooms', optional: true, hint: 'Halves allowed, e.g. 2.5', control: html`<input class="input num" name="bathrooms" type="number" min="0" max="20" step="0.5" value="${v.bathrooms ?? ''}" inputmode="decimal">` })}
             ${field({ name: 'sizeSqm', label: 'Size (m²)', optional: true, control: html`<input class="input num" name="sizeSqm" type="number" min="1" step="0.1" value="${v.sizeSqm ?? ''}" inputmode="decimal">` })}
+          </div>
+          <div class="form-grid">
+            ${field({ name: 'bedSpaces', label: 'Beds let separately', optional: true, hint: 'For rooms shared by several tenants (e.g. hostel rooms with 4 beds): each new room of this kind becomes that many beds, each with its own tenant, lease and rent. The rent below is then per bed. Rooms already created don’t change.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${v.bedSpaces ?? ''}" inputmode="numeric" placeholder="–">` })}
           </div>`)}
 
         ${section('Price', html`
@@ -505,6 +596,7 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
     bedrooms: rules.number('Bedrooms', { min: 0, max: 20, integer: true }),
     bathrooms: halfRule('Bathrooms'),
     sizeSqm: rules.number('Size', { min: 1, max: 100000 }),
+    bedSpaces: rules.number('Beds let separately', { min: 1, max: 20, integer: true }),
     rent: rules.number('Rent', { min: 0, max: 10_000_000 }),
     rentMax: (val, f) => rules.number('Upper rent', { min: 0, max: 10_000_000 })(val)
       || (val !== '' && f.elements.rent.value === '' ? 'Enter the starting rent first.' : '')

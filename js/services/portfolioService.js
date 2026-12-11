@@ -345,6 +345,11 @@ function documentRecord(propertyId, orgId, doc) {
  * input.variants: [{ name, unitType, bedrooms, bathrooms, sizeSqm, rent, rentMax, rentFrequency, furnishing, amenities, count }]
  *   The variants are saved with the property; with a building or direct layout,
  *   `count` units of each are created (spread over the floors, ground first).
+ * input.floorPlan (building layout with variants): one entry per floor, ground
+ *   first, each an array of how many rooms of each variant (in variant order)
+ *   are on that floor. Without it, the units are spread evenly.
+ * A variant with bedSpaces > 1 makes each room that many beds, each let on
+ *   its own lease (room A-101 → beds A-101-A, A-101-B …).
  * Without variants, setup may instead carry { unitsPerFloor, units, unitType, rent, rentFrequency }.
  * input.documents: [{ name, category, fileType, sizeKb }] (records only)
  */
@@ -392,9 +397,12 @@ export async function createProperty(orgId, input) {
     if (seen.has(key)) fail(`Variant ${i + 1}: two variants are called "${vf.name}".`, `variants.${i}.name`);
     seen.add(key);
   });
+  const plan = layout === 'building' && variants.length && Array.isArray(input.floorPlan) ? floorPlanOf(input.floorPlan, unitSpec.floors, variants.length) : null;
+  if (plan) variants.forEach((v, i) => { v.count = plan.reduce((n, row) => n + row[i], 0); });
   const variantUnits = variants.reduce((n, v) => n + v.count, 0);
-  if (variants.length && layout !== 'empty' && !variantUnits) fail('Enter how many units of at least one variant to create, or choose "Start empty".', 'variants.0.count');
-  if (variantUnits > 400) fail('Create at most 400 units at once.', 'variants.0.count');
+  if (variants.length && layout !== 'empty' && !variantUnits) fail(plan ? 'Enter how many rooms or units are on at least one floor, or choose "Start empty".' : 'Enter how many units of at least one variant to create, or choose "Start empty".', plan ? 'floorPlan' : 'variants.0.count');
+  if (variantUnits > 400) fail('Create at most 400 rooms or units at once.', plan ? 'floorPlan' : 'variants.0.count');
+  if (variants.reduce((n, v) => n + v.count * Math.max(1, v.fields.bedSpaces || 1), 0) > 1000) fail('Create at most 1,000 beds and units at once.', plan ? 'floorPlan' : 'variants.0.count');
 
   const id = newId('prop');
   const now = new Date().toISOString();
@@ -405,7 +413,14 @@ export async function createProperty(orgId, input) {
   const records = variants.map((v) => ({ variant: addVariantRecord(property, v.fields), count: v.count }));
 
   let created = 0;
-  if (records.length && layout === 'building') {
+  if (records.length && layout === 'building' && plan) {
+    // Floor by floor, exactly as planned.
+    const building = addBuildingRecord(property, { name: unitSpec.buildingName, code: 'A' });
+    plan.forEach((row, level) => {
+      const floor = addFloorRecord(building, { level, name: defaultFloorName(level, unitSpec.floors) });
+      row.forEach((count, i) => { if (count) created += addUnitsToFloor(floor, building, { count, ...unitSpecFromVariant(records[i].variant) }); });
+    });
+  } else if (records.length && layout === 'building') {
     // Spread the units over the floors, ground floor first, in variant order.
     const queue = records.flatMap(({ variant, count }) => Array.from({ length: count }, () => variant));
     const building = addBuildingRecord(property, { name: unitSpec.buildingName, code: 'A' });
@@ -531,17 +546,33 @@ function buildingFields(property, input, existing = null) {
   return { name, code, description: text(input.description).slice(0, 400) };
 }
 
-/** input: { name, code?, description?, floors? } — floors: create N empty floors (0…N-1). */
+/**
+ * input: { name, code?, description?, floors?, floorPlan? } — floors: create N
+ * floors (0…N-1). floorPlan (optional): one entry per floor, ground first,
+ * each { [variantId]: rooms on that floor }.
+ */
 export async function createBuilding(propertyId, input) {
   await latency(200);
   const property = requireLive(scopeProperty(propertyId), 'Property');
   const fields = buildingFields(property, input);
   const floors = optionalNumber(input.floors, { field: 'floors', label: 'Floors', min: 0, max: 40, integer: true }) ?? 0;
+  const variants = liveVariantsOf(property.id);
+  const plan = floors && Array.isArray(input.floorPlan) && variants.length
+    ? floorPlanOf(input.floorPlan.map((row) => variants.map((v) => row?.[v.id] ?? 0)), floors, variants.length)
+    : null;
+  if (plan) {
+    const rooms = plan.flat().reduce((n, c) => n + c, 0);
+    if (rooms > 400) fail('Create at most 400 rooms or units at once.', 'floorPlan');
+  }
   const building = addBuildingRecord(property, fields);
-  for (let level = 0; level < floors; level += 1) addFloorRecord(building, { level, name: defaultFloorName(level, floors) });
-  logActivity({ organisationId: property.organisationId, propertyId, type: 'structure', title: 'Building added', detail: `${building.name}${floors ? ` · ${floors} ${floors === 1 ? 'floor' : 'floors'}` : ''}` });
+  let created = 0;
+  for (let level = 0; level < floors; level += 1) {
+    const floor = addFloorRecord(building, { level, name: defaultFloorName(level, floors) });
+    plan?.[level].forEach((count, i) => { if (count) created += addUnitsToFloor(floor, building, { count, ...unitSpecFromVariant(variants[i]) }); });
+  }
+  logActivity({ organisationId: property.organisationId, propertyId, type: 'structure', title: 'Building added', detail: `${building.name}${floors ? ` · ${floors} ${floors === 1 ? 'floor' : 'floors'}` : ''}${created ? ` · ${created} ${created === 1 ? 'unit' : 'units'}` : ''}` });
   commit({ type: 'building:created', id: building.id });
-  return clone(building);
+  return clone({ ...building, unitsCreated: created });
 }
 
 export async function updateBuilding(buildingId, input) {
@@ -617,12 +648,38 @@ function floorFields(building, input, existing = null) {
 
 const levelCode = (level) => (level === 0 ? 'G' : level < 0 ? `B${-level}` : String(level));
 
-/** spec: { unitType, rent, rentFrequency } or a full unit spec from a variant (with `type`). */
+/** A floor plan: `floors` rows of `columns` whole numbers (0–60 rooms each). Missing rows or cells are 0. */
+function floorPlanOf(raw, floors, columns) {
+  return Array.from({ length: floors }, (_f, level) => Array.from({ length: columns }, (_c, i) => {
+    const value = raw[level]?.[i];
+    if (value === '' || value == null) return 0;
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 0 || n > 60) fail(`${defaultFloorName(level, floors)}: rooms must be whole numbers from 0 to 60.`, 'floorPlan');
+    return n;
+  }));
+}
+
+/* Beds let separately: a room with bedSpaces > 1 becomes one unit per bed
+ * (A-101-A, A-101-B …), grouped by `room`. Each bed takes its own lease,
+ * rent schedule and receipts, under the same rules as any room. */
+export const BED_LETTERS = 'ABCDEFGHJKLMNPQRSTUV';
+const roomOf = (u) => u.room || u.label;
+
+/** Add one room at `label`: a single unit, or one unit per bed. Returns the units created. */
+function addRoomRecords(property, label, { bedSpaces, ...spec }) {
+  const beds = Number(bedSpaces) > 1 ? Math.min(Number(bedSpaces), BED_LETTERS.length) : 0;
+  if (!beds) { addUnitRecord(property, { ...spec, label }); return 1; }
+  for (let i = 0; i < beds; i += 1) addUnitRecord(property, { ...spec, label: `${label}-${BED_LETTERS[i]}`, room: label, bed: BED_LETTERS[i] });
+  return beds;
+}
+
+/** spec: { unitType, rent, rentFrequency } or a full unit spec from a variant (with `type`). Returns the units created. */
 function addUnitsToFloor(floor, building, { count, unitType, ...spec }) {
   const property = byId(db.properties, floor.propertyId);
   const { labels } = planLabels(property, { floorId: floor.id, variantId: spec.variantId, unitType: spec.type || unitType, count });
-  for (const label of labels) addUnitRecord(property, { type: unitType, ...spec, label, buildingId: building.id, floorId: floor.id });
-  return labels.length;
+  let made = 0;
+  for (const label of labels) made += addRoomRecords(property, label, { type: unitType, ...spec, buildingId: building.id, floorId: floor.id });
+  return made;
 }
 
 /**
@@ -634,7 +691,11 @@ function addUnitsToFloor(floor, building, { count, unitType, ...spec }) {
  * placement: { floorId } | { buildingId, level } (a floor not created yet) | {} (directly under the property)
  */
 function planLabels(property, { buildingId = null, floorId = null, level = null, variantId = null, unitType = null, count = 1 }) {
-  const all = liveUnitsOf(property.id);
+  // Beds share their room's name: number rooms, not beds.
+  const live = liveUnitsOf(property.id);
+  const rooms = new Map();
+  for (const u of live) if (!rooms.has(roomOf(u))) rooms.set(roomOf(u), { ...u, label: roomOf(u) });
+  const all = [...rooms.values()];
   const floor = floorId ? byId(db.floors, floorId) : null;
   const bId = floor ? floor.buildingId : buildingId || null;
   const building = bId ? byId(db.buildings, bId) : null;
@@ -672,7 +733,7 @@ function planLabels(property, { buildingId = null, floorId = null, level = null,
     template: start ? '' : ref?.label || '',
     start,
     peers: peers.map((u) => u.label),
-    taken: all.map((u) => u.label),
+    taken: [...live.map((u) => u.label), ...all.map((u) => u.label)],
     count,
     fallback,
   });
@@ -712,6 +773,55 @@ export async function createFloor(input) {
 }
 
 /** input: { buildingId, level, name } — changing buildingId moves the floor and its units. */
+/**
+ * Copy a floor upwards: create `copies` new floors above the building's top
+ * floor, each with the same rooms as this one (same kind, variant, size and
+ * beds; rent as on this floor, or the variant's for anyone but the CEO).
+ * New rooms are numbered for their floor (A-104 → A-204) and start vacant.
+ * input: { copies } (1–40)
+ */
+export async function copyFloor(floorId, input) {
+  await latency(220);
+  const floor = requireLive(byId(db.floors, floorId), 'Floor');
+  const building = requireLive(byId(db.buildings, floor.buildingId), 'Building');
+  const property = requireLive(scopeProperty(floor.propertyId), 'Property');
+  const copies = optionalNumber(input.copies, { field: 'copies', label: 'Floors', min: 1, max: 40, integer: true });
+  if (!copies) fail('Enter how many floors to create, from 1 to 40.', 'copies');
+  const units = db.units.filter((u) => u.floorId === floorId && isLive(u)).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+  if (!units.length) fail(`${floor.name} has no rooms or units to copy yet.`);
+  const rooms = [];
+  for (const u of units) {
+    const room = rooms.find((r) => r.key === roomOf(u));
+    if (room) { room.beds += u.room ? 1 : 0; continue; }
+    const variant = u.variantId ? byId(db.variants, u.variantId) : null;
+    rooms.push({
+      key: roomOf(u),
+      beds: u.room ? 1 : 0,
+      spec: {
+        type: u.type, bedrooms: u.bedrooms, bathrooms: u.bathrooms, sizeSqm: u.sizeSqm,
+        rent: pricesLocked() ? variant?.rent ?? 0 : u.rent, rentFrequency: pricesLocked() ? variant?.rentFrequency || 'monthly' : u.rentFrequency,
+        furnishing: u.furnishing, amenities: [...(u.amenities || [])], images: [...(u.images || [])], variantId: variant && isLive(variant) ? variant.id : null,
+      },
+    });
+  }
+  const top = Math.max(...liveFloorsOf(building.id).map((f) => f.level));
+  if (top + copies > 99) fail(`${building.name} can have floors up to level 99.`, 'copies');
+  const total = rooms.reduce((n, r) => n + Math.max(1, r.beds), 0) * copies;
+  if (total > 1000) fail('That would create more than 1,000 rooms and beds at once. Copy fewer floors.', 'copies');
+  let made = 0;
+  for (let c = 1; c <= copies; c += 1) {
+    const level = top + c;
+    const target = addFloorRecord(building, { level, name: defaultFloorName(level) });
+    for (const room of rooms) {
+      const [label] = planLabels(property, { floorId: target.id, variantId: room.spec.variantId, unitType: room.spec.type, count: 1 }).labels;
+      made += addRoomRecords(property, label, { ...room.spec, bedSpaces: room.beds > 1 ? room.beds : null, buildingId: building.id, floorId: target.id });
+    }
+  }
+  logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Floor copied', detail: `${building.name} · ${floor.name} → ${copies} new ${copies === 1 ? 'floor' : 'floors'} · ${made} ${made === 1 ? 'unit' : 'units'}` });
+  commit({ type: 'floor:copied', id: floorId });
+  return { floorsCreated: copies, unitsCreated: made };
+}
+
 export async function updateFloor(floorId, input) {
   await latency(180);
   const floor = requireLive(byId(db.floors, floorId), 'Floor');
@@ -786,6 +896,8 @@ function addUnitRecord(property, input) {
     description: input.description || '',
     tenantId: null,
     variantId: input.variantId || null,
+    room: input.room || null,
+    bed: input.bed || null,
     leaseId: null,
     createdAt: new Date().toISOString(),
     archivedAt: null,
@@ -864,15 +976,33 @@ function unitFields(property, input, existing = null) {
   };
 }
 
-/** input: unit fields + { buildingId?, floorId? } (empty = directly under the property) */
+/**
+ * input: unit fields + { buildingId?, floorId? } (empty = directly under the
+ * property) + optional bedSpaces: 2–20 makes the room that many beds, each
+ * let on its own lease (label "201" → beds 201-A, 201-B …).
+ */
 export async function createUnit(propertyId, input) {
   await latency(220);
   const property = requireLive(scopeProperty(propertyId), 'Property');
   const fields = unitFields(property, input);
-  const unit = addUnitRecord(property, fields);
-  logActivity({ organisationId: property.organisationId, propertyId, unitId: unit.id, type: 'unit', title: `${UNIT_TYPES[unit.type].label} added`, detail: `Unit ${unit.label} · ${placementOf(unit).placement}` });
+  const beds = bedSpacesOf(input);
+  if (beds) {
+    if (fields.label.length > 21) fail('Keep a room with beds under 22 characters (each bed adds “-A”, “-B” …).', 'label');
+    const used = new Set(liveUnitsOf(property.id).flatMap((u) => [u.label, u.room].filter(Boolean).map((l) => l.toLowerCase())));
+    const clash = Array.from({ length: beds }, (_b, i) => `${fields.label}-${BED_LETTERS[i]}`).find((l) => used.has(l.toLowerCase()));
+    if (clash) fail(`${clash} is already used in this property.`, 'label');
+  }
+  const before = db.units.length;
+  addRoomRecords(property, fields.label, { ...fields, bedSpaces: beds });
+  const made = db.units.slice(before);
+  const unit = made[0];
+  logActivity({
+    organisationId: property.organisationId, propertyId, unitId: unit.id, type: 'unit',
+    title: beds ? `${UNIT_TYPES[unit.type].label} with ${beds} beds added` : `${UNIT_TYPES[unit.type].label} added`,
+    detail: `${beds ? `Room ${fields.label}` : `Unit ${unit.label}`} · ${placementOf(unit).placement}`,
+  });
   commit({ type: 'unit:created', id: unit.id });
-  return clone(describeUnit(unit));
+  return clone({ ...describeUnit(unit), unitsCreated: made.length });
 }
 
 export async function updateUnit(unitId, input) {
@@ -938,6 +1068,12 @@ const MAX_RENT = 10_000_000;
  */
 export const pricesLocked = () => isCloud && authorityOf(actor()) !== 'ceo';
 
+/** Beds let separately in each room (2–20), or null for a room let whole. */
+function bedSpacesOf(input) {
+  const n = optionalNumber(input.bedSpaces, { field: 'bedSpaces', label: 'Beds let separately', min: 1, max: BED_LETTERS.length, integer: true });
+  return n > 1 ? n : null;
+}
+
 function variantFields(property, input, existing = null) {
   if (pricesLocked()) {
     input = { ...input, rent: existing?.rent ?? null, rentMax: existing?.rentMax ?? null, rentFrequency: existing?.rentFrequency || 'monthly' };
@@ -960,6 +1096,7 @@ function variantFields(property, input, existing = null) {
     bedrooms: optionalNumber(input.bedrooms, { field: 'bedrooms', label: 'Bedrooms', min: 0, max: 20, integer: true }),
     bathrooms: optionalNumber(input.bathrooms, { field: 'bathrooms', label: 'Bathrooms', min: 0, max: 20, half: true }),
     sizeSqm: optionalNumber(input.sizeSqm, { field: 'sizeSqm', label: 'Size', min: 1, max: 100000 }),
+    bedSpaces: bedSpacesOf(input),
     rent,
     rentMax: rentMax !== null && rentMax > rent ? rentMax : null,
     rentFrequency: input.rentFrequency,
@@ -983,7 +1120,7 @@ function addVariantRecord(property, fields) {
 const unitSpecFromVariant = (v) => ({
   type: v.unitType, bedrooms: v.bedrooms, bathrooms: v.bathrooms, sizeSqm: v.sizeSqm,
   rent: v.rent ?? 0, rentFrequency: v.rentFrequency, furnishing: v.furnishing,
-  amenities: [...v.amenities], images: [...v.images], variantId: v.id,
+  amenities: [...v.amenities], images: [...v.images], variantId: v.id, bedSpaces: v.bedSpaces || null,
 });
 
 /**
@@ -998,8 +1135,9 @@ function addUnitsFromVariant(property, variant, { count, buildingId = '', floorI
     return addUnitsToFloor(floor, byId(db.buildings, where.buildingId), { count, ...unitSpecFromVariant(variant) });
   }
   const { labels } = planLabels(property, { variantId: variant.id, unitType: variant.unitType, count });
-  for (const label of labels) addUnitRecord(property, { label, ...unitSpecFromVariant(variant) });
-  return labels.length;
+  let made = 0;
+  for (const label of labels) made += addRoomRecords(property, label, unitSpecFromVariant(variant));
+  return made;
 }
 
 const unitCount = (input) => optionalNumber(input.count, { field: 'count', label: 'Units to create', min: 0, max: 200, integer: true }) ?? 0;
@@ -1040,7 +1178,7 @@ export async function updateVariant(variantId, input, { applyTo = 'none' } = {})
   let updated = 0;
   if (applyTo === 'vacant') {
     db.units.filter((u) => u.variantId === variantId && isLive(u) && u.status === 'vacant' && !u.leaseId).forEach((u) => {
-      const { variantId: _id, ...spec } = unitSpecFromVariant(variant);
+      const { variantId: _id, bedSpaces: _beds, ...spec } = unitSpecFromVariant(variant);
       Object.assign(u, spec, pricesLocked() ? { rent: u.rent, rentFrequency: u.rentFrequency } : { rent: variant.rent ?? u.rent }, { updatedAt: new Date().toISOString() });
       updated += 1;
     });
