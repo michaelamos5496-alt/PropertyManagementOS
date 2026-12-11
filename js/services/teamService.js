@@ -13,7 +13,7 @@
 
 import { db, byId, latency, clone, newId, commit, saveQuietly } from './demoDatabase.js';
 import { ValidationError } from './errors.js';
-import { ROLES, MODULES, LEVELS, LEVEL_LABELS, TEAM_GROUPS, AUTHORITIES, authorityOf, grantable } from '../data/team.js';
+import { ROLES, MODULES, LEVELS, LEVEL_LABELS, TEAM_GROUPS, AUTHORITIES, authorityOf, grantable, roleAccess, roleCustomised } from '../data/team.js';
 import { actor, actorName, accessOf, assertCan, can } from './access.js';
 
 const fail = (message, field) => { throw new ValidationError(message, field); };
@@ -40,6 +40,8 @@ function describeMember(m) {
     roleBlurb: role.blurb,
     groupLabel: TEAM_GROUPS[m.group] || TEAM_GROUPS.other,
     access: accessOf(m),
+    roleAccess: roleAccess(m.role),
+    customAccess: Boolean(m.role !== 'owner' && m.accessOverride && Object.keys(m.accessOverride).length),
     properties,
     clearanceLabel: m.scope === 'assigned'
       ? (properties.length ? `${properties.length} ${properties.length === 1 ? 'property' : 'properties'}` : 'No properties yet')
@@ -55,7 +57,7 @@ export async function listRoles() {
   return clone({
     modules: MODULES,
     levels: LEVEL_LABELS,
-    roles: Object.entries(ROLES).map(([id, r]) => ({ id, ...r })),
+    roles: Object.entries(ROLES).map(([id, r]) => ({ id, ...r, defaultAccess: r.access, access: roleAccess(id), customised: roleCustomised(id) })),
     authorities: Object.entries(AUTHORITIES).map(([id, a]) => ({ id, ...a })),
     groups: TEAM_GROUPS,
   });

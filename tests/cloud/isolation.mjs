@@ -91,7 +91,7 @@ const pickSection = (data, keys) => Object.fromEntries(keys.filter((k) => k in d
 
 async function main() {
   const migrated = await admin('/rest/v1/fie_migrations?select=name');
-  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company']) {
+  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company', '0007_leadership_and_role_permissions', '0008_member_access']) {
     if (!migrated.ok || !migrated.data.some((m) => m.name === name)) throw new Error(`migration ${name} has not been run on this project.`);
   }
 
@@ -442,6 +442,93 @@ async function main() {
   check('signed-out requests cannot read company data', !anonSec.ok || anonSec.data.length === 0, `${anonSec.status}`);
 
   // --------------------------------------------------------------------------
+  section('Leadership; what each job role can do (per company)');
+  const settingsOf = async (token) => (await select(token, 'workspace_sections', `select=data,version&company_id=eq.${coA}&section=eq.settings`)).data?.[0];
+  const saveRoles = async (token, perms) => {
+    const cur = await settingsOf(A.token);
+    const data = { ...cur.data };
+    if (perms === null) delete data.rolePermissions; else data.rolePermissions = perms;
+    return rpc(token, 'save_sections', { p_company: coA, p_sections: { settings: data }, p_versions: { settings: cur.version } });
+  };
+  const FIN_KEYS = ['charges', 'adjustments', 'payments', 'allocations', 'deposits', 'depositTransactions', 'expenses', 'followUps', 'finance'];
+  const foFinance = (level) => ({ facility_officer: { overview: 'view', properties: 'view', tenants: 'view', leases: 'none', maintenance: 'manage', finance: level, reports: 'none' } });
+  // A new Facility officer, Kofi, signs in with a PIN.
+  const addK = await api({ action: 'add-member', companyId: coA, name: 'Kofi Owusu', role: 'facility_officer', authority: 'member' }, A.token);
+  if (addK.body.userId) createdUsers.push(addK.body.userId);
+  const kSet = await api({ action: 'setup', companyId: coA, ref: addK.body.memberRef, code: addK.body.code, pin: '730415' });
+  const K = { id: addK.body.userId, token: kSet.body.session?.access_token };
+  const kBefore = await rpc(K.token, 'load_workspace', { p_company: coA });
+  check('a Facility officer can’t see finance by default', kBefore.ok && !kBefore.data.readable.includes('finance'), kBefore.code);
+  const mTry = await saveRoles(M.token, foFinance('view'));
+  check('an Administrator can’t change what job roles can do', !mTry.ok && mTry.code === 'roles_not_allowed', mTry.code);
+  const mPromote = await rpc(M.token, 'set_member', { p_company: coA, p_user: M.id, p_authority: 'leadership' });
+  check('an Administrator can’t make themselves Leadership', !mPromote.ok, mPromote.code);
+  const aPromote = await rpc(A.token, 'set_member', { p_company: coA, p_user: M.id, p_role: 'administration', p_authority: 'leadership' });
+  check('the CEO makes someone Leadership', aPromote.ok, aPromote.code);
+  const sPromote = await rpc(S.token, 'invite_member', { p_company: coA, p_email: `lead-${tag}@example.com`, p_role: 'facility_officer', p_authority: 'leadership' });
+  check('an Assistant can’t give out Leadership', !sPromote.ok && sPromote.code === 'authority_too_high', sPromote.code);
+  const mOwn = await saveRoles(M.token, { administration: { overview: 'view', properties: 'manage', tenants: 'manage', leases: 'manage', maintenance: 'manage', finance: 'manage', reports: 'view' } });
+  check('Leadership can’t change their own job role', !mOwn.ok && mOwn.code === 'own_role', mOwn.code);
+  const mHigh = await saveRoles(M.token, foFinance('manage'));
+  check('Leadership can’t give a role more than their own role has', !mHigh.ok && mHigh.code === 'level_too_high', mHigh.code);
+  const mOwner = await saveRoles(M.token, { owner: { finance: 'none' } });
+  check('nobody can change the Owner role', !mOwner.ok && mOwner.code === 'invalid_permissions', mOwner.code);
+  const mBad = await saveRoles(M.token, { facility_officer: { finance: 'everything' } });
+  check('nonsense levels are refused', !mBad.ok && mBad.code === 'invalid_permissions', mBad.code);
+  const mRolesOk = await saveRoles(M.token, foFinance('view'));
+  check('Leadership lets Facility officers see finance', mRolesOk.ok, mRolesOk.code);
+  const kAfter = await rpc(K.token, 'load_workspace', { p_company: coA });
+  check('…and the server now sends finance to the officer', kAfter.ok && kAfter.data.readable.includes('finance'), JSON.stringify(kAfter.data?.readable));
+  const kFin = await rpc(K.token, 'load_workspace', { p_company: coA });
+  const kWrite = await rpc(K.token, 'save_sections', { p_company: coA, p_sections: { finance: pickSection(kFin.data?.data || {}, FIN_KEYS) }, p_versions: { finance: kFin.data?.sections?.finance } });
+  check('…view only: the officer still can’t change finance', !kWrite.ok && kWrite.code === 'section_not_allowed', kWrite.code);
+  const ceoFull = await saveRoles(A.token, foFinance('manage'));
+  const kWrite2 = await rpc(K.token, 'save_sections', { p_company: coA, p_sections: { finance: pickSection((await rpc(K.token, 'load_workspace', { p_company: coA })).data?.data || {}, FIN_KEYS) }, p_versions: { finance: (await rpc(K.token, 'load_workspace', { p_company: coA })).data?.sections?.finance } });
+  check('the CEO can give “View & change”, and the server then allows it', ceoFull.ok && kWrite2.ok, `${ceoFull.code} ${kWrite2.code}`);
+  const otherCo = await rpc(B.token, 'load_workspace', { p_company: coB });
+  check('another company’s roles are unaffected', otherCo.ok && !JSON.stringify(otherCo.data?.data || {}).includes('rolePermissions'));
+  const rolesBack = await saveRoles(A.token, null);
+  const kReset = await rpc(K.token, 'load_workspace', { p_company: coA });
+  check('back to FIE’s defaults: finance is closed to the officer again', rolesBack.ok && kReset.ok && !kReset.data.readable.includes('finance'), `${rolesBack.code} ${JSON.stringify(kReset.data?.readable)}`);
+  // One person's access, on top of their job role (migration 0008).
+  const saveTeam = async (token, change) => {
+    const cur = (await select(A.token, 'workspace_sections', `select=data,version&company_id=eq.${coA}&section=eq.team`)).data?.[0];
+    const team = structuredClone(cur.data.team || []);
+    change(team);
+    return rpc(token, 'save_sections', { p_company: coA, p_sections: { team: { ...cur.data, team } }, p_versions: { team: cur.version } });
+  };
+  const kRecord = (over) => (team) => {
+    const i = team.findIndex((x) => x.userId === K.id);
+    const rec = { id: 'm-k', userId: K.id, name: 'Kofi Owusu', role: 'facility_officer', scope: 'all', propertyIds: [], ...(over ? { accessOverride: over } : {}) };
+    if (i >= 0) { team[i] = { ...team[i], ...rec }; if (!over) delete team[i].accessOverride; } else team.push(rec);
+  };
+  const kPlain = await saveTeam(A.token, kRecord(null));
+  const aOne = await saveTeam(A.token, kRecord({ finance: 'view' }));
+  const kOne = await rpc(K.token, 'load_workspace', { p_company: coA });
+  check('the CEO gives one Facility officer finance (view only)', kPlain.ok && aOne.ok && kOne.ok && kOne.data.readable.includes('finance'), `${kPlain.code} ${aOne.code} ${JSON.stringify(kOne.data?.readable)}`);
+  const kOneWrite = await rpc(K.token, 'save_sections', { p_company: coA, p_sections: { finance: pickSection(kOne.data?.data || {}, FIN_KEYS) }, p_versions: { finance: kOne.data?.sections?.finance } });
+  check('…view only: they still can’t change finance', !kOneWrite.ok && kOneWrite.code === 'section_not_allowed', kOneWrite.code);
+  const sOne = await saveTeam(S.token, kRecord({ finance: 'manage' }));
+  check('an Assistant can edit the team but not anyone’s access', !sOne.ok && sOne.code === 'access_not_allowed', sOne.code);
+  const sSelf = await saveTeam(S.token, (team) => team.push({ id: 'm-sneaky', userId: S.id, name: 'Me again', role: 'administration', accessOverride: { finance: 'manage' } }));
+  check('…nor slip in a second record giving themselves more', !sSelf.ok && sSelf.code === 'access_not_allowed', sSelf.code);
+  const mUp = await saveTeam(M.token, kRecord({ finance: 'manage' }));
+  check('Leadership can’t give a person more than they have themselves', !mUp.ok && mUp.code === 'level_too_high', mUp.code);
+  const mSelf = await saveTeam(M.token, (team) => team.push({ id: 'm-self', userId: M.id, name: 'Me', role: 'administration', accessOverride: { reports: 'view' } }));
+  check('Leadership can’t change their own access', !mSelf.ok && mSelf.code === 'own_access', mSelf.code);
+  const mCeoAccess = await saveTeam(M.token, (team) => team.push({ id: 'm-ceo', userId: A.id, name: 'CEO', role: 'owner', accessOverride: { finance: 'none' } }));
+  check('Leadership can’t change a CEO’s access', !mCeoAccess.ok, mCeoAccess.code);
+  const mDown = await saveTeam(M.token, kRecord({ finance: 'none', maintenance: 'view' }));
+  const kDown = await rpc(K.token, 'load_workspace', { p_company: coA });
+  check('Leadership can lower a person’s access, and the server applies it', mDown.ok && kDown.ok && !kDown.data.readable.includes('finance'), `${mDown.code} ${JSON.stringify(kDown.data?.readable)}`);
+  const kMaint = await rpc(K.token, 'save_sections', { p_company: coA, p_sections: { maintenance: pickSection(kDown.data?.data || {}, ['maintenance']) }, p_versions: { maintenance: kDown.data?.sections?.maintenance } });
+  check('…maintenance now view only for them: their saves there are refused', !kMaint.ok && kMaint.code === 'section_not_allowed', kMaint.code);
+  const aReset = await saveTeam(A.token, kRecord(null));
+  const kBack = await rpc(K.token, 'load_workspace', { p_company: coA });
+  const kMaintBack = await rpc(K.token, 'save_sections', { p_company: coA, p_sections: { maintenance: pickSection(kBack.data?.data || {}, ['maintenance']) }, p_versions: { maintenance: kBack.data?.sections?.maintenance } });
+  check('back to their job role: maintenance works again, finance stays closed', aReset.ok && kMaintBack.ok && !kBack.data.readable.includes('finance'), `${aReset.code} ${kMaintBack.code}`);
+  await rpc(A.token, 'set_member', { p_company: coA, p_user: M.id, p_role: 'manager', p_authority: 'administrator' });
+
   section('Platform owner: counts, backups, restore');
   const dov = await rpc(D.token, 'admin_overview');
   const rowA = dov.data?.companies?.find((c) => c.id === coA);

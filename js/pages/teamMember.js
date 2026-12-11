@@ -9,7 +9,7 @@ import { date, timeAgo, pluralize } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, badge, emptyState, cardHead, ACTIVITY_ICONS } from '../components/ui.js';
-import { openMemberForm, openMemberStatusDialog, openAssignPropertiesDialog, openSetupCodeDialog, openResetLinkDialog, accessList } from '../components/teamForms.js';
+import { openMemberForm, openMemberStatusDialog, openAssignPropertiesDialog, openSetupCodeDialog, openResetLinkDialog, openMemberAccessDialog, accessList } from '../components/teamForms.js';
 import { toast } from '../components/toast.js';
 import { signInAs } from '../components/signIn.js';
 import { confirmDialog } from '../components/modal.js';
@@ -179,7 +179,9 @@ export default async function teamMemberPage(ctx) {
           ${cardHead('Role & access', manage ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="edit">${icon('edit', 14)} Change</button>` : '')}
           <p class="role-summary__blurb"><strong>${m.authorityLabel}.</strong> ${m.authorityBlurb}</p>
           <p class="role-summary__blurb"><strong>${m.roleLabel}.</strong> ${m.roleBlurb}</p>
+          ${m.customAccess ? html`<p>${badge('Set for this person', 'accent')} <span class="meta">differs from their job role</span></p>` : ''}
           ${accessList(m.access, catalog)}
+          ${repo.canEditMemberAccess(m.id) ? html`<button class="btn btn--secondary btn--sm" type="button" data-action="edit-access" style="margin-top:12px">${icon('edit', 14)} Edit what ${m.name.split(' ')[0]} can do</button>` : ''}
           <p class="meta" style="margin-top:12px">“View only” areas can be opened but nothing in them can be changed. Areas with no access are hidden from their menus and search.</p>
         </article>
 
@@ -247,6 +249,7 @@ export default async function teamMemberPage(ctx) {
     mount(root) {
       const cleanup = createCleanup();
       cleanup.add(delegate(root, 'click', '[data-action="edit"]', edit));
+      cleanup.add(delegate(root, 'click', '[data-action="edit-access"]', () => openMemberAccessDialog({ member: m, onSaved: () => ctx.reload() })));
       cleanup.add(delegate(root, 'click', '[data-action="status"]', changeStatus));
       cleanup.add(delegate(root, 'click', '[data-action="unlock"]', unlock));
       cleanup.add(delegate(root, 'click', '[data-action="add-properties"]', addProperties));

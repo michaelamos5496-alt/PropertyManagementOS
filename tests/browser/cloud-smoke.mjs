@@ -529,6 +529,46 @@ await step('no demo once you have a company', async () => {
   state.companies = state.companies.filter((c) => c.id !== oldDemo);
 });
 
+await step('CEO changes what a job role can do', async () => {
+  await send('Page.navigate', { url: `${BASE}#/team` });
+  await until(`document.querySelector('[data-edit-role="facility_officer"]')`, 'edit role button', 15000);
+  check('the CEO can edit job roles but not Owner', !(await ev(`!!document.querySelector('[data-edit-role="owner"]')`)));
+  await click('[data-edit-role="facility_officer"]');
+  await until(`document.querySelector('#role-form select[name=finance]')`, 'role dialog');
+  await ev(`(()=>{const s=document.querySelector('#role-form select[name=finance]'); s.value='view'; s.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await shot('06b-role-edit');
+  await click('[form=role-form][type=submit]');
+  await until(`!document.querySelector('#role-form')`, 'role saved', 10000);
+  await until(`/Changed for your company/.test(document.querySelector('#view')?.innerText||'')`, 'changed badge', 10000);
+  const saved = docOf(state.companies[0].id).rolePermissions;
+  check('the change is saved with the company’s settings and marked “Changed for your company”', saved?.facility_officer?.finance === 'view', JSON.stringify(saved));
+  await click('[data-edit-role="facility_officer"]');
+  await until(`document.querySelector('[data-reset]')`, 'reset button');
+  await click('[data-reset]');
+  await until(`!document.querySelector('#role-form')`, 'role reset', 10000);
+  await sleep(600);
+  check('reset to FIE’s defaults removes the change', !docOf(state.companies[0].id).rolePermissions?.facility_officer);
+  // One person's access.
+  const yawId = await ev(`(async()=>(await import('/js/services/demoDatabase.js')).db.team.find(m=>m.userId==='${YAW}')?.id)()`);
+  await send('Page.navigate', { url: `${BASE}#/team/${yawId}` });
+  await until(`document.querySelector('[data-action="edit-access"]')`, 'edit access button', 15000);
+  await click('[data-action="edit-access"]');
+  await until(`document.querySelector('#member-access-form select[name=finance]')`, 'access dialog');
+  await ev(`(()=>{const s=document.querySelector('#member-access-form select[name=finance]'); s.value='view';})()`);
+  await click('[form=member-access-form][type=submit]');
+  await until(`!document.querySelector('#member-access-form')`, 'access saved', 10000);
+  await until(`/Set for this person/.test(document.querySelector('#view')?.innerText||'')`, 'person badge', 10000);
+  const rec = docOf(state.companies[0].id).team.find((m) => m.userId === YAW);
+  check('the CEO changes one person’s access; only the difference is saved', JSON.stringify(rec?.accessOverride) === JSON.stringify({ finance: 'view' }), JSON.stringify(rec?.accessOverride));
+  await shot('06c-person-access');
+  await click('[data-action="edit-access"]');
+  await until(`document.querySelector('#member-access-form [data-reset], .modal-layer [data-reset]')`, 'reset button');
+  await click('.modal-layer [data-reset]');
+  await until(`!document.querySelector('#member-access-form')`, 'access reset', 10000);
+  await sleep(600);
+  check('…and “Use the job role’s access” removes it', !docOf(state.companies[0].id).team.find((m) => m.userId === YAW)?.accessOverride);
+});
+
 await step('pilot admin', async () => {
   await send('Page.navigate', { url: `${BASE}#/pilot-admin` });
   await sleep(1500);

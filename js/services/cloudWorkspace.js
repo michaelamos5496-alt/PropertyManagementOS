@@ -25,7 +25,8 @@
 import * as sb from './supabase.js';
 import { db, replaceData, setRemoteSaver, persistence, notifyExternalChange } from './demoDatabase.js';
 import { emptyWorkspace, demoWorkspace, memberRecord } from '../data/workspace.js';
-import { ROLES, LEVELS, AUTHORITIES } from '../data/team.js';
+import { ROLES, LEVELS, AUTHORITIES, roleAccess } from '../data/team.js';
+import { actor, accessOf } from './access.js';
 import { environment } from './environment.js';
 import { config } from '../config.js';
 
@@ -126,6 +127,12 @@ const ERRORS = {
   not_an_email_member: 'This person signs in with a PIN. Make them a new setup code instead.',
   link_failed: 'The reset link couldn’t be made. Try again in a few minutes.',
   link_not_found: 'This setup link is no longer valid. Ask your manager for a new one.',
+  roles_not_allowed: 'Only a CEO or Leadership can change what job roles can do.',
+  own_role: 'You can’t change your own job role’s access. Ask a CEO.',
+  own_access: 'You can’t change your own access. Ask a CEO.',
+  access_not_allowed: 'Only a CEO or Leadership can change what a person can do.',
+  level_too_high: 'You can’t give a job role more access than your own role has.',
+  invalid_permissions: 'Those role permissions aren’t valid.',
   demo_closed: 'The demo isn’t available once you belong to a company.',
   email_invites_off: 'Email invitations can’t reach people yet (FIE’s email isn’t set up). Choose “Company name, their name and a PIN” for now: you’ll get a setup link and QR code to give them.',
   cannot_remove_self: 'You can’t remove yourself from the company.',
@@ -225,7 +232,9 @@ function pick(data, section) {
  * maintenance work: only a unit's occupancy fields).
  */
 export function canWriteSection(section, role = state.role, authority = state.authority) {
-  const level = (module) => LEVELS[ROLES[role]?.access?.[module]] ?? 0;
+  const me = role === state.role ? actor() : null;
+  const access = me ? accessOf(me) : roleAccess(role);
+  const level = (module) => LEVELS[access[module]] ?? 0;
   const rank = AUTHORITIES[authority]?.rank ?? 0;
   switch (section) {
     case 'settings': return rank >= 3;
@@ -316,7 +325,7 @@ function changedSections() {
   return { sections, versions, texts };
 }
 
-const REFUSED = new Set(['section_not_allowed', 'outside_clearance', 'audit_locked', 'invalid_workspace']);
+const REFUSED = new Set(['section_not_allowed', 'outside_clearance', 'audit_locked', 'invalid_workspace', 'roles_not_allowed', 'own_role', 'level_too_high', 'invalid_permissions', 'own_access', 'access_not_allowed', 'authority_too_high']);
 
 /** Save now (also used before signing out or switching company). */
 export async function flush() {

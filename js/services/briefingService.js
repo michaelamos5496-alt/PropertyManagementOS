@@ -137,22 +137,9 @@ export async function getBriefing(orgId) {
   }
 
   /* ---- Vacancies ----------------------------------------------------- */
+  // A vacant room is normal, not a problem: it is counted in the "Vacant"
+  // key figure and the occupancy chart, not listed as needing attention.
   const vacant = units.filter((u) => u.status === 'vacant');
-  if (vacant.length) {
-    const lastEnd = (u) => leases.filter((l) => l.unitId === u.id && leaseLastDay(l) < today && leaseStatus(l, now) !== 'cancelled')
-      .map(leaseLastDay).sort().at(-1) || null;
-    const ages = vacant.map((u) => ({ u, since: lastEnd(u) })).map((x) => ({ ...x, days: x.since ? daysBetween(x.since, today) : null }));
-    const long = ages.filter((x) => x.days != null && x.days > 60);
-    const never = ages.filter((x) => x.days == null);
-    const lost = sumMinor(vacant, (u) => toMinor(monthlyRentOf(u), cur));
-    attention.push({
-      id: 'vacant', module: 'properties', tone: long.length || never.length ? 'warning' : 'info', icon: 'door',
-      title: `${plural(vacant.length, 'room or unit', 'rooms and units')} vacant`,
-      figure: fin && lost ? money(lost) : null, figureKind: 'money', figureNote: fin && lost ? 'a month not earned' : '',
-      detail: [long.length ? `${long.length} empty for over 60 days` : '', never.length ? `${never.length} never let` : ''].filter(Boolean).join(' · ') || 'all vacated in the last 60 days',
-      href: '#/properties?view=vacant', action: 'See vacant units',
-    });
-  }
   const offMarket = units.filter((u) => u.status === 'maintenance');
   if (offMarket.length && seesMaintenance) {
     attention.push({

@@ -9,7 +9,7 @@ import { number, timeAgo, pluralize } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, badge, emptyState, cardHead } from '../components/ui.js';
-import { openMemberForm, accessList } from '../components/teamForms.js';
+import { openMemberForm, openRoleAccessDialog, accessList } from '../components/teamForms.js';
 
 const GROUP_ORDER = ['leadership', 'administration', 'facilities', 'other'];
 
@@ -32,7 +32,7 @@ export default async function teamPage(ctx) {
           <span class="member-row__name">${m.name}${m.isYou ? html` <span class="meta">(you)</span>` : ''}</span>
           <span class="member-row__sub">${m.jobTitle}</span>
         </span>
-        <span class="member-row__role">${badge(m.authorityLabel, ['ceo', 'administrator'].includes(m.authority) ? 'accent' : '')} <span class="meta">${m.roleLabel}</span></span>
+        <span class="member-row__role">${badge(m.authorityLabel, ['ceo', 'leadership', 'administrator'].includes(m.authority) ? 'accent' : '')} <span class="meta">${m.roleLabel}</span></span>
         <span class="member-row__scope">
           ${icon(m.scope === 'assigned' ? 'pin' : 'building', 14)}
           <span>${m.scope === 'assigned' && m.properties.length ? m.properties.map((p) => p.name).join(', ') : m.clearanceLabel}</span>
@@ -78,7 +78,7 @@ export default async function teamPage(ctx) {
 
       <div class="summary-row" data-swipe="tiles" data-swipe-label="Team summary">
         <div class="card stat-tile"><div class="stat-tile__label">Active accounts</div><div class="stat-tile__value figure num">${number(active.length)}</div><div class="stat-tile__note">${number(team.length - active.length)} suspended</div></div>
-        <div class="card stat-tile"><div class="stat-tile__label">Manage people</div><div class="stat-tile__value figure num">${number(active.filter((m) => ['ceo', 'administrator', 'assistant'].includes(m.authority)).length)}</div><div class="stat-tile__note">CEOs, administrators &amp; assistants</div></div>
+        <div class="card stat-tile"><div class="stat-tile__label">Manage people</div><div class="stat-tile__value figure num">${number(active.filter((m) => ['ceo', 'leadership', 'administrator', 'assistant'].includes(m.authority)).length)}</div><div class="stat-tile__note">CEOs, leadership, administrators &amp; assistants</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">Property-limited</div><div class="stat-tile__value figure num">${number(scoped.length)}</div><div class="stat-tile__note">see only their properties</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">Have signed in</div><div class="stat-tile__value figure num">${number(signedIn.length)}</div><div class="stat-tile__note">in this browser</div></div>
       </div>
@@ -120,7 +120,7 @@ export default async function teamPage(ctx) {
         <div class="section__head">
           <div>
             <h2 class="section__title" id="roles-title">Job roles</h2>
-            <p class="section__sub">What each role can open and change. “View only” means they can look but not change anything.</p>
+            <p class="section__sub">What each role can open and change. “View only” means they can look but not change anything.${repo.canEditRoles() ? ' As CEO or Leadership you can change this for your company.' : ''}</p>
           </div>
         </div>
         <div class="role-grid" data-swipe data-swipe-label="Roles">
@@ -131,8 +131,10 @@ export default async function teamPage(ctx) {
                 <span class="meta">${pluralize(active.filter((m) => m.role === r.id).length, 'person', 'people')}</span>
               </div>
               <p class="muted role-summary__blurb">${r.blurb}</p>
+              ${r.customised ? html`<p>${badge('Changed for your company', 'accent')}</p>` : ''}
               <p class="role-summary__scope">${icon(r.scope === 'assigned' ? 'pin' : 'building', 14)} ${r.scope === 'assigned' ? 'Only the properties they’re in charge of' : 'All properties'}</p>
               ${accessList(r.access, catalog)}
+              ${repo.canEditRole(r.id) ? html`<button class="btn btn--secondary btn--sm" type="button" data-edit-role="${r.id}">${icon('edit', 14)} Edit what they can do</button>` : ''}
             </article>`)}
         </div>
       </section>
@@ -145,6 +147,7 @@ export default async function teamPage(ctx) {
       cleanup.add(delegate(root, 'input', '[data-filter]', (_e, el) => { q = el.value; ctx.setQuery({ q: q || null }); rerender(); }));
       cleanup.add(delegate(root, 'change', '[data-role]', (_e, el) => { roleFilter = el.value; ctx.setQuery({ role: roleFilter === 'all' ? null : roleFilter }); rerender(); }));
       cleanup.add(delegate(root, 'click', '[data-action="add-member"]', addMember));
+      cleanup.add(delegate(root, 'click', '[data-edit-role]', (_e, el) => openRoleAccessDialog({ role: el.dataset.editRole, onSaved: () => ctx.reload() })));
       return cleanup.run;
     },
   };

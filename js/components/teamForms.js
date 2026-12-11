@@ -30,6 +30,102 @@ export function accessList(access, { modules, levels }) {
     </ul>`;
 }
 
+/**
+ * Change what one job role can do in this company (CEOs and Leadership). The
+ * server checks again: Leadership can't change their own role or go above it.
+ */
+export async function openRoleAccessDialog({ role, onSaved }) {
+  const catalog = await repo.listRoles();
+  const r = catalog.roles.find((x) => x.id === role);
+  const areas = catalog.modules.filter((m) => m.id !== 'team');
+  const dialog = openModal({
+    title: `What a ${r.label} can do`,
+    subtitle: 'For everyone with this job role in your company. Changes apply the next time each person opens FIE.',
+    size: 'wide',
+    body: html`
+      <form id="role-form" class="stack gap-3" novalidate>
+        <div class="role-edit">
+          ${areas.map((m) => html`
+            <label class="role-edit__row">
+              <span class="role-edit__area">${m.label}</span>
+              <select class="input role-edit__level" name="${m.id}">
+                ${repo.roleLevelChoices(role, m.id).map((l) => html`<option value="${l}" ${r.access[m.id] === l ? 'selected' : ''}>${catalog.levels[l]}</option>`)}
+              </select>
+              ${r.defaultAccess[m.id] !== r.access[m.id] ? html`<span class="meta">FIE default: ${catalog.levels[r.defaultAccess[m.id] || 'none']}</span>` : html`<span></span>`}
+            </label>`)}
+        </div>
+        <p class="meta">${icon('info', 14)} Team &amp; access isn’t set here: it follows each person’s level (CEO, Leadership, Administrator, Assistant, Team member). Property clearance stays as set on each person.</p>
+        <div class="form-error" data-form-error hidden></div>
+      </form>`,
+    footer: html`
+      ${r.customised ? html`<button class="btn btn--ghost" type="button" data-reset>Reset to FIE’s defaults</button>` : ''}
+      <button class="btn btn--secondary" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="role-form">Save</button>`,
+  });
+  const form = $('#role-form', dialog.element);
+  const showError = (message) => { const box = $('[data-form-error]', form); box.textContent = message; box.hidden = false; };
+  const done = (title) => { dialog.close(); toast({ tone: 'success', title, text: 'FIE’s server checks this on every save.' }); onSaved?.(); };
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = dialog.element.querySelector('[form=role-form][type=submit]');
+    setBusy(submit, true, 'Save');
+    const access = Object.fromEntries(areas.map((m) => [m.id, form.elements[m.id].value]));
+    try { await repo.setRoleAccess(role, access); done(`${r.label}: access updated`); } catch (error) { setBusy(submit, false, 'Save'); showError(error.message); }
+  });
+  dialog.element.querySelector('[data-reset]')?.addEventListener('click', async () => {
+    try { await repo.resetRoleAccess(role); done(`${r.label}: back to FIE’s defaults`); } catch (error) { showError(error.message); }
+  });
+  return dialog;
+}
+
+/**
+ * Change what one person can do, area by area, on top of their job role
+ * (CEOs and Leadership). Only the differences from the role are stored.
+ */
+export async function openMemberAccessDialog({ member, onSaved }) {
+  const catalog = await repo.listRoles();
+  const areas = catalog.modules.filter((m) => m.id !== 'team');
+  const first = String(member.name).split(' ')[0];
+  const dialog = openModal({
+    title: `What ${first} can do`,
+    subtitle: `Starts from their job role (${member.roleLabel}). Change any area for ${first} only; everyone else with this role is unaffected.`,
+    size: 'wide',
+    body: html`
+      <form id="member-access-form" class="stack gap-3" novalidate>
+        <div class="role-edit">
+          ${areas.map((m) => html`
+            <label class="role-edit__row">
+              <span class="role-edit__area">${m.label}</span>
+              <select class="input role-edit__level" name="${m.id}">
+                ${[...new Set([...repo.memberLevelChoices(member.id, m.id), member.access[m.id] || 'none'])].map((l) => html`<option value="${l}" ${(member.access[m.id] || 'none') === l ? 'selected' : ''}>${catalog.levels[l]}</option>`)}
+              </select>
+              ${(member.roleAccess[m.id] || 'none') !== (member.access[m.id] || 'none') ? html`<span class="meta">Job role: ${catalog.levels[member.roleAccess[m.id] || 'none']}</span>` : html`<span></span>`}
+            </label>`)}
+        </div>
+        <p class="meta">${icon('info', 14)} Team &amp; access follows their level (${member.authorityLabel}). Which properties they see is set under “Properties”.</p>
+        <div class="form-error" data-form-error hidden></div>
+      </form>`,
+    footer: html`
+      ${member.customAccess ? html`<button class="btn btn--ghost" type="button" data-reset>Use the job role’s access</button>` : ''}
+      <button class="btn btn--secondary" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="member-access-form">Save</button>`,
+  });
+  const form = $('#member-access-form', dialog.element);
+  const showError = (message) => { const box = $('[data-form-error]', form); box.textContent = message; box.hidden = false; };
+  const done = (title) => { dialog.close(); toast({ tone: 'success', title, text: 'FIE’s server checks this on every save.' }); onSaved?.(); };
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = dialog.element.querySelector('[form=member-access-form][type=submit]');
+    setBusy(submit, true, 'Save');
+    const access = Object.fromEntries(areas.map((m) => [m.id, form.elements[m.id].value]));
+    try { await repo.setMemberAccess(member.id, access); done(`${member.name}: access updated`); } catch (error) { setBusy(submit, false, 'Save'); showError(error.message); }
+  });
+  dialog.element.querySelector('[data-reset]')?.addEventListener('click', async () => {
+    try { await repo.resetMemberAccess(member.id); done(`${member.name}: back to their job role’s access`); } catch (error) { showError(error.message); }
+  });
+  return dialog;
+}
+
 export async function openMemberForm({ orgId, member = null, onSaved }) {
   const editing = Boolean(member);
   const [catalog, properties, allowed] = await Promise.all([repo.listRoles(), repo.listProperties(orgId), repo.grantableFor(member?.id || null)]);

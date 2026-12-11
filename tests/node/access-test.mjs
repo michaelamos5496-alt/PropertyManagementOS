@@ -57,4 +57,54 @@ s = await repo.getSession('kwame.asante@example.com');
 t('suspended member cannot sign in (falls back)', s.user.email !== 'kwame.asante@example.com');
 const upd = await repo.updateMember(nm.id, { ...nm, propertyIds: [other.id, props[0].id] });
 t('update records history', upd.history[0].text.includes('clearance'));
+
+// What each job role can do, per company (CEO and Leadership)
+s = await repo.getSession('ama.owusu@example.com');
+t('an Administrator can’t change job roles', !repo.canEditRoles());
+await rejects('…and is refused by the service too', () => repo.setRoleAccess('facility_officer', {}), /CEO, or Leadership/);
+const ama = db.team.find((x) => x.email === 'ama.owusu@example.com');
+ama.authority = 'leadership'; ama.role = 'administration';
+s = await repo.getSession('ama.owusu@example.com');
+t('Leadership can change other roles, not Owner and not their own', repo.canEditRole('facility_officer') && repo.canEditRole('accounts') && !repo.canEditRole('owner') && !repo.canEditRole('administration'));
+await rejects('Leadership can’t change their own role', () => repo.setRoleAccess('administration', {}));
+t('Leadership can’t offer more than their own role has', repo.roleLevelChoices('facility_officer', 'finance').join() === 'none,view' && repo.roleLevelChoices('facility_officer', 'overview').join() === 'none,view');
+const fo = { overview: 'view', properties: 'view', tenants: 'view', leases: 'none', maintenance: 'manage', finance: 'manage', reports: 'none' };
+try { await repo.setRoleAccess('facility_officer', fo); t('Leadership can’t give finance “View & change” above their own', false); } catch (e) { t('Leadership can’t give finance “View & change” above their own', e.name === 'ValidationError'); }
+await repo.setRoleAccess('facility_officer', { ...fo, finance: 'view' });
+t('the change is stored for the company and audited', db.rolePermissions?.facility_officer?.finance === 'view' && db.auditLog[0].action === 'role.updated', JSON.stringify(db.auditLog[0]?.action));
+s = await repo.getSession('belinda.yiadom@example.com');
+t('a Facility officer now sees finance (view only)', repo.can('finance') && !repo.can('finance', 'manage'));
+const roles = await repo.listRoles();
+t('the role shows as changed for the company', roles.roles.find((r) => r.id === 'facility_officer').customised && roles.roles.find((r) => r.id === 'facility_officer').access.finance === 'view');
+const ceo = db.team.find((x) => x.role === 'owner' && x.status === 'active');
+s = await repo.getSession(ceo.email);
+t('a CEO can change any role but Owner', repo.canEditRole('manager') && repo.canEditRole('administration') && !repo.canEditRole('owner') && repo.roleLevelChoices('facility_officer', 'finance').includes('manage'));
+await repo.resetRoleAccess('facility_officer');
+t('reset puts the role back to FIE’s defaults', !db.rolePermissions?.facility_officer);
+s = await repo.getSession('belinda.yiadom@example.com');
+t('…and the Facility officer no longer sees finance', !repo.can('finance'));
+ama.authority = 'administrator'; ama.role = 'manager';
+
+// What one person can do, on top of their job role
+const belinda = db.team.find((x) => x.email === 'belinda.yiadom@example.com');
+s = await repo.getSession(ceo.email);
+t('a CEO can change one person’s access, not their own or an Owner’s', repo.canEditMemberAccess(belinda.id) && !repo.canEditMemberAccess(ceo.id) && !repo.canEditMemberAccess(db.team.find((x) => x.role === 'owner' && x.id !== ceo.id)?.id || ceo.id));
+await repo.setMemberAccess(belinda.id, { overview: 'view', properties: 'view', tenants: 'view', leases: 'none', maintenance: 'manage', finance: 'view', reports: 'none' });
+t('only the difference from the job role is stored', JSON.stringify(belinda.accessOverride) === JSON.stringify({ finance: 'view' }), JSON.stringify(belinda.accessOverride));
+const otherFo = db.team.find((x) => x.role === 'facility_officer' && x.id !== belinda.id && x.email);
+s = await repo.getSession('belinda.yiadom@example.com');
+t('that person now sees finance (view only)…', repo.can('finance') && !repo.can('finance', 'manage'));
+s = await repo.getSession(otherFo?.email || ceo.email);
+t('…but nobody else with the same job role does', otherFo ? !repo.can('finance') : true);
+ama.authority = 'leadership'; ama.role = 'administration';
+s = await repo.getSession('ama.owusu@example.com');
+t('Leadership can change people below them, within their own access', repo.canEditMemberAccess(belinda.id) && !repo.canEditMemberAccess(ama.id) && repo.memberLevelChoices(belinda.id, 'finance').join() === 'none,view');
+await rejects('Leadership can’t change a CEO’s access', () => repo.setMemberAccess(ceo.id, {}));
+s = await repo.getSession('belinda.yiadom@example.com');
+t('a Facility officer can’t change anyone’s access', !repo.canEditMemberAccess(ama.id));
+s = await repo.getSession(ceo.email);
+await repo.resetMemberAccess(belinda.id);
+t('reset: back to exactly the job role', !belinda.accessOverride);
+ama.authority = 'administrator'; ama.role = 'manager';
+
 console.log(`\n${ok} ok, ${bad} failed`);

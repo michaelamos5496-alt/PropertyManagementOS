@@ -47,7 +47,7 @@ The current public demo site (the existing Vercel project, demo data in the brow
 
 In each project:
 
-1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`, `0006_demo_closed_for_everyone_with_a_company.sql`), each whole file, once.
+1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`, `0006_demo_closed_for_everyone_with_a_company.sql`, `0007_leadership_and_role_permissions.sql`, `0008_member_access.sql`), each whole file, once.
 2. **Make yourself a pilot admin.** Sign up once, or invite yourself under Authentication → Users, then run:
    ```sql
    insert into public.pilot_admins (user_id) select id from auth.users where email = 'you@yourdomain.com';
@@ -141,12 +141,17 @@ Only pilot admins can create a real company directly. **Pilot access** now only 
 
 | Level | Can add or change | Notes |
 |---|---|---|
-| CEO | everyone | Always has the Owner job role. A company always keeps an active CEO. |
+| CEO | everyone | Always has the Owner job role. A company always keeps an active CEO. Changes what any job role can do. |
+| Leadership | Administrators, Assistants and Team members | Only a CEO makes someone Leadership. Changes what job roles can do, except their own role and never above it. |
 | Administrator | Assistants and Team members | |
 | Assistant | Team members | |
 | Team member | nobody | |
 
 Nobody but a CEO can give a job role with more module access than their own. Nobody can change their own level.
+
+**What each job role can do** is set per company: Team & access → Job roles → **Edit what they can do** (CEOs and Leadership). The Owner role always keeps full access, and **Reset to FIE's defaults** undoes a change. The database applies the company's settings on every read and save (migration 0007), so a role that loses finance stops receiving finance records at all.
+
+**One person's access** can differ from their job role: their page → **Edit what … can do** (CEOs for anyone but themselves and Owners; Leadership for people below them, never above their own access). Only the differences are stored, on the person's team record; **Use the job role's access** removes them. Enforced by the database (migration 0008); an Assistant can edit the team but not anyone's access.
 
 **Team members without email** sign in with **company name → their name → 6-digit PIN**.
 

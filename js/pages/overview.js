@@ -2,7 +2,7 @@
  * Overview — the daily briefing.
  *
  * In order of what a manager needs first: what needs attention now (overdue
- * rent, urgent repairs, leases about to lapse, vacancies), four key figures
+ * rent, urgent repairs, leases about to lapse), four key figures
  * each with a comparison, what is coming up in the next 30 days, then the
  * detail (collection chart, occupancy, arrears ageing, repairs, payments,
  * unit mix, activity) and the property portfolio. Everything follows the

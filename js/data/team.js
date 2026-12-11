@@ -80,13 +80,16 @@ export const ROLES = {
  * the modules someone can use). Mirrors people_check() in
  * database/migrations/0003_access_and_sections.sql, which enforces it.
  *   CEO           everyone, including other CEOs (always has the Owner role)
+ *   Leadership    Administrators, Assistants and Team members; also decides
+ *                 what each job role can do (never above their own role)
  *   Administrator Assistants and Team members
  *   Assistant     Team members
  *   Team member   nobody
  * Nobody but a CEO may hand out a job role with more access than their own.
  */
 export const AUTHORITIES = {
-  ceo: { label: 'CEO', rank: 4, blurb: 'Leads the company in FIE. Manages everyone, including Administrators.' },
+  ceo: { label: 'CEO', rank: 5, blurb: 'Leads the company in FIE. Manages everyone, and decides what each job role can do.' },
+  leadership: { label: 'Leadership', rank: 4, blurb: 'Manages Administrators, Assistants and Team members, and decides what each job role can do (never more than their own).' },
   administrator: { label: 'Administrator', rank: 3, blurb: 'Manages Assistants and Team members.' },
   assistant: { label: 'Assistant', rank: 2, blurb: 'Adds and manages Team members.' },
   member: { label: 'Team member', rank: 1, blurb: 'Uses the parts of FIE their job role allows. Manages nobody.' },
@@ -99,10 +102,41 @@ export function defaultAuthority(role) {
 export const authorityOf = (member) => (AUTHORITIES[member?.authority] ? member.authority : defaultAuthority(member?.role));
 export const authorityRank = (member) => AUTHORITIES[authorityOf(member)].rank;
 
+/*
+ * Each company may change what its job roles can do (workspace setting
+ * rolePermissions = { role: { area: level } }); the Owner role always keeps
+ * full access. The server applies the same (role_level_in() in
+ * database/migrations/0007_leadership_and_role_permissions.sql).
+ */
+let roleOverrides = () => null;
+/** Where the company's own role permissions come from (set by services/access.js). */
+export function useRoleOverrides(source) { roleOverrides = source; }
+
+/** Areas whose access can be changed per role (Team & access follows the level). */
+export const EDITABLE_MODULES = MODULES.filter((m) => m.id !== 'team');
+/** Overview and reports are read-only areas. */
+export const levelChoices = (module) => (module === 'overview' || module === 'reports' ? ['none', 'view'] : ['none', 'view', 'manage']);
+
+/** What a job role can do in this company: FIE's defaults, with the company's changes. */
+export function roleAccess(role) {
+  const base = { ...(ROLES[role]?.access || {}) };
+  if (!ROLES[role] || role === 'owner') return base;
+  const own = roleOverrides()?.[role] || {};
+  for (const m of EDITABLE_MODULES) if (LEVELS[own[m.id]] !== undefined) base[m.id] = own[m.id];
+  return base;
+}
+
+/** Has this company changed the role from FIE's defaults? */
+export function roleCustomised(role) {
+  const def = ROLES[role]?.access || {};
+  const now = roleAccess(role);
+  return EDITABLE_MODULES.some((m) => (def[m.id] || 'none') !== (now[m.id] || 'none'));
+}
+
 /** Does job role `a` give no more access than job role `b` anywhere? */
 export function roleWithin(a, b) {
-  const ra = ROLES[a]?.access || {};
-  const rb = ROLES[b]?.access || {};
+  const ra = roleAccess(a);
+  const rb = roleAccess(b);
   return MODULES.filter((m) => m.id !== 'team').every((m) => (LEVELS[ra[m.id]] ?? 0) <= (LEVELS[rb[m.id]] ?? 0));
 }
 

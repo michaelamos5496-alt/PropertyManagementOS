@@ -37,7 +37,7 @@ const json = (status, body) => ({ status, body });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const ROLES = ['owner', 'manager', 'accounts', 'administration', 'facilities_lead', 'facility_officer'];
-const AUTHORITIES = ['administrator', 'assistant', 'member'];
+const AUTHORITIES = ['leadership', 'administrator', 'assistant', 'member'];
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
 const CODE_HOURS = 72;
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);

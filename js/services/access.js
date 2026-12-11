@@ -15,7 +15,7 @@
  */
 
 import { db, byId, setActorResolver } from './demoDatabase.js';
-import { ROLES, LEVELS, MODULES, authorityRank } from '../data/team.js';
+import { ROLES, LEVELS, MODULES, authorityRank, roleAccess, useRoleOverrides } from '../data/team.js';
 import { isCloud } from './environment.js';
 
 export class PermissionError extends Error {
@@ -58,6 +58,9 @@ export function actor() {
   return byId(team, actorId) || team.find((m) => m.demoAccount) || team[0] || null;
 }
 
+// The company's own role permissions live in the workspace settings.
+useRoleOverrides(() => db.rolePermissions || null);
+
 export const actorName = () => actor()?.name || db.user?.name || 'FIE';
 setActorResolver(actorName);
 
@@ -82,9 +85,17 @@ export function memberForEmail(email) {
   return (db.team || []).find((m) => m.email.toLowerCase() === e) || null;
 }
 
-/** Effective access per module for a member (role defaults). */
+/**
+ * Effective access per module for a member: their job role in this company,
+ * with any changes made for them personally (member.accessOverride). The
+ * Owner role always keeps full access. The server applies the same rules
+ * (member_level() in database/migrations/0008_member_access.sql).
+ */
 export function accessOf(member) {
-  const access = { ...(ROLES[member?.role]?.access || {}) };
+  const access = roleAccess(member?.role);
+  if (member && member.role !== 'owner' && member.accessOverride && typeof member.accessOverride === 'object') {
+    for (const m of MODULES) if (m.id !== 'team' && LEVELS[member.accessOverride[m.id]] !== undefined) access[m.id] = member.accessOverride[m.id];
+  }
   // Team & access follows authority: CEOs, Administrators and Assistants
   // manage people; Team members don't (see AUTHORITIES in data/team.js).
   if (member) access.team = authorityRank(member) >= 2 ? 'manage' : 'none';
@@ -174,7 +185,7 @@ const moduleLabel = (id) => MODULES.find((m) => m.id === id)?.label.toLowerCase(
 export function assertCan(module, args = []) {
   const member = actor();
   if (!can(module, 'manage')) {
-    throw new PermissionError(`Your role (${ROLES[member?.role]?.label || 'member'}) can’t change ${moduleLabel(module)}. Ask an owner or portfolio manager.`);
+    throw new PermissionError(`Your role (${ROLES[member?.role]?.label || 'member'}) can’t change ${moduleLabel(module)}. Ask your CEO or Leadership.`);
   }
   const ids = scopeIds(member);
   if (!ids) return;

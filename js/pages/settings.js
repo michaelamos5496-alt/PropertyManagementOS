@@ -55,7 +55,7 @@ export default async function settingsPage(ctx) {
               ${org?.email ? html`<dt>Email</dt><dd>${org.email}</dd>` : ''}
               ${org?.website ? html`<dt>Website</dt><dd><a href="${org.website}" target="_blank" rel="noopener noreferrer">${org.website.replace(/^https?:\/\//, '')}</a></dd>` : ''}
               <dt>Currency</dt><dd>${currency().name} (${currency().code}, ${currency().symbol})</dd>
-              <dt>Data</dt><dd>${org?.client ? 'Client portfolio from its published listings; units, tenants and payments are demonstration data' : 'Demonstration data'}</dd>
+              <dt>Data</dt><dd>${data.cloud ? (data.company?.isDemo ? 'Demo company: fictional sample data' : 'Your company’s own records, kept in FIE’s secure database') : org?.client ? 'Client portfolio from its published listings; units, tenants and payments are demonstration data' : 'Demonstration data'}</dd>
               <dt>Your role</dt><dd>${org?.role}${session.user.scope ? ` · ${session.user.scope === 'assigned' ? `${session.user.propertyIds.length} ${session.user.propertyIds.length === 1 ? 'property' : 'properties'}` : 'all properties'}` : ''}${session.user.id ? html` · <a href="#/team/${session.user.id}">See what you can access</a>` : ''}</dd>
               <dt>Signed in as</dt><dd>${session.user.name} · ${session.user.email}</dd>
             </dl>
@@ -148,7 +148,7 @@ function cloudRows(data) {
       ${badge(label, tone)}
     </div>
     <div class="setting-row">
-      <div><div class="setting-row__title">Environment</div><div class="setting-row__text">${config.environment === 'pilot' ? 'Pilot. Thank you for testing FIE. Use “Send feedback” in the menu to report anything that goes wrong.' : config.environment === 'production' ? 'Production.' : 'Development. Records here are for testing only.'}</div></div>
+      <div><div class="setting-row__title">Environment</div><div class="setting-row__text">${config.environment === 'pilot' ? 'Pilot. Thank you for testing FIE. Use “Send feedback” in the menu to report anything that goes wrong.' : config.environment === 'production' ? 'Production.' : 'Test version (development): FIE is still being built and tested on this site.'}</div></div>
       ${badge(config.environment === 'pilot' ? 'Pilot' : config.environment === 'production' ? 'Live' : 'Development', config.environment === 'production' ? 'success' : 'warning')}
     </div>`;
 }

@@ -49,7 +49,7 @@ import { isCloud } from './environment.js';
 import * as cloud from './cloudWorkspace.js';
 import { ValidationError } from './errors.js';
 import * as team from './teamService.js';
-import { ROLES, AUTHORITIES, authorityOf } from '../data/team.js';
+import { ROLES, AUTHORITIES, authorityOf, roleAccess, levelChoices, EDITABLE_MODULES, LEVELS } from '../data/team.js';
 import { noteSignIn } from './teamService.js';
 import * as portfolio from './portfolioService.js';
 import * as tenancy from './tenancyService.js';
@@ -77,8 +77,8 @@ const COLLECTION_OF = {
   property: 'properties', building: 'buildings', floor: 'floors', unit: 'units', variant: 'variants',
   document: 'documents', tenant: 'tenants', lease: 'leases', maintenance: 'maintenance', member: 'team',
 };
-const ENTITY_LABEL = { property: 'Property', building: 'Building', floor: 'Floor', unit: 'Unit', variant: 'Unit type', document: 'Document', tenant: 'Tenant', lease: 'Lease', maintenance: 'Maintenance request', member: 'Team member' };
-const VERB = { created: 'created', updated: 'edited', archived: 'archived', restored: 'restored', added: 'added', removed: 'removed', terminated: 'ended', suspended: 'suspended', status_changed: 'status changed', access_changed: 'properties changed' };
+const ENTITY_LABEL = { property: 'Property', building: 'Building', floor: 'Floor', unit: 'Unit', variant: 'Unit type', document: 'Document', tenant: 'Tenant', lease: 'Lease', maintenance: 'Maintenance request', member: 'Team member', role: 'Job role' };
+const VERB = { created: 'created', updated: 'edited', archived: 'archived', restored: 'restored', added: 'added', removed: 'removed', terminated: 'ended', suspended: 'suspended', status_changed: 'status changed', access_changed: 'properties changed', reset: 'reset to FIE’s defaults', permissions_changed: 'access changed', permissions_reset: 'access set back to their job role' };
 
 function recordAudit(action, args, result) {
   const [entity, verb] = action.split('.');
@@ -290,6 +290,124 @@ async function removeMemberNow(memberId) {
   return { id: memberId, name: m.name };
 }
 export const removeMember = audited(null, 'member.removed', removeMemberNow);
+
+/* ---------------------------------------------------------------------- */
+/* What each job role can do (per company)                                  */
+/* ---------------------------------------------------------------------- */
+
+/**
+ * May the signed-in person change this job role's access? CEOs: any role but
+ * Owner. Leadership: any but Owner and their own. Mirrors
+ * role_permissions_problem() on the server, which has the final say.
+ */
+export function canEditRole(roleId) {
+  const me = actor();
+  if (!me || !ROLES[roleId] || roleId === 'owner') return false;
+  const mine = authorityOf(me);
+  if (mine === 'ceo') return true;
+  return mine === 'leadership' && roleId !== me.role;
+}
+/** Can the signed-in person change any job role's access? */
+export const canEditRoles = () => Object.keys(ROLES).some(canEditRole);
+
+/** The levels the signed-in person may choose for this role and area. */
+export function roleLevelChoices(roleId, module) {
+  const choices = levelChoices(module);
+  const me = actor();
+  if (!me || authorityOf(me) === 'ceo') return choices;
+  // Leadership: up to their own role's level, or what the role has now.
+  const cap = Math.max(LEVELS[roleAccess(me.role)[module]] ?? 0, LEVELS[roleAccess(roleId)[module]] ?? 0);
+  return choices.filter((l) => LEVELS[l] <= cap);
+}
+
+async function setRoleAccessNow(roleId, access, { reset = false } = {}) {
+  if (!canEditRole(roleId)) throw new PermissionError('Only a CEO, or Leadership for roles other than their own, can change what a job role can do.');
+  const next = {};
+  if (!reset) {
+    for (const m of EDITABLE_MODULES) {
+      const level = access?.[m.id];
+      if (!roleLevelChoices(roleId, m.id).includes(level)) throw new ValidationError(`Choose a level for ${m.label}.`);
+      next[m.id] = level;
+    }
+  }
+  const before = db.rolePermissions ? structuredClone(db.rolePermissions) : null;
+  const all = { ...(db.rolePermissions || {}) };
+  if (reset) delete all[roleId]; else all[roleId] = next;
+  db.rolePermissions = Object.keys(all).length ? all : undefined;
+  if (!db.rolePermissions) delete db.rolePermissions;
+  commit({ type: 'roles:updated', id: roleId });
+  await saveNowOrUndo(() => {
+    if (before) db.rolePermissions = before; else delete db.rolePermissions;
+    commit({ type: 'roles:reverted', id: roleId });
+  });
+  return { id: roleId, name: ROLES[roleId].label };
+}
+
+/** Cloud: save at once and report a refusal here (undoing the change), instead of in the sync banner. */
+async function saveNowOrUndo(undo) {
+  if (!isCloud) return;
+  saveQuietly();
+  await cloud.flush();
+  const status = cloud.syncStatus();
+  if (status.status === 'error' || status.status === 'conflict') {
+    undo();
+    throw new ValidationError(status.error || 'The change wasn’t saved.');
+  }
+}
+
+/**
+ * May the signed-in person change what this team member can do (on top of
+ * their job role)? CEOs: anyone but themselves and Owners. Leadership: people
+ * below Leadership. Mirrors member_access_problem() on the server.
+ */
+export function canEditMemberAccess(memberId) {
+  const me = actor();
+  const m = memberOf(memberId);
+  if (!me || !m || m.id === me.id || m.role === 'owner') return false;
+  if (isCloud && !m.userId) return false; // not joined yet
+  const mine = authorityOf(me);
+  if (mine === 'ceo') return true;
+  return mine === 'leadership' && AUTHORITIES[authorityOf(m)].rank < AUTHORITIES.leadership.rank;
+}
+
+/** The levels the signed-in person may give this member in an area. */
+export function memberLevelChoices(memberId, module) {
+  const choices = levelChoices(module);
+  const me = actor();
+  if (!me || authorityOf(me) === 'ceo') return choices;
+  const cap = Math.max(LEVELS[accessOf(me)[module]] ?? 0, LEVELS[accessOf(memberOf(memberId))[module]] ?? 0);
+  return choices.filter((l) => LEVELS[l] <= cap);
+}
+
+async function setMemberAccessNow(memberId, access, { reset = false } = {}) {
+  if (!canEditMemberAccess(memberId)) throw new PermissionError('Only a CEO, or Leadership for people below them, can change what a person can do.');
+  const m = memberOf(memberId);
+  const role = roleAccess(m.role);
+  const override = {};
+  if (!reset) {
+    for (const mod of EDITABLE_MODULES) {
+      const level = access?.[mod.id];
+      if (!memberLevelChoices(memberId, mod.id).includes(level) && level !== accessOf(m)[mod.id]) throw new ValidationError(`Choose a level for ${mod.label}.`);
+      if (level !== (role[mod.id] || 'none')) override[mod.id] = level; // keep only the differences
+    }
+  }
+  const before = m.accessOverride ? { ...m.accessOverride } : null;
+  if (Object.keys(override).length) m.accessOverride = override; else delete m.accessOverride;
+  commit({ type: 'team:access', id: memberId });
+  await saveNowOrUndo(() => {
+    if (before) m.accessOverride = before; else delete m.accessOverride;
+    commit({ type: 'team:reverted', id: memberId });
+  });
+  return { id: memberId, name: m.name };
+}
+/** Change what one person can do, area by area: { area: 'none' | 'view' | 'manage' }. */
+export const setMemberAccess = audited(null, 'member.permissions_changed', (memberId, access) => setMemberAccessNow(memberId, access));
+/** Back to exactly what their job role gives. */
+export const resetMemberAccess = audited(null, 'member.permissions_reset', (memberId) => setMemberAccessNow(memberId, null, { reset: true }));
+/** Change what a job role can do in this company: { area: 'none' | 'view' | 'manage' }. */
+export const setRoleAccess = audited(null, 'role.updated', (roleId, access) => setRoleAccessNow(roleId, access));
+/** Put a job role back to FIE's defaults. */
+export const resetRoleAccess = audited(null, 'role.reset', (roleId) => setRoleAccessNow(roleId, null, { reset: true }));
 
 /**
  * A one-time password reset link for someone who signs in with email, for when
