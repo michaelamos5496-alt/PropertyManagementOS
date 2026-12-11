@@ -44,6 +44,8 @@ function remember(email, persist) {
 export function hideSplash({ min = 1150 } = {}) {
   const el = document.getElementById('splash');
   if (!el) return Promise.resolve();
+  // Opening on the home page (js/home-gate.js), the splash never showed: no wait, no fade.
+  if (document.documentElement.hasAttribute('data-home')) { el.remove(); return Promise.resolve(); }
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const wait = Math.max(0, min - (performance.now() - shownAt));
   return new Promise((resolve) => {

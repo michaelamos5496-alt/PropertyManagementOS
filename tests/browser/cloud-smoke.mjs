@@ -408,6 +408,11 @@ const reloadApp = async (url) => {
   await until(`!window.__stale && window.__fieBooted && document.querySelector('#view h1')`, 'app booted after reload', 20000);
   await sleep(400);
 };
+// A new visitor (nobody has signed in on this device) first sees the home page.
+const throughHome = async () => {
+  await until(`!window.__stale && document.querySelector('.home .home-nav [data-choose=signin]')`, 'home page', 15000);
+  await click('.home-nav [data-choose=signin]');
+};
 const results = [];
 const check = (name, ok, detail = '') => { results.push(ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${!ok && detail ? `  (${detail})` : ''}`); };
 const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, false, e.message); await shot(`fail-${results.length}`).catch(() => {}); console.log('   on screen:', (await ev(`document.body.innerText.slice(0, 300)`).catch(() => ''))?.replace(/\n+/g, ' | ')); } };
@@ -415,6 +420,27 @@ const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, f
 /* ------------------------------------------------------------------ scenario */
 await viewport(1440, 960);
 await send('Page.navigate', { url: BASE });
+
+await step('home page for new visitors', async () => {
+  await until(`document.querySelector('.home.is-in')`, 'home page');
+  check('a new visitor sees the home page, not the splash or the app', await ev(`!document.getElementById('splash') && !document.querySelector('#view h1') && !document.querySelector('.signin')`));
+  const sections = await ev(`['#home-features', '#home-who', '#home-pricing', '#home-about'].every((s) => document.querySelector(s))`);
+  check('it has features, who it’s for, pricing and about sections', sections);
+  await sleep(600);
+  const imgs = await ev(`Promise.all([...document.querySelectorAll('.home img')].map((i) => i.decode().then(() => i.naturalWidth > 0, () => false)))`);
+  check('its pictures load', imgs.length === 3 && imgs.every(Boolean), JSON.stringify(imgs));
+  check('its pictures are of the fictional demo company only', await ev(`[...document.querySelectorAll('.home img')].every((i) => i.getAttribute('src').startsWith('assets/images/home/'))`) && !/G29/.test(await text('.home')));
+  check('plans without a price say “Price on request”', (await text('#home-pricing')).match(/Price on request/g)?.length === 3);
+  check('the home page fits the screen', !(await overflow()));
+  await shot('00-home-desktop');
+  await click('#home-pricing [data-choose=request]');
+  await until(`document.querySelector('.signin [name=companyName]')`, 'request form from the home page');
+  check('“Request access” on the home page opens the request form', await ev(`!document.querySelector('.home:not(.is-leaving)')`));
+  await click('[data-back]');
+  await until(`document.querySelector('.signin form [name=company]')`, 'sign-in after the request form');
+  check('going back from the request form lands on sign-in', true);
+  check('sign-in links back to the home page', await ev(`document.querySelector('.signin__foot a')?.getAttribute('href') === '/?home'`));
+});
 
 await step('sign-in screen', async () => {
   await until(`document.querySelector('.signin form [name=company]')`, 'team sign-in form');
@@ -836,7 +862,8 @@ await step('demo first, then request my own company', async () => {
   state.access.add('kofi@example.com');
   await ev(`localStorage.clear(); sessionStorage.clear(); window.__stale = true`);
   await send('Page.navigate', { url: BASE });
-  await until(`!window.__stale && document.querySelector('.signin form [name=company]')`, 'sign-in for second user', 15000);
+  await throughHome();
+  await until(`document.querySelector('.signin form [name=company]')`, 'sign-in for second user', 15000);
   await click('[data-email]');
   await until(`document.querySelector('.signin form [name=password]')`, 'email form');
   await type('[name=email]', 'kofi@example.com'); await type('[name=password]', 'Kofi-password-1');
@@ -875,7 +902,8 @@ await step('team sign-in: company → name → setup code → PIN', async () => 
   await menuItem('signout');
   await ev(`localStorage.clear(); sessionStorage.clear(); window.__stale = true`);
   await send('Page.navigate', { url: BASE });
-  await until(`!window.__stale && document.querySelector('.signin form [name=company]')`, 'team sign-in', 15000);
+  await throughHome();
+  await until(`document.querySelector('.signin form [name=company]')`, 'team sign-in', 15000);
   await type('[name=company]', 'Nowhere Homes');
   await click('.signin__submit');
   await until(`!document.querySelector('.signin__error').hidden`, 'unknown company error');

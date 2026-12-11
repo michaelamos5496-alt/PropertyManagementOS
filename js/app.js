@@ -589,6 +589,12 @@ async function bootCloud() {
   if (!user) {
     window.__fieBooted = true;
     await hideSplash();
+    // Visitors new to FIE see the home page first (js/home-gate.js decides).
+    if (!atConsole && !notice && document.documentElement.hasAttribute('data-home')) {
+      const { showHome } = await import('./components/home.js');
+      if (await showHome() === 'request') await cloudAuth.register();
+    }
+    document.documentElement.removeAttribute('data-home');
     user = atConsole ? await cloudAuth.signIn({ notice, console: true }) : await cloudAuth.start({ notice });
   }
 

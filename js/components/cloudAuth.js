@@ -50,7 +50,7 @@ function shell(card) {
     </section>
     <section class="signin__panel">
       ${card}
-      <p class="signin__foot">© ${new Date().getFullYear()} FIE${ENV_LABEL[environment.name] ? ` · ${ENV_LABEL[environment.name]}` : ''}</p>
+      <p class="signin__foot">© ${new Date().getFullYear()} FIE${ENV_LABEL[environment.name] ? ` · ${ENV_LABEL[environment.name]}` : ''} · <a class="signin__link" href="/?home">About FIE</a></p>
     </section>`);
   return root;
 }
