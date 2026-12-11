@@ -144,6 +144,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-grid { display: grid; gap: 24px; }
 .home-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .home-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.home-grid--1 { grid-template-columns: minmax(0, 1fr); max-width: 560px; margin: 0 auto; }
 .home-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 920px; margin: 0 auto; }
 .home-card { padding: 30px; border: 1px solid var(--home-line); border-radius: 16px; background: var(--home-bg); transition: transform .2s, box-shadow .2s; }
 .home-card:hover { transform: translateY(-3px); box-shadow: 0 24px 48px -28px rgba(15, 35, 25, 0.3); }

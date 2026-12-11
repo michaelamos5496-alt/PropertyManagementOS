@@ -21,17 +21,12 @@ import { currentTheme, toggleTheme } from '../utils/theme.js';
 
 /* ---- To be supplied ------------------------------------------------- */
 
-/** Plans as tiers, lowest first; each tier includes everything in the one before (includes). */
+/** The price list: one plan, everything included. (More plans would show side by side as tiers.) */
 const PLANS = [
   {
-    name: 'Standard Package', for: 'For landlords and small to medium property businesses that need little support',
-    price: 'GH₵ 10,000.00', alt: '$1,000.00', per: 'one time',
-    features: ['5-year licence', 'Unlimited users', 'Rent tracking and reports', 'Receipt generation', 'Technical support', 'Data storage', 'Backend maintenance', 'Cloud synchronisation', 'Online or in-person assisted setup'],
-  },
-  {
-    name: 'Enterprise Package', for: 'For large property companies with multiple users and branches',
-    price: 'GH₵ 30,000.00', alt: '$3,000.00', per: 'one time', featured: true, includes: 'Standard',
-    features: ['10 branches'],
+    name: 'FIE Licence', for: 'Everything FIE does, for landlords and property companies of any size',
+    price: 'GH₵ 15,000.00', alt: '$1,500.00', per: 'one payment · 3-year licence', featured: true,
+    features: ['3-year licence', 'Unlimited users', 'Rent tracking and reports', 'Receipt generation', 'Technical support', 'Data storage', 'Backend maintenance', 'Cloud synchronisation', 'Online or in-person assisted setup'],
   },
 ];
 
@@ -229,15 +224,15 @@ export function showHome({ signedIn = false } = {}) {
           <div class="home-wrap">
             <header class="home-head">
               <p class="home-eyebrow">Pricing</p>
-              <h2 class="home-title" id="pricing-title">Plans for every size of portfolio</h2>
+              <h2 class="home-title" id="pricing-title">One price, everything included</h2>
             </header>
-            <div class="home-grid home-grid--2 home-plans">
+            <div class="home-grid ${PLANS.length > 1 ? 'home-grid--2' : 'home-grid--1'} home-plans">
               ${PLANS.map((p, i) => html`
                 <article class="home-plan ${p.featured ? 'home-plan--featured' : ''}" style="--tier:${i + 1}">
-                  <p class="home-plan__tier">
+                  ${PLANS.length > 1 ? html`<p class="home-plan__tier">
                     <span class="home-plan__bars" aria-hidden="true">${PLANS.map((_, j) => html`<i class="${j <= i ? 'is-on' : ''}"></i>`)}</span>
                     Tier ${i + 1}
-                  </p>
+                  </p>` : ''}
                   <h3 class="home-plan__name">${p.name}</h3>
                   <p class="home-plan__for">${p.for}</p>
                   <p class="home-plan__price"><strong>${p.price}</strong>${p.alt ? html` <span class="home-plan__alt">/ ${p.alt}</span>` : ''}<span class="home-plan__per">${p.per}</span></p>
