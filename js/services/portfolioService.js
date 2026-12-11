@@ -1005,6 +1005,42 @@ export async function createUnit(propertyId, input) {
   return clone({ ...describeUnit(unit), unitsCreated: made.length });
 }
 
+/**
+ * Let an existing room by the bed: room "R-07" becomes beds R-07-A, R-07-B …
+ * The room's own record becomes bed A and keeps everything attached to it
+ * (a current tenant and lease, rent schedule, payments, history); the other
+ * beds are new and vacant. input: { beds } (2–20)
+ */
+export async function splitIntoBeds(unitId, input) {
+  await latency(200);
+  const unit = requireLive(byId(db.units, unitId), 'Unit');
+  const property = requireLive(scopeProperty(unit.propertyId), 'Property');
+  if (unit.room) fail(`${unit.label} is already a bed in room ${unit.room}.`);
+  const beds = optionalNumber(input.beds, { field: 'beds', label: 'Beds', min: 2, max: BED_LETTERS.length, integer: true });
+  if (!beds) fail(`Enter how many beds, from 2 to ${BED_LETTERS.length}.`, 'beds');
+  const room = unit.label;
+  if (room.length > 21) fail('Shorten the room’s name first (under 22 characters): each bed adds “-A”, “-B” …', 'beds');
+  const labels = Array.from({ length: beds }, (_b, i) => `${room}-${BED_LETTERS[i]}`);
+  const used = new Set(liveUnitsOf(property.id).filter((u) => u.id !== unit.id).flatMap((u) => [u.label, u.room].filter(Boolean).map((l) => l.toLowerCase())));
+  const clash = labels.find((l) => used.has(l.toLowerCase()));
+  if (clash) fail(`${clash} is already used in this property. Rename that unit first.`, 'beds');
+  const variant = unit.variantId ? byId(db.variants, unit.variantId) : null;
+  // New beds: the room's rent per bed, or (for anyone but the CEO) the variant's.
+  const rent = pricesLocked() ? variant?.rent ?? 0 : unit.rent;
+  const rentFrequency = pricesLocked() ? variant?.rentFrequency || 'monthly' : unit.rentFrequency;
+  Object.assign(unit, { label: labels[0], room, bed: BED_LETTERS[0], updatedAt: new Date().toISOString() });
+  for (let i = 1; i < beds; i += 1) {
+    addUnitRecord(property, {
+      label: labels[i], room, bed: BED_LETTERS[i], type: unit.type, bedrooms: unit.bedrooms, bathrooms: unit.bathrooms, sizeSqm: unit.sizeSqm,
+      rent, rentFrequency, furnishing: unit.furnishing, amenities: [...(unit.amenities || [])], images: [...(unit.images || [])],
+      description: unit.description, variantId: unit.variantId, buildingId: unit.buildingId, floorId: unit.floorId,
+    });
+  }
+  logActivity({ organisationId: property.organisationId, propertyId: property.id, unitId, type: 'unit', title: 'Room let by the bed', detail: `Room ${room} → ${beds} beds (${labels[0]} to ${labels.at(-1)})` });
+  commit({ type: 'unit:split', id: unitId });
+  return clone({ ...describeUnit(unit), bedsCreated: beds - 1 });
+}
+
 export async function updateUnit(unitId, input) {
   await latency(200);
   const unit = requireLive(byId(db.units, unitId), 'Unit');

@@ -156,6 +156,7 @@ export const archiveFloor = audited('properties', 'floor.archived', portfolio.ar
 export const restoreFloor = audited('properties', 'floor.restored', portfolio.restoreFloor);
 export const createUnit = audited('properties', 'unit.created', portfolio.createUnit);
 export const updateUnit = audited('properties', 'unit.updated', portfolio.updateUnit);
+export const splitIntoBeds = audited('properties', 'unit.split', portfolio.splitIntoBeds);
 export const archiveUnit = audited('properties', 'unit.archived', portfolio.archiveUnit);
 export const restoreUnit = audited('properties', 'unit.restored', portfolio.restoreUnit);
 export const createVariant = audited('properties', 'variant.created', portfolio.createVariant);

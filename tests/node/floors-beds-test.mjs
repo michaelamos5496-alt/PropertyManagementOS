@@ -98,3 +98,21 @@ const charges = db.charges.filter((c) => leases.some((l) => l.id === c.leaseId))
 t('each bed’s lease has its own rent schedule', new Set(charges.map((c) => c.leaseId)).size === 4, charges.length);
 const summary = await repo.getPortfolioSummary(org);
 t('occupancy counts beds', summary.occupied === 4, summary);
+
+// ---- 6. An existing room, already let, split into beds later
+const old = await repo.createUnit(prop.id, { label: 'R-70', type: 'room', rent: 1200, rentFrequency: 'monthly', status: 'vacant', bedrooms: 4 });
+const first = await repo.createTenant(org, { type: 'individual', name: 'First Tenant', phone: '0244000201' });
+const firstLease = await repo.createLease(org, { tenantId: first.id, unitId: old.id, startDate: today, termMonths: 12, rent: 1200, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 });
+const second = await repo.createTenant(org, { type: 'individual', name: 'Second Tenant', phone: '0244000202' });
+await throws('before splitting, a second tenant can’t lease the same room', () => repo.createLease(org, { tenantId: second.id, unitId: old.id, startDate: today, termMonths: 12, rent: 300, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 }), /let to|booked/);
+const split = await repo.splitIntoBeds(old.id, { beds: 4 });
+const r70 = db.units.filter((u) => u.room === 'R-70').sort((a, b) => a.label.localeCompare(b.label));
+t('an existing room splits into 4 beds', split.bedsCreated === 3 && r70.map((u) => u.label).join(',') === 'R-70-A,R-70-B,R-70-C,R-70-D', r70.map((u) => u.label));
+const bedA = r70[0];
+t('…the current tenant keeps their lease, on bed A', bedA.id === old.id && bedA.leaseId === firstLease.id && bedA.status === 'occupied' && db.leases.find((l) => l.id === firstLease.id).unitId === old.id);
+t('…and the other beds are vacant', r70.slice(1).every((u) => u.status === 'vacant' && !u.leaseId));
+const secondLease = await repo.createLease(org, { tenantId: second.id, unitId: r70[1].id, startDate: today, termMonths: 12, rent: 300, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 });
+t('…so a second tenant can now lease bed B of the same room', secondLease.unitId === r70[1].id && r70[1].status === 'occupied' && r70[1].tenantId === second.id);
+await throws('a bed can’t be split again', () => repo.splitIntoBeds(bedA.id, { beds: 2 }), /already a bed/);
+const r80 = await repo.createUnit(prop.id, { label: 'R-80', type: 'room', rent: 300, rentFrequency: 'monthly', status: 'vacant' });
+await throws('splitting needs 2 to 20 beds', () => repo.splitIntoBeds(r80.id, { beds: 1 }), /2 to 20/, 'beds');

@@ -472,7 +472,8 @@ await step('settings', async () => {
   await send('Page.navigate', { url: `${BASE}#/settings` });
   await until(`/Data/.test(document.querySelector('#settings-data')?.innerText||'')`, 'settings data');
   const t = await text('#settings-data');
-  check('Settings explains where cloud data is kept and shows the pilot environment', /secure database/i.test(t) && /Pilot/.test(t) && !/local storage/i.test(t), t.slice(0, 200));
+  check('Settings explains where cloud data is kept and shows FIE as live', /secure database/i.test(t) && /\bLive\b/.test(t) && !/Pilot|testing FIE/.test(t) && !/local storage/i.test(t), t.slice(0, 200));
+  check('no “pilot” wording anywhere on screen', !/\bpilot\b/i.test(await ev(`document.body.innerText`)));
   check('no demo reset offered for a real company', !(await ev(`!!document.querySelector('[data-action=reset-data]')`)));
 });
 

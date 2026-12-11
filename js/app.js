@@ -618,7 +618,7 @@ async function bootCloud() {
     if (ctx.companies.length) {
       return cloudAuth.blocked({
         title: 'Your access is paused',
-        text: 'Your company’s FIE workspace is not available right now (it may have been paused, or your access removed). Contact the FIE pilot team or your company’s owner.',
+        text: 'Your company’s FIE workspace is not available right now (it may have been paused, or your access removed). Contact FIE support or your company’s owner.',
         onSignOut: cloudSignOut,
       });
     }

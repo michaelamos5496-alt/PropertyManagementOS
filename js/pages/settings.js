@@ -159,8 +159,8 @@ function cloudRows(data) {
       ${badge(label, tone)}
     </div>
     <div class="setting-row">
-      <div><div class="setting-row__title">Environment</div><div class="setting-row__text">${config.environment === 'pilot' ? 'Pilot. Thank you for testing FIE. Use “Send feedback” in the menu to report anything that goes wrong.' : config.environment === 'production' ? 'Production.' : 'Test version (development): FIE is still being built and tested on this site.'}</div></div>
-      ${badge(config.environment === 'pilot' ? 'Pilot' : config.environment === 'production' ? 'Live' : 'Development', config.environment === 'production' ? 'success' : 'warning')}
+      <div><div class="setting-row__title">Environment</div><div class="setting-row__text">${['pilot', 'production'].includes(config.environment) ? 'Live. Use “Send feedback” in the menu to report anything that goes wrong.' : 'Test version (development): FIE is still being built and tested on this site.'}</div></div>
+      ${badge(['pilot', 'production'].includes(config.environment) ? 'Live' : 'Development', ['pilot', 'production'].includes(config.environment) ? 'success' : 'warning')}
     </div>`;
 }
 

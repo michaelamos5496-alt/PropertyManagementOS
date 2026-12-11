@@ -92,11 +92,11 @@ export function rememberCompany(id) {
 }
 
 const ERRORS = {
-  not_on_pilot: 'Your email isn’t on the FIE pilot yet. Ask the FIE team to add it, then try again.',
-  company_limit: 'You’ve reached the number of companies you can create during the pilot.',
+  not_on_pilot: 'Your email doesn’t belong to a company on FIE yet. Ask your company’s CEO to add you, or request access for a new company.',
+  company_limit: 'You’ve reached the number of companies you can create.',
   no_access: 'You don’t have access to this company. It may have been disabled, or your access removed.',
   workspace_conflict: 'Someone else saved changes to this company. Reload to see the latest.',
-  workspace_too_large: 'This company’s data is too large to save. Contact the FIE pilot team.',
+  workspace_too_large: 'This company’s data is too large to save. Contact FIE support.',
   invalid_workspace: 'The data could not be saved because it doesn’t belong to this company.',
   not_a_demo_company: 'Only a demo company can be reset.',
   last_owner: 'A company must always keep at least one active CEO.',
@@ -109,7 +109,7 @@ const ERRORS = {
   not_active: 'This person’s access is suspended. Reactivate them first.',
   owner_only: 'Only an owner can change another owner.',
   cannot_suspend_self: 'You can’t suspend your own account.',
-  member_limit: 'A pilot company can have up to 25 people.',
+  member_limit: 'A company can have up to 25 people for now. Contact FIE support if you need more.',
   invalid_email: 'Enter a valid email address.',
   invalid_role: 'Choose a role.',
   not_signed_in: 'Your session has ended. Please sign in again.',
@@ -574,7 +574,7 @@ export async function submitFeedback({ category, module, description, page }) {
 export const listFeedback = () => wrap(() => sb.select('feedback', `select=*&company_id=eq.${state.company.id}&order=created_at.desc&limit=200`));
 
 let eventsSent = 0;
-/** Record a sign-in or an error for the pilot team. Best effort; never throws. */
+/** Record a sign-in or an error for FIE support. Best effort; never throws. */
 export async function logEvent(kind, detail = '', page = (globalThis.location?.hash || '').slice(0, 200)) {
   if (eventsSent >= 30 || !sb.currentUser()) return;
   eventsSent += 1;
@@ -583,7 +583,7 @@ export async function logEvent(kind, detail = '', page = (globalThis.location?.h
   } catch { /* monitoring must never break the app */ }
 }
 
-/** Report uncaught errors to the pilot team (message and first stack lines only; no record data). */
+/** Report uncaught errors to FIE support (message and first stack lines only; no record data). */
 export function installErrorReporting() {
   if (typeof window === 'undefined') return;
   const seen = new Set();

@@ -31,7 +31,7 @@
     var card = el('div', { class: 'card', style: 'padding:24px;max-width:640px' });
     card.appendChild(el('p', {}, errors.length ? errors[0] : 'The application did not finish loading.'));
     card.appendChild(el('p', { class: 'meta' }, cloud
-      ? 'Check your internet connection and reload. If it keeps happening, use Send feedback after signing in, or email the FIE pilot team.'
+      ? 'Check your internet connection and reload. If it keeps happening, use Send feedback after signing in, or contact FIE support.'
       : 'This usually means demonstration data saved in this browser by an older version. Resetting replaces it with fresh sample data.'));
     var actions = el('p', { style: 'margin-top:16px;display:flex;gap:8px;flex-wrap:wrap' });
     if (!cloud) {

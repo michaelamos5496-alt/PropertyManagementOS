@@ -78,7 +78,7 @@ function attachmentOf(input) {
 
 const attachmentField = (name = 'attachment', label = 'Proof of payment') => field({
   name, label, optional: true, full: true,
-  hint: 'Bank slip, MoMo screenshot or cheque image. Only the file name is recorded; the file itself is not uploaded during the pilot.',
+  hint: 'Bank slip, MoMo screenshot or cheque image. Only the file name is recorded; the file itself is not uploaded yet.',
   control: html`<input class="input" type="file" name="${name}" accept="image/*,application/pdf">`,
 });
 

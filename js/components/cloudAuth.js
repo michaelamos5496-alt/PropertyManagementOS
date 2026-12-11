@@ -29,7 +29,7 @@ import { publicAccess } from '../services/cloudWorkspace.js';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 let root = null;
 
-const ENV_LABEL = { development: 'Development', pilot: 'Early-access pilot', production: '', local: 'Local' };
+const ENV_LABEL = { development: 'Development', pilot: '', production: '', local: 'Local' };
 
 function shell(card) {
   if (!root) {
@@ -617,7 +617,7 @@ export function setPassword({ invite = false, email = '' } = {}) {
       <form class="signin__card" novalidate>
         ${brandSmall()}
         <h2 class="signin__title">${invite ? 'Welcome to FIE' : 'Choose a new password'}</h2>
-        <p class="signin__lede">${invite ? `You’ve been invited to the FIE pilot${email ? ` as ${email}` : ''}. Choose a password to finish setting up your account.` : `For ${email || 'your account'}.`}</p>
+        <p class="signin__lede">${invite ? `You’ve been invited to FIE${email ? ` as ${email}` : ''}. Choose a password to finish setting up your account.` : `For ${email || 'your account'}.`}</p>
         ${passwordField('password', 'New password', 'new-password')}
         ${passwordField('confirm', 'Repeat the password', 'new-password')}
         <p class="meta">At least 10 characters, with letters and at least one number.</p>
@@ -668,7 +668,7 @@ export function onboarding({ email, canCreate, canCreateOwn = true, create, onSi
     if (!canCreate) {
       blocked({
         title: 'Your account is ready',
-        text: `${email} isn’t on the FIE pilot list yet, so a company workspace can’t be created. Ask the FIE pilot team to add your email, then sign in again.`,
+        text: `${email} doesn’t belong to a company on FIE yet. Ask your company’s CEO to add you, or request access for a new company.`,
         onSignOut,
       });
       return;

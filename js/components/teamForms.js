@@ -407,7 +407,7 @@ function inviteNote(saved) {
   if (outcome?.status === 'added') return 'They already have an FIE account, so they will see this company next time they sign in.';
   if (outcome?.emailed) return `An invitation email is on its way to ${saved.email}.`;
   if (outcome?.reason === 'already_registered') return `${saved.email} already has an FIE account: they can sign in now.`;
-  return `Their access is saved, but no invitation email could be sent. Ask the FIE pilot team to send ${saved.email} an invitation.`;
+  return `Their access is saved, but no invitation email could be sent. Use “Password reset link” on their page to send ${saved.email} a link yourself, or contact FIE support.`;
 }
 
 /**

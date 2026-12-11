@@ -15,7 +15,7 @@ import {
   UNIT_STATUS, LEASE_STATUS, CHARGE_STATUS, MAINTENANCE_STATUS, ACTIVITY_ICONS,
 } from '../components/ui.js';
 import { openActionMenu } from '../components/actionMenu.js';
-import { openUnitForm, archiveWithConfirm, restoreArchived } from '../components/structureForms.js';
+import { openUnitForm, openSplitBedsForm, archiveWithConfirm, restoreArchived } from '../components/structureForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { tenancyCard, leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
@@ -204,6 +204,7 @@ export default async function unitDetailPage(ctx) {
 
   const run = {
     edit: () => openUnitForm({ property: p, unit: u }),
+    beds: () => openSplitBedsForm({ unit: u, onSaved: (r) => ctx.navigate(`${propertyHref}/units/${r.id}`) }),
     issue: () => actions.logMaintenance({ propertyId: p.id, unitId: u.id }),
     payment: () => actions.recordPayment(u.openChargeId),
     lease: () => actions.newLease({ propertyId: p.id, unitId: u.id }),
@@ -230,6 +231,7 @@ export default async function unitDetailPage(ctx) {
           { id: 'lease', label: u.lease || u.upcomingLease ? 'Sign the next lease' : 'Let this unit', icon: 'lease', disabled: u.status === 'maintenance', hint: u.status === 'maintenance' ? 'Under maintenance' : '' },
           { id: 'issue', label: 'Log maintenance issue', icon: 'wrench' },
           { id: 'payment', label: 'Record payment', icon: 'wallet', disabled: !u.openChargeId, hint: u.openChargeId ? '' : 'No rent outstanding' },
+          ...(u.room ? [] : [{ id: 'beds', label: 'Let by the bed (split into beds)', icon: 'users' }]),
           'divider',
           { id: 'archive', label: 'Archive unit', icon: 'archive', danger: true, disabled: let_ || Boolean(u.upcomingLease), hint: let_ || u.upcomingLease ? 'Let or pre-let units can’t be archived' : '' },
           { id: 'delete', label: 'Delete unit', icon: 'trash', danger: true },

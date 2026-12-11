@@ -141,7 +141,7 @@ export async function restoreSession() {
 const SIGN_IN_ERRORS = {
   invalid_credentials: 'That email and password don’t match. Check them, or reset your password.',
   email_not_confirmed: 'Confirm your email address first: open the link we sent you.',
-  user_banned: 'This account has been disabled. Contact the FIE pilot team.',
+  user_banned: 'This account has been disabled. Contact FIE support.',
   over_request_rate_limit: 'Too many attempts. Wait a minute, then try again.',
   over_email_send_rate_limit: 'Too many emails requested. Wait a few minutes, then try again.',
 };

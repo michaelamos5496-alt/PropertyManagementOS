@@ -105,6 +105,46 @@ export function openBuildingForm({ property, building = null, onSaved }) {
 /* Floor                                                                   */
 /* ---------------------------------------------------------------------- */
 
+/** Let an existing room by the bed (room R-07 → beds R-07-A, R-07-B …). */
+export function openSplitBedsForm({ unit, onSaved }) {
+  const letters = 'ABCDEFGHJKLMNPQRSTUV';
+  const dialog = openModal({
+    title: `Let room ${unit.label} by the bed`,
+    subtitle: 'Each bed gets its own tenant, lease and rent.',
+    body: html`
+      <form class="form" id="split-beds-form" novalidate>
+        ${formErrorBanner()}
+        <div class="form-grid">
+          ${field({ name: 'beds', label: 'Beds in this room', hint: '2 to 20.', control: html`<input class="input num" name="beds" type="number" min="2" max="20" value="4" inputmode="numeric" autofocus>` })}
+        </div>
+        <p class="meta" data-split-summary aria-live="polite"></p>
+        ${unit.tenantName ? html`<div class="notice">${icon('info', 16)}<span>${unit.tenantName} keeps their lease, rent and payments, on bed ${unit.label}-A. The other beds start vacant.</span></div>` : ''}
+        ${demoNotice()}
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="split-beds-form" data-submit>Split into beds</button>`,
+  });
+  const form = $('#split-beds-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  const summary = () => {
+    const n = Math.floor(Number(form.elements.beds.value) || 0);
+    const rentNote = pricesLocked() ? ' New beds take the rent of the room’s variant; the CEO can change it.' : ` Each new bed starts at this room’s rent (${money(unit.rent || 0)}) as the rent per bed; change any bed afterwards.`;
+    $('[data-split-summary]', form).textContent = n >= 2 && n <= 20 ? `Room ${unit.label} becomes ${n} beds: ${unit.label}-A to ${unit.label}-${letters[n - 1]}.${rentNote}` : '';
+  };
+  summary();
+  form.addEventListener('input', summary);
+  const validate = bindValidation(form, { beds: rules.number('Beds', { min: 2, max: 20, integer: true, optional: false }) });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    save(form, submit, () => repo.splitIntoBeds(unit.id, readForm(form)), {
+      dialog, onSaved,
+      success: (r) => ({ title: `Room ${r.room} is now let by the bed`, text: `${r.bedsCreated + 1} beds, each with its own lease.` }),
+    });
+  });
+}
+
 /** Copy a floor's rooms to new floors above the building's top floor. */
 export function openCopyFloorForm({ property, floor, onSaved }) {
   const units = floor.units || [];
@@ -301,7 +341,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
 
         ${section('Specifications', html`
           <div class="form-grid form-grid--3">
-            ${field({ name: 'bedrooms', label: 'Bedrooms', optional: true, control: html`<input class="input num" name="bedrooms" type="number" min="0" max="20" value="${u.bedrooms ?? ''}" inputmode="numeric">` })}
+            ${field({ name: 'bedrooms', label: 'Bedrooms', optional: true, hint: 'To let beds to different tenants, use “Beds let separately” below.', control: html`<input class="input num" name="bedrooms" type="number" min="0" max="20" value="${u.bedrooms ?? ''}" inputmode="numeric">` })}
             ${field({ name: 'bathrooms', label: 'Bathrooms', optional: true, control: html`<input class="input num" name="bathrooms" type="number" min="0" max="20" step="0.5" value="${u.bathrooms ?? ''}" inputmode="decimal">` })}
             ${field({ name: 'sizeSqm', label: 'Size (m²)', optional: true, control: html`<input class="input num" name="sizeSqm" type="number" min="1" step="0.1" value="${u.sizeSqm ?? ''}" inputmode="decimal">` })}
           </div>

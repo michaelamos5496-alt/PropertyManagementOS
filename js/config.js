@@ -13,7 +13,7 @@ export const config = Object.freeze({
   /** Former product name; kept for storage keys and imported records. */
   formerName: 'EstateOS',
   version: '0.6.1',
-  phase: 'Pilot preparation',
+  phase: 'Live',
 
   /**
    * 'demo'  → demonstration data (js/data), kept in this browser's
