@@ -47,7 +47,7 @@ The current public demo site (the existing Vercel project, demo data in the brow
 
 In each project:
 
-1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`, `0006_demo_closed_for_everyone_with_a_company.sql`, `0007_leadership_and_role_permissions.sql`, `0008_member_access.sql`, `0009_setup_links_and_ceo_prices.sql`), each whole file, once.
+1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`, `0006_demo_closed_for_everyone_with_a_company.sql`, `0007_leadership_and_role_permissions.sql`, `0008_member_access.sql`, `0009_setup_links_and_ceo_prices.sql`, `0010_platform_owner_appoints_ceo.sql`), each whole file, once.
 2. **Make yourself a pilot admin.** Sign up once, or invite yourself under Authentication → Users, then run:
    ```sql
    insert into public.pilot_admins (user_id) select id from auth.users where email = 'you@yourdomain.com';
@@ -156,6 +156,12 @@ Nobody but a CEO can give a job role with more module access than their own. Nob
 **Prices are CEO-only.** Unit rents and variant prices (rent, top of range, how often) can be set or changed only by a CEO. Other people can still add and edit properties, floors, variants and units: a new variant starts unpriced and a new unit takes its variant's price (or 0). Enforced by the database (migration 0009); the form shows the price fields locked with a note. Lease rents are not affected.
 
 **Platform owner, PIN team members:** Pilot administration shows **New setup link** for anyone who signs in with a PIN (and **Reset link** for email accounts). The new link replaces the old one and signs that person out of their devices; it is audited.
+
+**If a company's only CEO dies or can no longer act.** Inside the company, only a CEO can make someone a CEO, so with no CEO left nobody there can. The platform owner can:
+1. Get proof first (for example a death certificate, or a letter from the family or the board) and agree with them who becomes CEO.
+2. Pilot administration → Companies → the company → **Make CEO** next to that person. Write the reason and what proof you saw: it goes into the company's audit log with your name (migration 0010).
+3. If the old CEO's account should no longer sign in, press **Suspend** next to them. Nothing they did is changed or deleted.
+4. Advice for every company: keep two CEOs (for example a co-owner), so this is never needed.
 
 **Team members without email** sign in with **company name → their name → 6-digit PIN**.
 

@@ -100,6 +100,9 @@ const ERRORS = {
   invalid_workspace: 'The data could not be saved because it doesn’t belong to this company.',
   not_a_demo_company: 'Only a demo company can be reset.',
   last_owner: 'A company must always keep at least one active CEO.',
+  reason_required: 'Write why (at least 10 characters), for example what proof you saw.',
+  already_ceo: 'This person is already a CEO.',
+  not_active: 'This person’s access is suspended. Reactivate them first.',
   owner_only: 'Only an owner can change another owner.',
   cannot_suspend_self: 'You can’t suspend your own account.',
   member_limit: 'A pilot company can have up to 25 people.',
@@ -597,6 +600,8 @@ export function installErrorReporting() {
 export const admin = {
   overview: () => wrap(() => sb.rpc('admin_overview')),
   setCompanyStatus: (companyId, status) => wrap(() => sb.rpc('admin_set_company_status', { p_company: companyId, p_status: status })),
+  /** Appoint a new CEO when the company has none who can act (e.g. the CEO has died). Audited with the reason. */
+  makeCeo: (companyId, userId, reason) => wrap(() => sb.rpc('admin_make_ceo', { p_company: companyId, p_user: userId, p_reason: reason })),
   setMemberStatus: (companyId, userId, status) => wrap(() => sb.rpc('admin_set_member_status', { p_company: companyId, p_user: userId, p_status: status })),
   listBackups: (companyId) => wrap(() => sb.rpc('admin_list_backups', { p_company: companyId })),
   backupNow: (companyId) => wrap(() => sb.rpc('admin_backup_now', { p_company: companyId })),

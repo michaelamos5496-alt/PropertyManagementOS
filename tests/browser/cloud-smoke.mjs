@@ -271,6 +271,15 @@ function mock(method, url, headers, raw) {
       } };
       if (fn === 'admin_list_requests') return { status: 200, body: state.requests.map((r) => ({ id: r.id, companyName: r.company_name, company_name: r.company_name, city: r.city, ceoName: r.ceo_name, ceo_name: r.ceo_name, email: r.email, phone: r.phone, estimate: r.estimate, message: r.message, status: r.status, createdAt: r.created_at, created_at: r.created_at })) };
       if (fn === 'admin_list_backups') return { status: 200, body: [] };
+      if (fn === 'admin_make_ceo') {
+        if (String(body.p_reason || '').trim().length < 10) return fail(400, 'reason_required');
+        const m = memberOf({ id: body.p_user }, body.p_company);
+        if (!m) return fail(400, 'not_found');
+        if (m.authority === 'ceo') return fail(400, 'already_ceo');
+        Object.assign(m, { authority: 'ceo', role: 'owner' });
+        state.madeCeo = { user: body.p_user, reason: body.p_reason };
+        return { status: 200, body: null };
+      }
       return { status: 200, body: null };
     }
     return fail(400, `unknown_function_${fn}`);
@@ -595,6 +604,19 @@ await step('pilot admin', async () => {
   state.codes[YAW] = yawBefore.code; state.signedOut = yawBefore.signedOut;
   Object.assign(state.members.find((m) => m.user_id === YAW), { pin_set: yawBefore.pinSet });
   Object.assign(state.users.find((u) => u.id === YAW), { password: yawBefore.password });
+  check('“Make CEO” is offered for people who aren’t CEOs, not for a CEO', await ev(`!!document.querySelector('[data-act="make-ceo"][data-user="${YAW}"]') && !document.querySelector('[data-act="make-ceo"][data-user="${AMA}"]')`));
+  const yawRole = { ...state.members.find((m) => m.user_id === YAW && m.company_id === KWAHU) };
+  await click(`[data-act="make-ceo"][data-user="${YAW}"]`);
+  await until(`document.querySelector('#make-ceo-form')`, 'make CEO dialog');
+  const ceoDialog = await ev(`document.querySelector('.modal-layer')?.textContent || ''`);
+  check('the Make CEO dialog asks for proof and names the current CEO', /proof/.test(ceoDialog) && /Ama Mensah/.test(ceoDialog) && /Suspend/.test(ceoDialog), ceoDialog.slice(0, 300));
+  await ev(`(()=>{const f=document.querySelector('#make-ceo-form'); f.elements.reason.value='sad'; f.requestSubmit(); return 1})()`);
+  await sleep(400);
+  check('…a reason is required', !state.madeCeo && /at least 10 characters/.test(await ev(`document.querySelector('#make-ceo-form')?.textContent || ''`)));
+  await ev(`(()=>{const f=document.querySelector('#make-ceo-form'); f.elements.reason.value='CEO passed away; death certificate seen'; f.requestSubmit(); return 1})()`);
+  await until(`!document.querySelector('#make-ceo-form')`, 'make CEO done', 8000);
+  check('the platform owner appoints a new CEO, with the reason sent to the server', state.madeCeo?.user === YAW && /death certificate/.test(state.madeCeo?.reason || '') && memberOf({ id: YAW }, KWAHU)?.authority === 'ceo');
+  Object.assign(state.members.find((m) => m.user_id === YAW && m.company_id === KWAHU), { authority: yawRole.authority, role: yawRole.role });
   await click('[data-tab=feedback]');
   await sleep(1500);
   if (!/deposit/.test(await text('#view'))) console.log('   debug admin feedback:', (await text('#view')).slice(0, 400).replace(/\n/g, ' | '), 'feedback rows in mock:', state.feedback.length);

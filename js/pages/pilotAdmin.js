@@ -62,7 +62,7 @@ export default async function pilotAdminPage(ctx) {
                 <td>${m.status === 'active' ? badge('Active', 'success') : badge('Suspended', 'danger')}</td>
                 <td class="table__actions">${m.status !== 'active' ? '' : m.signIn === 'pin'
                   ? html`<button class="btn btn--ghost btn--sm" type="button" data-act="setup-link" data-id="${c.id}" data-user="${m.userId}" data-name="${m.name || 'Team member'}" data-company="${c.name}">New setup link</button>`
-                  : html`<button class="btn btn--ghost btn--sm" type="button" data-act="reset-link" data-id="${c.id}" data-user="${m.userId}">Reset link</button>`}<button class="btn btn--ghost btn--sm" type="button" data-act="member-status" data-id="${c.id}" data-user="${m.userId}" data-to="${m.status === 'active' ? 'suspended' : 'active'}">${m.status === 'active' ? 'Suspend' : 'Reactivate'}</button></td>
+                  : html`<button class="btn btn--ghost btn--sm" type="button" data-act="reset-link" data-id="${c.id}" data-user="${m.userId}">Reset link</button>`}${m.status === 'active' && m.authority !== 'ceo' ? html`<button class="btn btn--ghost btn--sm" type="button" data-act="make-ceo" data-id="${c.id}" data-user="${m.userId}" data-name="${m.name || m.email || 'Team member'}" data-company="${c.name}">Make CEO</button>` : ''}<button class="btn btn--ghost btn--sm" type="button" data-act="member-status" data-id="${c.id}" data-user="${m.userId}" data-to="${m.status === 'active' ? 'suspended' : 'active'}">${m.status === 'active' ? 'Suspend' : 'Reactivate'}</button></td>
               </tr>`)}
             </tbody>
             ${c.invites ? html`<tfoot><tr><td colspan="4">${pluralize(c.invites, 'invitation')} not yet accepted</td></tr></tfoot>` : ''}
@@ -220,6 +220,9 @@ export default async function pilotAdminPage(ctx) {
           if (!(await confirmDialog({ title: `Make a password reset link for ${who}?`, text: 'For when the “Forgot password?” email can’t reach them. You send them the link yourself.', confirmLabel: 'Make a link' }))) return;
           try { openResetLinkDialog({ name: who, ...(await admin.resetLink(el.dataset.id, el.dataset.user)) }); } catch (error) { toast({ tone: 'warning', title: 'No link made', text: error.message }); }
         }
+        if (act === 'make-ceo') {
+          openMakeCeoDialog({ companyId: el.dataset.id, userId: el.dataset.user, name: el.dataset.name, company: el.dataset.company, ceos: overview.companies.find((x) => x.id === el.dataset.id)?.members.filter((m) => m.status === 'active').filter((m) => m.authority === 'ceo') || [], onDone: refresh });
+        }
         if (act === 'setup-link') {
           const who = el.dataset.name;
           if (!(await confirmDialog({ title: `Make a new setup link for ${who}?`, text: `For a forgotten PIN, or if someone else used their first link. ${who}’s old PIN and any old link stop working, and anyone signed in as them is signed out straight away. You send them the new link yourself.`, confirmLabel: 'Make a new link' }))) return;
@@ -296,6 +299,41 @@ async function openBackups(company, onDone) {
       const ok = await confirmDialog({ title: 'Restore this backup?', text: `${company.name} will go back to this point. Anyone using it will be asked to reload. The current data is kept as a backup first, so this can be undone.`, confirmLabel: 'Restore', tone: 'danger' });
       if (!ok) return;
       try { await repo.pilotAdmin.restoreBackup(Number(restore.dataset.restore)); toast({ title: 'Restored', text: 'Ask the company’s users to reload.', tone: 'success' }); dialog.close(); onDone(); } catch (e) { toast({ title: 'Restore failed', text: e.message, tone: 'danger' }); }
+    }
+  });
+}
+
+/**
+ * Appoint a new CEO (e.g. the only CEO has died or can no longer act). Only
+ * after seeing proof; the reason goes into the company's audit log.
+ */
+function openMakeCeoDialog({ companyId, userId, name, company, ceos, onDone }) {
+  const current = ceos.map((m) => m.name || m.email || 'Team member');
+  const dialog = openModal({
+    title: `Make ${name} a CEO of ${company}?`,
+    subtitle: 'For when the company has no CEO who can act, for example after a death. Do this only after you have seen proof.',
+    body: html`<form class="form" id="make-ceo-form" novalidate>
+      ${formErrorBanner()}
+      <p class="muted">${name} gets full control of ${company}, like any CEO. ${current.length ? html`The current CEO${current.length > 1 ? 's' : ''} (${current.join(', ')}) keep${current.length > 1 ? '' : 's'} their access: use <strong>Suspend</strong> next to them afterwards if they should no longer sign in. Their past work is kept as it is.` : ''}</p>
+      ${field({ name: 'reason', label: 'Why, and what proof you saw', hint: 'Written to the company’s audit log with your name. For example: “CEO passed away; death certificate seen, request from the family and the board.”', control: html`<textarea class="input" name="reason" rows="3" maxlength="500" required></textarea>` })}
+    </form>`,
+    footer: html`<button class="btn btn--ghost" type="button" data-modal-close>Cancel</button><button class="btn btn--danger" type="submit" form="make-ceo-form" data-submit>Make CEO</button>`,
+  });
+  const form = $('#make-ceo-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const reason = form.elements.reason.value.trim();
+    if (reason.length < 10) { applyServerError(form, { field: 'reason', message: 'Write why (at least 10 characters), for example what proof you saw.' }); return; }
+    setBusy(submit, true, 'Make CEO');
+    try {
+      await repo.pilotAdmin.makeCeo(companyId, userId, reason);
+      dialog.close();
+      toast({ tone: 'success', title: `${name} is now a CEO`, text: 'They see the change the next time they open FIE.' });
+      onDone();
+    } catch (error) {
+      setBusy(submit, false, 'Make CEO');
+      applyServerError(form, error);
     }
   });
 }

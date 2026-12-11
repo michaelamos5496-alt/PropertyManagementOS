@@ -91,7 +91,7 @@ const pickSection = (data, keys) => Object.fromEntries(keys.filter((k) => k in d
 
 async function main() {
   const migrated = await admin('/rest/v1/fie_migrations?select=name');
-  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company', '0007_leadership_and_role_permissions', '0008_member_access', '0009_setup_links_and_ceo_prices']) {
+  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company', '0007_leadership_and_role_permissions', '0008_member_access', '0009_setup_links_and_ceo_prices', '0010_platform_owner_appoints_ceo']) {
     if (!migrated.ok || !migrated.data.some((m) => m.name === name)) throw new Error(`migration ${name} has not been run on this project.`);
   }
 
@@ -566,6 +566,30 @@ async function main() {
   check('a new room may take its variant’s price', mFromVariant.ok, mFromVariant.code);
   // Put company A's rooms back as they were, for the checks below.
   await saveStructure(A.token, (d) => { d.units = d.units.filter((u) => !String(u.id).endsWith(tag)); d.variants = d.variants.filter((v) => v.id !== `v-${tag}`); delete d.units[0].description; d.units[0].rent = undefined; });
+
+  section('Platform owner appoints a new CEO (e.g. after a death)');
+  const why = 'CEO passed away; death certificate seen (test)';
+  const cCeo = await rpc(C.token, 'admin_make_ceo', { p_company: coA, p_user: M.id, p_reason: why });
+  check('nobody but the platform owner can appoint a CEO', !cCeo.ok && cCeo.code === 'no_access', cCeo.code);
+  const mSelfCeo = await rpc(M.token, 'admin_make_ceo', { p_company: coA, p_user: M.id, p_reason: why });
+  check('…not even an Administrator of the company, for themselves', !mSelfCeo.ok && mSelfCeo.code === 'no_access', mSelfCeo.code);
+  const noWhy = await rpc(D.token, 'admin_make_ceo', { p_company: coA, p_user: M.id, p_reason: 'because' });
+  check('a reason is required', !noWhy.ok && noWhy.code === 'reason_required', noWhy.code);
+  const dCeo = await rpc(D.token, 'admin_make_ceo', { p_company: coA, p_user: M.id, p_reason: why });
+  const mRow = await admin(`/rest/v1/company_members?select=authority,role&company_id=eq.${coA}&user_id=eq.${M.id}`);
+  check('the platform owner makes an Administrator a CEO (job role Owner)', dCeo.ok && mRow.data?.[0]?.authority === 'ceo' && mRow.data?.[0]?.role === 'owner', `${dCeo.code} ${JSON.stringify(mRow.data)}`);
+  const ceoAudit = await admin(`/rest/v1/admin_audit?select=actor,detail&company_id=eq.${coA}&action=eq.member.made_ceo_by_support`);
+  check('…written to the audit log with the reason and who did it', ceoAudit.ok && ceoAudit.data.length === 1 && ceoAudit.data[0].actor === D.id && ceoAudit.data[0].detail?.reason === why, JSON.stringify(ceoAudit.data));
+  const mNowCeo = await saveStructure(M.token, (d) => { d.units[0].rent = 1300; });
+  check('…and the new CEO can do what a CEO does (set prices)', mNowCeo.ok, mNowCeo.code);
+  const twice = await rpc(D.token, 'admin_make_ceo', { p_company: coA, p_user: M.id, p_reason: why });
+  check('someone already a CEO is refused', !twice.ok && twice.code === 'already_ceo', twice.code);
+  await saveStructure(A.token, (d) => { d.units[0].rent = undefined; });
+  const backDown = await rpc(A.token, 'set_member', { p_company: coA, p_user: M.id, p_role: 'manager', p_authority: 'administrator' });
+  const mSusp = await rpc(D.token, 'admin_set_member_status', { p_company: coA, p_user: M.id, p_status: 'suspended' });
+  const mReact = await rpc(D.token, 'admin_set_member_status', { p_company: coA, p_user: M.id, p_status: 'active' });
+  const suspAudit = await admin(`/rest/v1/admin_audit?select=action&company_id=eq.${coA}&actor=eq.${D.id}&action=like.member.*_by_support`);
+  check('suspending and reactivating someone is now in the audit log', backDown.ok && mSusp.ok && mReact.ok && suspAudit.data?.length === 3, `${backDown.code} ${JSON.stringify(suspAudit.data)}`);
 
   section('Platform owner: counts, backups, restore');
   const dov = await rpc(D.token, 'admin_overview');
