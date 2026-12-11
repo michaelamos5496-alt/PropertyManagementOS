@@ -21,11 +21,11 @@ import { currentTheme, toggleTheme } from '../utils/theme.js';
 
 /* ---- To be supplied ------------------------------------------------- */
 
-/** Plans, lowest first. price: e.g. 'GHS 500' with per: 'per month'; leave price '' for "Price on request". */
+/** Plans as tiers, lowest first; each tier includes everything in the one before (includes). price: e.g. 'GHS 500' with per: 'per month'; leave price '' for "Price on request". */
 const PLANS = [
   { name: 'Starter', for: 'Landlords with a few properties', price: '', per: '', features: ['Properties, units and rooms', 'Tenants, leases and rent schedules', 'Payments and receipts', 'Arrears and follow-ups'] },
-  { name: 'Business', for: 'Property companies with a team', price: '', per: '', featured: true, features: ['Everything in Starter', 'Team members with roles and PIN sign-in', 'Buildings floor by floor, beds as units', 'Deposits, expenses and reports'] },
-  { name: 'Portfolio', for: 'Large portfolios, hostels and estates', price: '', per: '', features: ['Everything in Business', 'Many buildings and sites', 'Large teams across properties', 'Full activity history'] },
+  { name: 'Business', for: 'Property companies with a team', price: '', per: '', featured: true, includes: 'Starter', features: ['Team members with roles and PIN sign-in', 'Buildings floor by floor, beds as units', 'Deposits, expenses and reports'] },
+  { name: 'Portfolio', for: 'Large portfolios, hostels and estates', price: '', per: '', includes: 'Business', features: ['Many buildings and sites', 'Large teams across properties', 'Full activity history'] },
 ];
 
 /** Leave a value '' and it is not shown. */
@@ -137,7 +137,7 @@ export function showHome({ signedIn = false } = {}) {
           <div class="home-nav__actions">
             <button class="home-nav__icon" type="button" data-theme-toggle aria-label="Switch between light and dark">${themeIcon()}</button>
             <button class="home-nav__link" type="button" data-choose="signin">${enter}</button>
-            ${signedIn ? '' : html`<button class="btn btn--primary home-nav__cta" type="button" data-choose="request">Get started</button>`}
+            ${signedIn ? '' : html`<button class="hbtn hbtn--primary home-nav__cta" type="button" data-choose="request">Get started</button>`}
           </div>
         </div>
       </header>
@@ -152,9 +152,9 @@ export function showHome({ signedIn = false } = {}) {
               <p class="home-hero__lede">Buildings and rooms, tenants and leases, rent, receipts, arrears and repairs: FIE keeps the whole lettings business up to date, so you always know what is due, what is paid and what needs doing.</p>
               <div class="home-hero__cta">
                 ${signedIn
-                  ? html`<button class="btn btn--primary btn--lg" type="button" data-choose="signin">Open dashboard ${icon('arrowRight', 16)}</button>`
-                  : html`<button class="btn btn--primary btn--lg" type="button" data-choose="request">Get started ${icon('arrowRight', 16)}</button>
-                    <button class="btn btn--secondary btn--lg" type="button" data-choose="signin">Log in</button>`}
+                  ? html`<button class="hbtn hbtn--primary hbtn--lg" type="button" data-choose="signin">Open dashboard ${icon('arrowRight', 16)}</button>`
+                  : html`<button class="hbtn hbtn--primary hbtn--lg" type="button" data-choose="request">Get started ${icon('arrowRight', 16)}</button>
+                    <button class="hbtn hbtn--outline hbtn--lg" type="button" data-choose="signin">Log in</button>`}
               </div>
               <p class="home-hero__small">Cash, bank and Mobile Money payments recorded and receipted.</p>
             </div>
@@ -225,14 +225,19 @@ export function showHome({ signedIn = false } = {}) {
               <h2 class="home-title" id="pricing-title">Plans for every size of portfolio</h2>
             </header>
             <div class="home-grid home-grid--3 home-plans">
-              ${PLANS.map((p) => html`
-                <article class="home-plan ${p.featured ? 'home-plan--featured' : ''}">
+              ${PLANS.map((p, i) => html`
+                <article class="home-plan ${p.featured ? 'home-plan--featured' : ''}" style="--tier:${i + 1}">
                   ${p.featured ? html`<span class="home-plan__tag">Most popular</span>` : ''}
+                  <p class="home-plan__tier">
+                    <span class="home-plan__bars" aria-hidden="true">${PLANS.map((_, j) => html`<i class="${j <= i ? 'is-on' : ''}"></i>`)}</span>
+                    Tier ${i + 1}
+                  </p>
                   <h3 class="home-plan__name">${p.name}</h3>
                   <p class="home-plan__for">${p.for}</p>
                   <p class="home-plan__price">${p.price ? html`<strong>${p.price}</strong> <span>${p.per}</span>` : html`<strong>Price on request</strong>`}</p>
+                  ${p.includes ? html`<p class="home-plan__includes">Everything in ${p.includes}, plus:</p>` : html`<p class="home-plan__includes">Includes:</p>`}
                   <ul>${p.features.map((f) => html`<li>${icon('check', 15)} ${f}</li>`)}</ul>
-                  <button class="btn ${p.featured ? 'btn--primary' : 'btn--secondary'}" type="button" data-choose="request">Get started</button>
+                  <button class="hbtn ${p.featured ? 'hbtn--primary' : 'hbtn--outline'}" type="button" data-choose="request">Get started</button>
                 </article>`)}
             </div>
           </div>
@@ -264,9 +269,9 @@ export function showHome({ signedIn = false } = {}) {
               </div>
               <div class="home-cta__actions">
                 ${signedIn
-                  ? html`<button class="btn btn--light btn--lg" type="button" data-choose="signin">Open dashboard</button>`
-                  : html`<button class="btn btn--light btn--lg" type="button" data-choose="request">Get started</button>
-                    <button class="btn btn--glass btn--lg" type="button" data-choose="signin">Log in</button>`}
+                  ? html`<button class="hbtn hbtn--white hbtn--lg" type="button" data-choose="signin">Open dashboard</button>`
+                  : html`<button class="hbtn hbtn--white hbtn--lg" type="button" data-choose="request">Get started</button>
+                    <button class="hbtn hbtn--ghost-light hbtn--lg" type="button" data-choose="signin">Log in</button>`}
               </div>
             </div>
           </div>

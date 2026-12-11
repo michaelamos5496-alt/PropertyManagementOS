@@ -599,9 +599,19 @@ async function bootCloud() {
   user ||= await sb.restoreSession();
   if (!user) {
     window.__fieBooted = true;
-    await hideSplash();
-    if (homeChoice === 'request') await cloudAuth.register();
-    user = atConsole ? await cloudAuth.signIn({ notice, console: true }) : await cloudAuth.start({ notice });
+    // Put the sign-in (or the request form) in place first, then fade the
+    // splash, so the empty app never shows in between.
+    const signedIn = () => (atConsole ? cloudAuth.signIn({ notice, console: true }) : cloudAuth.start({ notice }));
+    if (homeChoice === 'request') {
+      const requested = cloudAuth.register();
+      await hideSplash();
+      await requested;
+      user = await signedIn();
+    } else {
+      const pending = signedIn();
+      await hideSplash();
+      user = await pending;
+    }
   }
 
   let ctx = await cloud.loadContext();
