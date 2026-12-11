@@ -12,7 +12,7 @@
  *   node scripts/backup.mjs import <file> <companyId>
  *       Puts that company's data from an export back INTO THE DATABASE AS A
  *       RESTORE POINT (reason "imported"). Nothing is overwritten: the pilot
- *       admin then restores it from Pilot administration → Backups, which
+ *       admin then restores it from the FIE Console (/admin) → Backups, which
  *       first keeps the current data as a "before restore" backup.
  *
  * Reads SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from .env.local or the
@@ -77,7 +77,7 @@ if (command === 'export') {
   if (ws.data?.organisations?.[0]?.id !== companyId) { console.error('That workspace does not belong to this company. Stopped.'); process.exit(1); }
   const [point] = await rest('workspace_backups', { method: 'POST', body: { company_id: companyId, version: ws.version, data: ws.data, reason: 'imported' } });
   console.log(`Added restore point ${point.id} for ${exists[0].name} (version ${ws.version}, exported ${data.exportedAt}).`);
-  console.log('Open Pilot administration → Companies → Backups to restore it.');
+  console.log('Open the FIE Console (/admin) → Companies → Backups to restore it.');
 } else {
   console.log('Usage:\n  node scripts/backup.mjs export\n  node scripts/backup.mjs import <file> <companyId>');
   process.exit(command ? 1 : 0);

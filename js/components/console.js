@@ -4,8 +4,8 @@
  * Separate from every company: the platform owner's account belongs to no
  * company (the database enforces it, migration 0011), and signing in with it
  * opens this console instead of a company workspace. No company sidebar, no
- * company data: only Pilot administration (requests, companies and their
- * people, pilot access, feedback, errors).
+ * company data: only Administration (dashboard, requests, companies,
+ * people, activity log, access list, feedback, errors, developers).
  */
 
 import { html, mount } from '../utils/dom.js';
@@ -46,9 +46,9 @@ export async function openConsole({ email, onSignOut }) {
 
   const main = root.querySelector('.console__main');
   try {
-    const { default: pilotAdminPage } = await import('../pages/pilotAdmin.js');
+    const { default: administrationPage } = await import('../pages/administration.js');
     const query = Object.fromEntries(new URLSearchParams(location.hash.replace(/^#\/?/, '').split('?').pop()));
-    const page = await pilotAdminPage({ query, params: {}, setQuery() {}, navigate() {}, reload: () => location.reload() });
+    const page = await administrationPage({ query, params: {}, setQuery() {}, navigate() {}, reload: () => location.reload() });
     mount(main, page.html);
     page.mount?.(main);
   } catch (error) {

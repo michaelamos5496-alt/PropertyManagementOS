@@ -62,6 +62,7 @@ const state = {
   ],
   access: new Set(),
   admins: new Set(),
+  audit: [],
   companies: [{ id: KWAHU, name: 'Kwahu Lettings', city: 'Accra', currency: 'GHS', is_demo: false, status: 'active', created_by: AMA }],
   members: [
     { company_id: KWAHU, user_id: AMA, email: 'ama@example.com', display_name: 'Ama Mensah', role: 'owner', authority: 'ceo', sign_in: 'email', status: 'active' },
@@ -173,6 +174,17 @@ function accessApi(body, me) {
     state.resetLinks = [...(state.resetLinks || []), { by: me.id, for: target.user_id }];
     return { status: 200, body: { link, email: target.email } };
   }
+  if (body.action === 'add-developer') {
+    if (!isAdmin(me)) return { status: 403, body: { error: 'no_access' } };
+    const email = String(body.email || '').trim().toLowerCase();
+    let user = state.users.find((x) => x.email === email);
+    if (user && state.members.some((m) => m.user_id === user.id && !state.companies.find((c) => c.id === m.company_id)?.is_demo)) return { status: 409, body: { error: 'in_a_company' } };
+    const existingAccount = Boolean(user);
+    if (!user) { user = { id: uuid(), email, password: null }; state.users.push(user); }
+    state.admins.add(user.id);
+    state.audit.push({ at: new Date().toISOString(), action: 'developer.added', target: email, companyId: null, actor: me.id });
+    return { status: 200, body: { email, existingAccount, link: existingAccount ? null : `${SUPA}/auth/v1/verify?token=invite-${uuid()}&type=invite` } };
+  }
   return { status: 400, body: { error: 'invalid_request' } };
 }
 
@@ -280,7 +292,41 @@ function mock(method, url, headers, raw) {
         if (!m) return fail(400, 'not_found');
         if (m.authority === 'ceo') return fail(400, 'already_ceo');
         Object.assign(m, { authority: 'ceo', role: 'owner' });
+        state.audit.push({ at: new Date().toISOString(), action: 'member.made_ceo_by_support', target: m.display_name, detail: { reason: body.p_reason }, companyId: body.p_company, actor: me.id });
         state.madeCeo = { user: body.p_user, reason: body.p_reason };
+        return { status: 200, body: null };
+      }
+      const audit = (companyId, action, target, detail = {}) => state.audit.push({ at: new Date().toISOString(), action, target, detail, companyId, actor: me.id });
+      const companyName = (id) => state.companies.find((c) => c.id === id)?.name || null;
+      if (fn === 'admin_activity') return { status: 200, body: state.audit.filter((a) => (!body.p_company || a.companyId === body.p_company) && (!body.p_action || a.action.startsWith(body.p_action)))
+        .slice().reverse().map((a, i) => ({ id: i + 1, ...a, companyName: companyName(a.companyId), actor: state.admins.has(a.actor) ? 'FIE developer' : 'Someone', actorEmail: state.users.find((x) => x.id === a.actor)?.email })) };
+      if (fn === 'admin_people') return { status: 200, body: state.members.map((m) => { const c = state.companies.find((x) => x.id === m.company_id);
+        return { userId: m.user_id, companyId: c.id, companyName: c.name, companyStatus: c.status, isDemo: c.is_demo, name: m.display_name, email: m.email, role: m.role, authority: m.authority, signIn: m.sign_in || 'email', status: m.status, joinedAt: null, locked: false, lastSignIn: null }; }) };
+      if (fn === 'admin_company_detail') return { status: 200, body: { invites: [] } };
+      if (fn === 'admin_rename_company') {
+        const name = String(body.p_name || '').trim();
+        if (name.length < 2 || name.length > 120) return fail(400, 'invalid_name');
+        const c = state.companies.find((x) => x.id === body.p_company);
+        if (!c) return fail(400, 'not_found');
+        const key = (v) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        if (state.companies.some((x) => x.id !== c.id && !x.is_demo && key(x.name) === key(name))) return fail(400, 'company_name_taken');
+        audit(c.id, 'company.renamed', name, { from: c.name, to: name });
+        c.name = name;
+        return { status: 200, body: null };
+      }
+      if (fn === 'admin_export_company') {
+        if (String(body.p_reason || '').trim().length < 10) return fail(400, 'reason_required');
+        const c = state.companies.find((x) => x.id === body.p_company);
+        audit(c.id, 'company.exported_by_support', c.name, { reason: body.p_reason });
+        state.exported = { company: c.id, reason: body.p_reason };
+        return { status: 200, body: { format: 'fie-company-export', formatVersion: 1, exportedAt: new Date().toISOString(), company: { id: c.id, name: c.name }, version: state.workspaces[c.id].version, data: docOf(c.id) } };
+      }
+      if (fn === 'admin_developers') return { status: 200, body: [...state.admins].map((id) => ({ userId: id, email: state.users.find((x) => x.id === id)?.email, addedAt: new Date().toISOString(), lastSignInAt: null, isMe: id === me.id, active: isAdmin(state.users.find((x) => x.id === id)) })) };
+      if (fn === 'admin_remove_developer') {
+        if (body.p_user === me.id) return fail(400, 'cannot_remove_self');
+        if (!state.admins.has(body.p_user)) return fail(400, 'not_found');
+        state.admins.delete(body.p_user);
+        audit(null, 'developer.removed', state.users.find((x) => x.id === body.p_user)?.email);
         return { status: 200, body: null };
       }
       return { status: 200, body: null };
@@ -605,11 +651,15 @@ await step('pilot admin', async () => {
   check('/admin has its own developer sign-in (no company/PIN sign-in, no access requests)', /FIE Console/.test(await text('.signin')) && await ev(`!document.querySelector('.signin [data-team]') && !document.querySelector('.signin [data-register]')`) && await ev(`location.pathname === '/admin'`));
   await type('[name=email]', 'dev@example.com'); await type('[name=password]', 'Dev-password-2026');
   await click('.signin__submit');
-  await until(`/Pilot administration/.test(document.querySelector('.console__main h1')?.innerText||'')`, 'FIE Console', 20000);
+  await until(`/Dashboard/.test(document.querySelector('.console__main h1')?.innerText||'')`, 'FIE Console', 20000);
   check('the developer account opens the FIE Console, not a company workspace', await ev(`!!document.querySelector('.console__bar') && /FIE Console/.test(document.querySelector('.console__bar').innerText) && getComputedStyle(document.querySelector('.app')).display === 'none'`));
   await sleep(700);
   check('…and the sign-in screen is gone', await ev(`!document.querySelector('.signin') || getComputedStyle(document.querySelector('.signin')).display === 'none'`));
-  check('pilot admin opens on Requests, with the waiting count', /Requests\s*1/.test(await text('.segmented')), await text('.segmented'));
+  check('Administration opens on its Dashboard, with the waiting requests counted in the menu', /Requests\s*1/.test(await text('.admin-nav')) && /Developers/.test(await text('.admin-nav')) && /Access list/.test(await text('.admin-nav')), await text('.admin-nav'));
+  await until(`/Needs your attention/.test(document.querySelector('.console__main')?.innerText||'') && /asking to join/.test(document.querySelector('.console__main')?.innerText||'')`, 'dashboard');
+  check('the dashboard shows figures and what needs attention', /Companies/.test(await text('.admin-kpis')) && /Requests waiting/.test(await text('.admin-kpis')) && /Companies at a glance/.test(await text('.console__main')));
+  await sleep(1600); await shot('07a-admin-dashboard');
+  check('nothing says “Pilot administration” or “Pilot access” any more', !/Pilot administration|Pilot access/.test(await text('.console')));
   await click('[data-tab=companies]');
   await until(`/Kwahu Lettings/.test(document.querySelector('.console__main')?.innerText||'')`, 'companies tab');
   check('a pilot admin sees companies with counts', /Kwahu Lettings/.test(await text('.console__main')) && /Properties/.test(await text('.console__main')));
@@ -640,6 +690,70 @@ await step('pilot admin', async () => {
   await until(`!document.querySelector('#make-ceo-form')`, 'make CEO done', 8000);
   check('the platform owner appoints a new CEO, with the reason sent to the server', state.madeCeo?.user === YAW && /death certificate/.test(state.madeCeo?.reason || '') && memberOf({ id: YAW }, KWAHU)?.authority === 'ceo');
   Object.assign(state.members.find((m) => m.user_id === YAW && m.company_id === KWAHU), { authority: yawRole.authority, role: yawRole.role });
+  // Company tools: search, rename, export.
+  await type('[data-filter=companies]', 'kwahu');
+  check('companies can be searched', await ev(`(()=>{const cards=[...document.querySelectorAll('[data-company-card]')]; const shown=cards.filter(e=>e.offsetParent!==null); return shown.length>0 && shown.every(e=>/kwahu/.test(e.dataset.search))})()`));
+  await type('[data-filter=companies]', 'zzz-nothing');
+  check('…and non-matching companies really disappear from the screen', await ev(`[...document.querySelectorAll('[data-company-card]')].every(e=>e.offsetParent===null)`));
+  await type('[data-filter=companies]', 'zzz-nothing');
+  check('…and say so when nothing matches', await ev(`!document.querySelector('[data-filter-empty=companies]').hidden`));
+  await type('[data-filter=companies]', '');
+  await click(`[data-act=rename][data-id="${KWAHU}"]`);
+  await until(`document.querySelector('#rename-form')`, 'rename dialog');
+  await ev(`(()=>{const f=document.querySelector('#rename-form'); f.elements.name.value='Kwahu Lettings & Sales'; f.requestSubmit(); return 1})()`);
+  await until(`!document.querySelector('#rename-form') && /Kwahu Lettings & Sales/.test(document.querySelector('.console__main')?.innerText||'')`, 'renamed', 8000);
+  check('the developer can rename a company', state.companies.find((c) => c.id === KWAHU).name === 'Kwahu Lettings & Sales');
+  await click(`[data-act=export][data-id="${KWAHU}"]`);
+  await until(`document.querySelector('#export-form')`, 'export dialog');
+  await ev(`(()=>{window.__dl=null; const o=HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click=function(){ if(this.download){ window.__dl=this.download; return; } return o.call(this); }; const f=document.querySelector('#export-form'); f.elements.reason.value='short'; f.requestSubmit(); return 1})()`);
+  await sleep(400);
+  check('exporting a company’s data needs a reason', !state.exported && /at least 10 characters/.test(await ev(`document.querySelector('#export-form')?.textContent || ''`)));
+  await ev(`(()=>{const f=document.querySelector('#export-form'); f.elements.reason.value='The CEO asked for a copy of their data'; f.requestSubmit(); return 1})()`);
+  await until(`window.__dl`, 'export download', 8000);
+  check('…then downloads a file, with the reason sent to the server', /^fie-kwahu-lettings-sales-\d{4}-\d\d-\d\d\.json$/.test(await ev(`window.__dl`)) && /copy of their data/.test(state.exported?.reason || ''), await ev(`window.__dl`));
+  await click(`[data-act=history][data-id="${KWAHU}"]`);
+  await until(`/Data exported by FIE/.test(document.querySelector('.modal-layer')?.innerText||'')`, 'company history', 8000);
+  check('a company’s history shows the export, the rename and the new CEO, with the reason', await ev(`(()=>{const t=document.querySelector('.modal-layer').innerText; return /Company renamed/.test(t) && /Made CEO by FIE/.test(t) && /death certificate/.test(t)})()`));
+  await ev(`document.querySelectorAll('.modal-layer [data-modal-close]').forEach(b=>b.click())`);
+  await sleep(300);
+  state.companies.find((c) => c.id === KWAHU).name = 'Kwahu Lettings'; // later steps sign in by this name
+  // People: everyone in every company, searchable.
+  await click('[data-tab=people]');
+  await until(`document.querySelector('[data-filter=people]')`, 'people tab');
+  await type('[data-filter=people]', 'yaw');
+  check('People lists everyone and can be searched', await ev(`(()=>{const rows=[...document.querySelectorAll('tr[data-search]')]; const shown=rows.filter(r=>!r.hidden); return rows.length > 2 && shown.length >= 1 && shown.every(r=>/yaw/.test(r.dataset.search))})()`));
+  await ev(`(()=>{const s=document.querySelector('[data-people-show]'); s.value='ceo'; s.dispatchEvent(new Event('change',{bubbles:true})); return 1})()`);
+  await type('[data-filter=people]', '');
+  check('…and filtered to CEOs', await ev(`[...document.querySelectorAll('tr[data-search]')].filter(r=>!r.hidden).every(r=>r.dataset.tags.split(' ').includes('ceo'))`));
+  // Activity log.
+  await click('[data-tab=activity]');
+  await until(`/Company renamed/.test(document.querySelector('.console__main')?.innerText||'')`, 'activity log');
+  check('the activity log lists sensitive actions with plain names', /Data exported by FIE/.test(await text('.console__main')) && /Made CEO by FIE/.test(await text('.console__main')));
+  // Developers.
+  await click('[data-tab=developers]');
+  await until(`document.querySelector('[data-act=add-developer]')`, 'developers tab');
+  check('Developers lists who can open the console; you can’t remove yourself', /dev@example\.com/.test(await text('.console__main')) && /You/.test(await text('.console__main')) && await ev(`!document.querySelector('[data-act=remove-developer]')`));
+  await click('[data-act=add-developer]');
+  await until(`document.querySelector('#developer-form')`, 'add developer dialog');
+  await ev(`(()=>{const f=document.querySelector('#developer-form'); f.elements.email.value='ama@example.com'; f.requestSubmit(); return 1})()`);
+  await until(`/belongs to a company|in a company/i.test(document.querySelector('#developer-form')?.textContent||'')`, 'company account refused', 8000);
+  check('a company account can’t be made a developer', ![...state.admins].includes(AMA));
+  await ev(`(()=>{const f=document.querySelector('#developer-form'); f.elements.email.value='kofi.dev@example.com'; f.requestSubmit(); return 1})()`);
+  await until(`!document.querySelector('#developer-form') && /kofi\.dev@example\.com/.test(document.querySelector('.modal-layer')?.innerText||'')`, 'developer link', 8000);
+  const newDev = state.users.find((x) => x.email === 'kofi.dev@example.com');
+  check('a new developer gets a one-time link to choose a password', !!newDev && state.admins.has(newDev.id) && /invite-/.test(await ev(`document.querySelector('.modal-layer')?.innerText||''`)));
+  await ev(`document.querySelectorAll('.modal-layer [data-modal-close]').forEach(b=>b.click())`);
+  await until(`document.querySelector('[data-act=remove-developer]')`, 'new developer listed', 8000);
+  await click('[data-act=remove-developer]');
+  await until(`document.querySelector('.modal-layer .btn--danger')`, 'confirm remove');
+  await click('.modal-layer .btn--danger');
+  await until(`!document.querySelector('[data-act=remove-developer]')`, 'developer removed', 8000);
+  check('…and can be removed again (recorded)', !state.admins.has(newDev.id) && state.audit.some((a) => a.action === 'developer.removed'));
+  await viewport(390, 844, true);
+  await sleep(500);
+  check('Administration fits a phone (menu scrolls sideways inside itself)', !(await overflow()));
+  await shot('08-admin-phone');
+  await viewport(1440, 960);
   await click('[data-tab=feedback]');
   await sleep(1500);
   if (!/deposit/.test(await text('.console__main'))) console.log('   debug admin feedback:', (await text('.console__main')).slice(0, 400).replace(/\n/g, ' | '), 'feedback rows in mock:', state.feedback.length);
@@ -650,7 +764,7 @@ await step('pilot admin', async () => {
   check('the platform owner sees waiting registration requests', /Esi Owusu/.test(await text('.console__main')) && /esi@example\.com/.test(await text('.console__main')));
   await click('[data-tab=companies]');
   await sleep(800);
-  await shot('07-pilot-admin');
+  await shot('07-administration');
   // Back to the CEO for the steps below.
   await ev(`window.__stale = true`);
   await send('Page.navigate', { url: BASE });
@@ -671,11 +785,10 @@ await step('pilot admin', async () => {
 
 await step('phone widths', async () => {
   await viewport(390, 844, true);
-  for (const path of ['#/', '#/settings', '#/pilot-admin', '#/properties']) {
+  for (const path of ['#/', '#/settings', '#/properties']) {
     await send('Page.navigate', { url: BASE + path });
     await sleep(1400);
     check(`no sideways scroll on a phone: ${path}`, !(await overflow()));
-    if (path === '#/pilot-admin') await shot('08-admin-phone');
   }
   await menuItem('feedback');
   await until(`document.querySelector('#feedback-form')`, 'feedback form phone');

@@ -47,8 +47,8 @@ The current public demo site (the existing Vercel project, demo data in the brow
 
 In each project:
 
-1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`, `0006_demo_closed_for_everyone_with_a_company.sql`, `0007_leadership_and_role_permissions.sql`, `0008_member_access.sql`, `0009_setup_links_and_ceo_prices.sql`, `0010_platform_owner_appoints_ceo.sql`, `0011_platform_owner_separate_account.sql`), each whole file, once. Create the developer account (step 2) before running 0011.
-2. **Create the developer (platform owner) account:** `npm run setup-admin`, with an email that is **not** in any company (for example `yourname+fie@gmail.com`; Gmail delivers it to the same inbox). The platform owner is a separate account from every company: an account that belongs to a company never gets Pilot administration, even if it is on the admin list (migration 0011). Your own company uses your normal account, as its CEO.
+1. **SQL editor** (role: **postgres**): run each file in `database/migrations/` in order (`0001_…`, `0002_…`, `0003_access_and_sections.sql`, `0004_member_removal_and_session_cutoff.sql`, `0005_demo_closed_once_company_exists.sql`, `0006_demo_closed_for_everyone_with_a_company.sql`, `0007_leadership_and_role_permissions.sql`, `0008_member_access.sql`, `0009_setup_links_and_ceo_prices.sql`, `0010_platform_owner_appoints_ceo.sql`, `0011_platform_owner_separate_account.sql`, `0012_administration_console.sql`), each whole file, once. Create the developer account (step 2) before running 0011.
+2. **Create the developer (platform owner) account:** `npm run setup-admin`, with an email that is **not** in any company (for example `yourname+fie@gmail.com`; Gmail delivers it to the same inbox). The platform owner is a separate account from every company: an account that belongs to a company never gets the FIE Console, even if it is on the admin list (migration 0011). Your own company uses your normal account, as its CEO.
 . **Authentication → Providers → Email:** enabled. **Authentication → Sign In / Providers:** turn **off** "Allow new users to sign up" on the **pilot** project, so people can only join by invitation.
 4. **Authentication → URL configuration:** set Site URL to the pilot address (e.g. `https://fie-pilot.vercel.app`), and add it to Redirect URLs.
 5. **Authentication → Emails → SMTP:** connect a real sender (Resend, Postmark, Brevo, Amazon SES…).
@@ -115,7 +115,7 @@ Run all of these against **dev**, then deploy to pilot:
    - sign in;
    - create a company;
    - add one property;
-   - **Pilot administration → Backups → Back up now**;
+   - **FIE Console → Companies → Backups → Back up now**;
    - restore it.
 
 Don't invite testers until all five pass.
@@ -125,14 +125,14 @@ Don't invite testers until all five pass.
 **New companies are approved, never self-made** (migration 0003).
 
 1. A company's CEO presses **Request access for your company** on the sign-in screen (or, if already signed in, under their name → Set up your company).
-2. You get an email (Resend), and the request waits in **Pilot administration → Requests**.
+2. You get an email (Resend), and the request waits in **FIE Console → Requests**.
 3. **Approve** (you can correct the company name) or **Reject**.
    - Approving creates the company and makes the requester its **CEO**.
    - New email: Supabase sends them an invitation to set a password. Existing account: the company appears at their next sign-in.
    - If the invitation email can't be sent, the approval screen shows a one-time link to pass on yourself.
 4. Two companies can't share a name (case and punctuation ignored): team members find their company by name.
 
-Only pilot admins can create a real company directly. **Pilot access** now only allows a person to open a demo company. Once someone belongs to a real company, the demo is closed to them (the database refuses it, migrations 0005–0006). This includes the platform owner: someone who runs a company is treated as its CEO.
+Only pilot admins can create a real company directly. The **Access list** now only allows a person to open a demo company. Once someone belongs to a real company, the demo is closed to them (the database refuses it, migrations 0005–0006). This includes the platform owner: someone who runs a company is treated as its CEO.
 
 **Levels inside a company** (set in Team & access, enforced by the database):
 
@@ -152,11 +152,11 @@ Nobody but a CEO can give a job role with more module access than their own. Nob
 
 **Prices are CEO-only.** Unit rents and variant prices (rent, top of range, how often) can be set or changed only by a CEO. Other people can still add and edit properties, floors, variants and units: a new variant starts unpriced and a new unit takes its variant's price (or 0). Enforced by the database (migration 0009); the form shows the price fields locked with a note. Lease rents are not affected.
 
-**Platform owner, PIN team members:** Pilot administration shows **New setup link** for anyone who signs in with a PIN (and **Reset link** for email accounts). The new link replaces the old one and signs that person out of their devices; it is audited.
+**Platform owner, PIN team members:** The FIE Console shows **New setup link** for anyone who signs in with a PIN (and **Reset link** for email accounts). The new link replaces the old one and signs that person out of their devices; it is audited.
 
 **If a company's only CEO dies or can no longer act.** Inside the company, only a CEO can make someone a CEO, so with no CEO left nobody there can. The platform owner can:
 1. Get proof first (for example a death certificate, or a letter from the family or the board) and agree with them who becomes CEO.
-2. Pilot administration → Companies → the company → **Make CEO** next to that person. Write the reason and what proof you saw: it goes into the company's audit log with your name (migration 0010).
+2. FIE Console → Companies → the company → **Make CEO** next to that person. Write the reason and what proof you saw: it goes into the company's audit log with your name (migration 0010).
 3. If the old CEO's account should no longer sign in, press **Suspend** next to them. Nothing they did is changed or deleted.
 4. Advice for every company: keep two CEOs (for example a co-owner), so this is never needed.
 
@@ -173,10 +173,10 @@ Nobody but a CEO can give a job role with more module access than their own. Nob
 
 People with email (usually CEOs and administrators) still sign in with email and password.
 
-**Forgotten password (email users).** "Forgot password?" sends a reset email. Until Supabase sends email through your own domain (see Authentication → Emails → SMTP), those emails don't reach people outside your Supabase team. Instead, a manager opens the person's page → **Password reset link**, or for a CEO you use Pilot administration → Companies → **Reset link**, and sends it to them privately. The link works once, expires after about an hour, and making it is written to the audit log.
+**Forgotten password (email users).** "Forgot password?" sends a reset email. Until Supabase sends email through your own domain (see Authentication → Emails → SMTP), those emails don't reach people outside your Supabase team. Instead, a manager opens the person's page → **Password reset link**, or for a CEO you use FIE Console → Companies → **Reset link**, and sends it to them privately. The link works once, expires after about an hour, and making it is written to the audit log.
 
 **Until FIE has its own email domain** (`FIE_AUTH_EMAILS` not set):
-- Approving a registration shows you a one-time link for the new CEO (they choose their password with it). Send it privately. If it expires, use Pilot administration → Companies → **Reset link**.
+- Approving a registration shows you a one-time link for the new CEO (they choose their password with it). Send it privately. If it expires, use FIE Console → Companies → **Reset link**.
 - Adding a pilot participant shows the same kind of link.
 - Managers can't invite *new* people by email: FIE asks them to use PIN sign-in (setup link / QR) instead. People who already have an FIE account can still be added by email.
 - When the domain is set up in Supabase (Authentication → Emails → SMTP, e.g. with Resend), add `FIE_AUTH_EMAILS` = `on` in Vercel (config) and redeploy: invitations are then emailed.
@@ -185,25 +185,30 @@ People with email (usually CEOs and administrators) still sign in with email and
 
 | To stop… | Do this | Effect |
 |---|---|---|
-| one person in one company | Pilot administration → Companies → **Suspend** next to them (or the company owner does it in Team & access) | They can't open that company; nothing is deleted. **Reactivate** reverses it. |
+| one person in one company | FIE Console → Companies → **Suspend** next to them (or the company owner does it in Team & access) | They can't open that company; nothing is deleted. **Reactivate** reverses it. |
 | a whole company | Companies → **Disable** | Nobody can open it until enabled; data kept. |
-| a participant opening demo companies | Pilot access → **Disable** | Existing companies unaffected. |
+| a participant opening demo companies | FIE Console → Access list → **Disable** | Existing companies unaffected. |
 | a person entirely | Supabase → Authentication → Users → the user → **Ban** (or delete) | Ends all sign-ins. |
 
 Signed-in sessions refresh hourly, so a suspension takes effect at the person's next save, or within the hour.
 
 ## Monitoring
 
-**FIE Console** (the developer's dashboard) is at **/admin** (e.g. `https://propertymanagementos-alpha.vercel.app/admin`), with its own developer sign-in. The developer account opening the main address is taken there; a company account opening /admin is refused. Nobody in a company can open it, CEOs included. It shows **Pilot administration**, with these tabs:
+**FIE Console** (the developer's dashboard) is at **/admin** (e.g. `https://propertymanagementos-alpha.vercel.app/admin`), with its own developer sign-in. The developer account opening the main address is taken there; a company account opening /admin is refused. Nobody in a company can open it, CEOs included. It shows **Administration**, with these sections:
 
-- **Companies:**
-  - each company's size (properties, units, tenants, leases, payments, expenses);
-  - last change;
-  - sign-ins and errors in the last 7 days;
-  - its people and their status.
-- **Pilot access:** who may join.
+- **Dashboard:** totals (companies, people, sign-ins, requests, new feedback, errors), what needs your attention (requests waiting, new feedback, errors, disabled companies, companies with no active CEO), recent activity and every company at a glance.
+- **Requests:** companies asking to join; approve or reject.
+- **Companies:** search and filter (active, disabled, demos). For each company: its size, last change, sign-ins and errors in the last 7 days, its people and their status, and:
+  - **Rename** (the name staff type to sign in; must stay unique; recorded);
+  - **History:** invitations not yet accepted and everything recorded in that company;
+  - **Export data:** downloads the whole company as one file. A reason is required and is written to the company's history, which its CEO can see. The file holds personal information: keep it safe and delete it when done;
+  - **Backups**, **Disable / Enable**, and per person **Reset link / New setup link**, **Make CEO**, **Suspend / Reactivate**.
+- **People:** everyone in every company, searchable by name, email or company, filterable (CEOs, suspended, locked out, PIN or email sign-in), with the same actions.
+- **Activity log:** every sensitive action (people added, changed or removed, links made, CEOs appointed, companies renamed, disabled or exported, backups, requests, developers), with who did it and when, by company and kind. Entries can't be edited or deleted, and never hold passwords, PINs or tokens.
+- **Access list:** who may sign in and explore the demo before their company is approved.
 - **Feedback:** every message, with company, person, type, area, page, app version, and a status (new → reviewing → planned → fixed → closed).
 - **Errors:** errors from testers' browsers, failed saves and save conflicts, with page and version. The app reports at most 30 events per browser session, and never sends record contents, passwords or tokens.
+- **Developers:** who can open the FIE Console. **Add a developer** by email: an existing account just signs in at /admin; a new one gets a one-time link to choose a password (send it privately). An email that belongs to a company is refused. You can't remove yourself, and the last developer can't be removed. Adding and removing are recorded. Keeping a second trusted developer means someone can still help your clients if you can't.
 
 Suggested routine:
 
@@ -217,7 +222,7 @@ There are three layers:
 1. **Automatic restore points**, inside the database.
    - Before a company's data changes, at most every 6 hours, the previous version is kept in `workspace_backups`.
    - Automatic points are kept for 30 days. Demo companies are excluded.
-2. **Manual restore points.** Use Pilot administration → Companies → Backups → **Back up now**. Do this before every deployment.
+2. **Manual restore points.** Use FIE Console → Companies → Backups → **Back up now**. Do this before every deployment.
 3. **Off-site copies** on your computer:
    ```
    node scripts/backup.mjs export        # uses SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY from .env.local
@@ -230,7 +235,7 @@ Supabase's own daily database backups (paid plans) are a fourth layer for disast
 
 **To restore a company:**
 
-1. Pilot administration → Companies → the company → **Backups**.
+1. FIE Console → Companies → the company → **Backups**.
 2. Choose the restore point and press **Restore**.
 3. The current data is saved as a "before restore" point first, so a restore can itself be undone.
 4. Tell the company's users to reload. Anyone still on an older copy is asked to reload; they can't overwrite the restored data.
@@ -261,7 +266,7 @@ The recovery path is covered by the live isolation test: it backs up, changes da
    - Run it on dev, test, then run it on pilot **immediately before** deploying the app that needs it.
    - 0003 is a hard switch: after it, the previous app version can't save (it is asked to reload), and the new app can't work without it. Run it and deploy within a few minutes of each other.
    - Check what has been run with `select * from fie_migrations order by applied_at;`.
-4. In Pilot administration, use **Back up now** for any company that matters.
+4. In the FIE Console, use **Back up now** for any company that matters.
 5. Release to pilot:
    ```
    git checkout pilot && git merge --ff-only main && git push && git checkout main

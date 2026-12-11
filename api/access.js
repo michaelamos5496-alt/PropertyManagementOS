@@ -152,7 +152,7 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
           `${form.ceoName} asked for an FIE workspace for ${form.companyName}${form.city ? ` (${form.city})` : ''}.`,
           '', `Email: ${form.email}`, form.phone ? `Phone: ${form.phone}` : '', form.estimate ? `Properties: ${form.estimate}` : '',
           form.message ? `\nMessage:\n${form.message}` : '',
-          '', `Approve or reject it in Pilot administration → Requests${site ? `: ${site}/#/pilot-admin?tab=requests` : '.'}`,
+          '', `Approve or reject it in the FIE Console → Requests${site ? `: ${site}/admin#tab=requests` : '.'}`,
         ].filter((l) => l !== '').join('\n'),
       });
     }
@@ -381,6 +381,34 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
     }
   }
 
+  /**
+   * Give another person access to the FIE Console (developers only). A new
+   * account gets a one-time link to choose a password; an existing account
+   * just signs in at /admin. Never someone who belongs to a company.
+   */
+  async function addDeveloper(input, me) {
+    if (!(await svc('svc_is_admin', { p_user: me.id }))) return json(403, { error: 'no_access' });
+    const email = String(input.email || '').trim().toLowerCase();
+    if (!EMAIL.test(email) || email.length > 200) return json(400, { error: 'invalid_email', field: 'email' });
+    let userId = await svc('svc_user_by_email', { p_email: email });
+    let link = null;
+    if (userId) {
+      const busy = await call(`/rest/v1/company_members?select=company_id,companies!inner(is_demo)&user_id=eq.${userId}&companies.is_demo=eq.false&limit=1`);
+      if (busy.ok && busy.data?.length) return json(409, { error: 'in_a_company', field: 'email' });
+    } else {
+      const gen = await call('/auth/v1/admin/generate_link', { method: 'POST', body: { type: 'invite', email, redirect_to: site ? `${site}/admin` : undefined } });
+      userId = gen.data?.id || gen.data?.user?.id || null;
+      link = gen.data?.action_link || gen.data?.properties?.action_link || null;
+      if (!userId) return json(502, { error: 'invite_failed' });
+    }
+    try {
+      await svc('svc_add_developer', { p_actor: me.id, p_user: userId });
+    } catch (e) {
+      return json(e.code === 'in_a_company' ? 409 : e.code === 'server_error' ? 502 : 403, { error: e.code, field: e.code === 'in_a_company' ? 'email' : undefined });
+    }
+    return json(200, { email, link, existingAccount: !link });
+  }
+
   async function reject(input, me) {
     const requestId = String(input.requestId || '');
     if (!UUID.test(requestId)) return json(400, { error: 'invalid_request' });
@@ -413,6 +441,7 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
         case 'remove-member': return await removeMember(input, me);
         case 'approve': return await approve(input, me);
         case 'reject': return await reject(input, me);
+        case 'add-developer': return await addDeveloper(input, me);
         default: return json(400, { error: 'invalid_request' });
       }
     } catch (e) {

@@ -100,6 +100,10 @@ const ERRORS = {
   invalid_workspace: 'The data could not be saved because it doesn’t belong to this company.',
   not_a_demo_company: 'Only a demo company can be reset.',
   last_owner: 'A company must always keep at least one active CEO.',
+  cannot_remove_self: 'You can’t remove your own console access. Ask another developer to do it.',
+  last_developer: 'FIE must always keep at least one developer with console access.',
+  in_a_company: 'This email belongs to a company. Developer accounts must be separate from every company: use another email (for example name+fie@gmail.com).',
+  invalid_name: 'Use 2 to 120 characters for the company name.',
   reason_required: 'Write why (at least 10 characters), for example what proof you saw.',
   already_ceo: 'This person is already a CEO.',
   not_active: 'This person’s access is suspended. Reactivate them first.',
@@ -594,7 +598,7 @@ export function installErrorReporting() {
 }
 
 /* ---------------------------------------------------------------------- */
-/* Pilot administration (pilot admins only; the server checks)             */
+/* Administration (FIE Console; developers only; the server checks)       */
 /* ---------------------------------------------------------------------- */
 
 export const admin = {
@@ -632,5 +636,19 @@ export const admin = {
     return r;
   }),
   reject: (requestId, note = '') => wrap(() => sb.rpc('admin_reject_request', { p_request: requestId, p_note: note })),
+  activity: ({ companyId = null, action = '', limit = 300 } = {}) => wrap(() => sb.rpc('admin_activity', { p_company: companyId || null, p_action: action || null, p_limit: limit })),
+  people: () => wrap(() => sb.rpc('admin_people')),
+  companyDetail: (companyId) => wrap(() => sb.rpc('admin_company_detail', { p_company: companyId })),
+  renameCompany: (companyId, name) => wrap(() => sb.rpc('admin_rename_company', { p_company: companyId, p_name: name })),
+  /** The company's full data as a JSON file (reason required; the company's history shows it). */
+  exportCompany: (companyId, reason) => wrap(() => sb.rpc('admin_export_company', { p_company: companyId, p_reason: reason })),
+  developers: () => wrap(() => sb.rpc('admin_developers')),
+  removeDeveloper: (userId) => wrap(() => sb.rpc('admin_remove_developer', { p_user: userId })),
+  /** Resolves to { email, link, existingAccount }: a new account gets a one-time link to set a password. */
+  addDeveloper: (email) => wrap(async () => {
+    const r = await sb.callServer('/api/access', { action: 'add-developer', email });
+    if (!r) { const e = new Error(ERRORS.not_configured); e.code = 'not_configured'; throw e; }
+    return r;
+  }),
 };
 

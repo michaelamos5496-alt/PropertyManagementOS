@@ -91,7 +91,7 @@ const pickSection = (data, keys) => Object.fromEntries(keys.filter((k) => k in d
 
 async function main() {
   const migrated = await admin('/rest/v1/fie_migrations?select=name');
-  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company', '0007_leadership_and_role_permissions', '0008_member_access', '0009_setup_links_and_ceo_prices', '0010_platform_owner_appoints_ceo', '0011_platform_owner_separate_account']) {
+  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company', '0007_leadership_and_role_permissions', '0008_member_access', '0009_setup_links_and_ceo_prices', '0010_platform_owner_appoints_ceo', '0011_platform_owner_separate_account', '0012_administration_console']) {
     if (!migrated.ok || !migrated.data.some((m) => m.name === name)) throw new Error(`migration ${name} has not been run on this project.`);
   }
 
@@ -169,7 +169,7 @@ async function main() {
   const inCoOverview = await rpc(D.token, 'admin_overview');
   const inCoCtx = await rpc(D.token, 'my_context');
   const inCoMakeCeo = await rpc(D.token, 'admin_make_ceo', { p_company: ownerCoId, p_user: D.id, p_reason: 'testing the separation rule' });
-  check('someone on the admin list who belongs to a company gets no Pilot administration', !inCoOverview.ok && inCoOverview.code === 'no_access' && inCoCtx.ok && inCoCtx.data?.isAdmin === false && !inCoMakeCeo.ok, `${inCoOverview.code} ${inCoCtx.data?.isAdmin} ${inCoMakeCeo.code}`);
+  check('someone on the admin list who belongs to a company gets no admin powers', !inCoOverview.ok && inCoOverview.code === 'no_access' && inCoCtx.ok && inCoCtx.data?.isAdmin === false && !inCoMakeCeo.ok, `${inCoOverview.code} ${inCoCtx.data?.isAdmin} ${inCoMakeCeo.code}`);
   await admin(`/rest/v1/company_members?company_id=eq.${ownerCoId}`, { method: 'DELETE' });
   const outOverview = await rpc(D.token, 'admin_overview');
   check('…and the separate developer account (in no company) has it', outOverview.ok, outOverview.code);
@@ -625,6 +625,65 @@ async function main() {
   const bDisabled = await rpc(B.token, 'load_workspace', { p_company: coB });
   const lookDisabled = await api({ action: 'lookup', company: `Iso Homes B ${tag}` });
   check('a disabled company can’t be opened or found', dis.ok && !bDisabled.ok && lookDisabled.status === 404, `${bDisabled.code} ${lookDisabled.status}`);
+  const statusAudit = await admin(`/rest/v1/admin_audit?select=action&company_id=eq.${coB}&action=eq.company.disabled`);
+  const backupAudit = await admin(`/rest/v1/admin_audit?select=action&company_id=eq.${coA}&action=eq.backup.taken`);
+  check('disabling a company and taking a backup are now recorded', statusAudit.data?.length === 1 && backupAudit.data?.length >= 1, `${JSON.stringify(statusAudit.data)} ${JSON.stringify(backupAudit.data)}`);
+  await rpc(D.token, 'admin_set_company_status', { p_company: coB, p_status: 'active' });
+
+  section('Administration (migration 0012)');
+  for (const [fn, args] of [['admin_activity', {}], ['admin_people', {}], ['admin_company_detail', { p_company: coA }], ['admin_developers', {}],
+    ['admin_rename_company', { p_company: coA, p_name: `Hijacked ${tag}` }], ['admin_export_company', { p_company: coA, p_reason: 'I would like your data please' }], ['admin_remove_developer', { p_user: D.id }]]) {
+    const byCeo = await rpc(A.token, fn, args);
+    check(`a company CEO can’t use ${fn}`, !byCeo.ok && byCeo.code === 'no_access', byCeo.code);
+  }
+  const svcDirect = await rpc(A.token, 'svc_add_developer', { p_actor: D.id, p_user: A.id });
+  check('nobody can call svc_add_developer directly (server only)', !svcDirect.ok && !(await admin(`/rest/v1/pilot_admins?user_id=eq.${A.id}&select=user_id`)).data?.length, svcDirect.code);
+  const ppl = await rpc(D.token, 'admin_people');
+  const pplA = ppl.data?.filter((x) => x.companyId === coA) || [];
+  check('People lists every company’s members, with company and level', ppl.ok && pplA.some((x) => x.userId === A.id && x.authority === 'ceo') && pplA.every((x) => x.companyName), ppl.code);
+  check('…and no company records', ppl.ok && !JSON.stringify(ppl.data).includes('SECRET-A'));
+  const actA = await rpc(D.token, 'admin_activity', { p_company: coA });
+  check('the activity log shows a company’s sensitive actions, with who did them', actA.ok && actA.data.some((x) => x.action === 'member.made_ceo_by_support' && x.actor === 'FIE developer' && x.detail?.reason === why) && actA.data.every((x) => x.companyId === coA), actA.code);
+  const actMembers = await rpc(D.token, 'admin_activity', { p_company: coA, p_action: 'member.' });
+  check('…filtered by kind of action', actMembers.ok && actMembers.data.length > 0 && actMembers.data.every((x) => x.action.startsWith('member.')), actMembers.code);
+  const secretKey = /"(password|pin|code|token|access_token|refresh_token|secret)"\s*:/i;
+  check('…without passwords, PINs or tokens', actA.ok && !secretKey.test(JSON.stringify(actA.data)), (JSON.stringify(actA.data).match(/.{60}"(password|pin|code|token|access_token|refresh_token|secret)"\s*:.{60}/i) || [''])[0]);
+  const det = await rpc(D.token, 'admin_company_detail', { p_company: coA });
+  check('a company’s pending invitations can be listed', det.ok && Array.isArray(det.data?.invites), det.code);
+  const badName = await rpc(D.token, 'admin_rename_company', { p_company: coA, p_name: 'x' });
+  const takenName = await rpc(D.token, 'admin_rename_company', { p_company: coA, p_name: `iso homes b ${tag}` });
+  check('a company can’t be renamed to nothing or to another company’s name', !badName.ok && badName.code === 'invalid_name' && !takenName.ok && takenName.code === 'company_name_taken', `${badName.code} ${takenName.code}`);
+  const ren = await rpc(D.token, 'admin_rename_company', { p_company: coA, p_name: `Iso Renamed A ${tag}` });
+  const renRow = await admin(`/rest/v1/companies?id=eq.${coA}&select=name`);
+  const renAudit = await admin(`/rest/v1/admin_audit?select=detail&company_id=eq.${coA}&action=eq.company.renamed`);
+  check('the developer renames a company (recorded with the old name)', ren.ok && renRow.data?.[0]?.name === `Iso Renamed A ${tag}` && renAudit.data?.[0]?.detail?.to === `Iso Renamed A ${tag}` && Boolean(renAudit.data?.[0]?.detail?.from), `${ren.code} ${JSON.stringify(renAudit.data)}`);
+  const noReason = await rpc(D.token, 'admin_export_company', { p_company: coA, p_reason: 'why not' });
+  check('exporting a company needs a reason', !noReason.ok && noReason.code === 'reason_required', noReason.code);
+  const exp = await rpc(D.token, 'admin_export_company', { p_company: coA, p_reason: 'The CEO asked for a copy (test)' });
+  const expAudit = await admin(`/rest/v1/admin_audit?select=actor,detail&company_id=eq.${coA}&action=eq.company.exported_by_support`);
+  check('the export holds the company’s data, and is recorded with the reason', exp.ok && exp.data?.format === 'fie-company-export' && JSON.stringify(exp.data?.data).includes('SECRET-A') && expAudit.data?.length === 1 && expAudit.data[0].actor === D.id && /copy/.test(expAudit.data[0].detail?.reason), `${exp.code} ${JSON.stringify(expAudit.data)}`);
+  const devs = await rpc(D.token, 'admin_developers');
+  check('Developers lists who has console access, marking you', devs.ok && devs.data.some((x) => x.userId === D.id && x.isMe && x.active), devs.code);
+  const self = await rpc(D.token, 'admin_remove_developer', { p_user: D.id });
+  check('you can’t remove yourself as a developer', !self.ok && self.code === 'cannot_remove_self', self.code);
+  const inCo = await api({ action: 'add-developer', email: A.email }, D.token);
+  check('a company account can’t be made a developer', inCo.status === 409 && inCo.body?.error === 'in_a_company', JSON.stringify(inCo.body));
+  const byCeoAdd = await api({ action: 'add-developer', email: `fie-iso-x-${tag}@example.com` }, A.token);
+  check('a company CEO can’t add developers', byCeoAdd.status === 403, JSON.stringify(byCeoAdd.body));
+  const E = await makeUser('E');
+  const addE = await api({ action: 'add-developer', email: E.email }, D.token);
+  const eOverview = await rpc(E.token, 'admin_overview');
+  check('the developer adds another developer (an existing account: no link needed)', addE.status === 200 && addE.body?.existingAccount === true && !addE.body?.link && eOverview.ok, `${JSON.stringify(addE.body)} ${eOverview.code}`);
+  const newEmail = `fie-iso-newdev-${tag}@example.com`;
+  const addNew = await api({ action: 'add-developer', email: newEmail }, D.token);
+  const newRow = await admin(`/auth/v1/admin/users?per_page=200`);
+  const newId = newRow.data?.users?.find((u) => u.email === newEmail)?.id;
+  if (newId) createdUsers.push(newId);
+  check('a new developer gets a one-time link to choose a password', addNew.status === 200 && /^https?:\/\//.test(addNew.body?.link || '') && Boolean(newId), `${addNew.status} ${JSON.stringify(addNew.body)?.slice(0, 120)}`);
+  const rmE = await rpc(D.token, 'admin_remove_developer', { p_user: E.id });
+  const eAfter = await rpc(E.token, 'admin_overview');
+  const devAudit = await admin(`/rest/v1/admin_audit?select=action&action=in.(developer.added,developer.removed)&target=like.*${tag}*`);
+  check('removing a developer takes their access away; adding and removing are recorded', rmE.ok && !eAfter.ok && eAfter.code === 'no_access' && devAudit.data?.filter((x) => x.action === 'developer.added').length === 2 && devAudit.data?.some((x) => x.action === 'developer.removed'), `${rmE.code} ${eAfter.code} ${JSON.stringify(devAudit.data)}`);
 }
 
 async function cleanup() {
