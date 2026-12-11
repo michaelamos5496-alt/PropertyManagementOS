@@ -655,7 +655,6 @@ async function bootCloud() {
     await hideSplash();
     return cloudAuth.blocked({ title: 'This workspace couldn’t be opened', text: error.message, onSignOut: cloudSignOut });
   }
-  cloudAuth.done();
   cloud.installErrorReporting();
   cloud.logEvent('sign_in');
   createSyncBanner(document.body, cloud);
@@ -678,7 +677,10 @@ async function bootCloud() {
   applyOrganisation(companyId);
   applyShellState();
   await refreshChrome();
-  router.start();
+  await firstPage();
+  // The splash or the sign-in screen stays until the first page is drawn,
+  // so the empty app frame never shows on its own.
+  cloudAuth.done();
   window.__fieBooted = true;
   hideSplash();
   if (cloudAuth.isSharedDevice()) installIdleSignOut();
@@ -720,9 +722,15 @@ async function boot() {
   applyOrganisation(store.get().organisationId);
   applyShellState();
   await refreshChrome();
-  router.start();
+  await firstPage();
   window.__fieBooted = true;
   hideSplash();
+}
+
+/** Draw the first page (at most a few seconds' wait: a slow page then finishes in view). */
+function firstPage() {
+  const drawn = router.start().catch(() => {});
+  return Promise.race([drawn, new Promise((resolve) => setTimeout(resolve, 6000))]);
 }
 
 boot().catch((error) => {

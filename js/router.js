@@ -33,17 +33,17 @@ export function createRouter(routes, { onRoute, onNotFound }) {
       const match = path.match(route.regex);
       if (match) {
         const params = Object.fromEntries(route.keys.map((key, i) => [key, decodeURIComponent(match[i + 1])]));
-        onRoute({ route, params, query, path });
-        return;
+        return onRoute({ route, params, query, path });
       }
     }
-    onNotFound({ path, query });
+    return onNotFound({ path, query });
   }
 
   return {
+    /** Resolves once the first page has been drawn. */
     start() {
       window.addEventListener('hashchange', resolve);
-      resolve();
+      return Promise.resolve(resolve());
     },
     /** Navigate to "#/path?x=y" (or "/path"). Re-resolves if already there. */
     navigate(href) {
