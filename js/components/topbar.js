@@ -11,6 +11,7 @@ import { avatar } from './ui.js';
 import { openPopover, closeActivePopover } from './popover.js';
 import { openModal } from './modal.js';
 import { toast } from './toast.js';
+import { currentTheme, toggleTheme } from '../utils/theme.js';
 
 const NOTIFICATION_ICONS = { danger: 'alert', warning: 'wrench', info: 'calendar', success: 'checkCircle' };
 
@@ -56,6 +57,10 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
           ${icon('search', 17)}
           <span class="search-pill__label">Search…</span>
           <span class="kbd" aria-hidden="true">⌘K</span>
+        </button>
+
+        <button class="icon-btn topbar__theme" type="button" data-action="theme" aria-label="${currentTheme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}" title="${currentTheme() === 'dark' ? 'Light mode' : 'Dark mode'}">
+          ${icon(currentTheme() === 'dark' ? 'sun' : 'moon', 18)}
         </button>
 
         <button class="icon-btn" type="button" data-action="notifications" aria-haspopup="dialog" aria-expanded="false" aria-label="Notifications${unread ? `, ${unread} unread` : ''}">
@@ -227,6 +232,13 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
     const pageAction = event.target.closest('[data-page-action]')?.dataset.pageAction;
     if (pageAction) onPageAction(pageAction, event.target.closest('[data-page-action]'));
     if (action === 'search') onSearch();
+    if (action === 'theme') {
+      const next = toggleTheme();
+      const btn = event.target.closest('[data-action]');
+      btn.innerHTML = String(icon(next === 'dark' ? 'sun' : 'moon', 18));
+      btn.setAttribute('aria-label', next === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+      btn.title = next === 'dark' ? 'Light mode' : 'Dark mode';
+    }
     if (action === 'notifications') openNotifications(event.target.closest('[data-action]'));
     if (action === 'profile') openProfile(event.target.closest('[data-action]'));
     if (action === 'open-nav') store.set({ navOpen: true });

@@ -7,7 +7,16 @@
 
 import { html, $, $$ } from '../utils/dom.js';
 import { money, currency } from '../utils/format.js';
-import { openModal, confirmDialog } from './modal.js';
+import { openModal as openBaseModal, confirmDialog } from './modal.js';
+import { lockPriceFields } from './formKit.js';
+import { pricesLocked } from '../services/portfolioService.js';
+
+/** Every form here may show prices: locked for anyone but the CEO. */
+const openModal = (options) => {
+  const dialog = openBaseModal(options);
+  lockPriceFields(dialog.element, pricesLocked());
+  return dialog;
+};
 import { toast } from './toast.js';
 import { icon } from './icons.js';
 import { mountImagePicker } from './imagePicker.js';
@@ -183,6 +192,7 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
         ${field({ name: `variants.${i}.count`, label: 'Units', control: html`<input class="input num" name="variants.${i}.count" type="number" min="0" max="200" value="${r.count}" inputmode="numeric">` })}
         <button class="icon-btn icon-btn--bare icon-btn--sm variant-row__remove" type="button" data-variant-remove="${i}" aria-label="Remove variant ${i + 1}" ${rows.length === 1 ? 'disabled' : ''}>${icon('close', 15)}</button>
       </div>`)}`);
+    lockPriceFields(rowsEl.closest('.modal') || rowsEl, pricesLocked());
   };
   renderRows();
 

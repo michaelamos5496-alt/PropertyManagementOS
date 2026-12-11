@@ -614,6 +614,12 @@ export const admin = {
   events: (kind = '') => wrap(() => sb.select('app_events', `select=*,companies(name)&order=at.desc&limit=300${kind ? `&kind=eq.${kind}` : ''}`)),
   requests: () => wrap(() => sb.rpc('admin_list_requests')),
   resetLink: (companyId, userId) => wrap(() => askResetLink(companyId, userId)),
+  /** A new one-time setup link for a PIN team member (forgotten PIN). Resolves to { code, expiresAt, link }. */
+  newSetupCode: (companyId, userId) => wrap(async () => {
+    const r = await sb.callServer('/api/access', { action: 'new-code', companyId, userId });
+    if (!r) { const e = new Error(ERRORS.not_configured); e.code = 'not_configured'; throw e; }
+    return { ...r, link: joinLink(r.memberRef, r.code, companyId) };
+  }),
   /** Approve: creates the company and invites its CEO by email. Resolves to { companyId, emailed, existingAccount, link }. */
   approve: (requestId, companyName = '') => wrap(async () => {
     const r = await sb.callServer('/api/access', { action: 'approve', requestId, companyName });

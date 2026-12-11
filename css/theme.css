@@ -1,0 +1,186 @@
+/* ==========================================================================
+   FIE — Dark appearance
+   Loaded last. js/theme-boot.js sets <html data-theme="dark"> from the
+   person's choice (System / Light / Dark). Same sage identity, on a deep
+   warm charcoal. Printed documents (receipts, statements) and QR codes stay
+   on white paper.
+   ========================================================================== */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* ---- Neutrals ---- */
+  --color-bg: #121614;
+  --color-bg-deep: #0C0F0E;
+  --color-surface: #1B201E;
+  --color-surface-muted: #222826;
+  --color-surface-sunken: #171B19;
+
+  --color-ink: #ECEEEA;
+  --color-ink-2: #B9BFBB;
+  --color-ink-3: #8D9490;
+  --color-ink-4: #5F6663;
+
+  --color-line: rgba(236, 238, 234, 0.09);
+  --color-line-strong: rgba(236, 238, 234, 0.17);
+  --color-line-glass: rgba(255, 255, 255, 0.08);
+
+  /* ---- Accent: lighter sage so text and icons read on dark ---- */
+  --color-accent: #6F977C;
+  --color-accent-strong: #9CC0A8;
+  --color-accent-ink: #BFD9C6;
+  --color-accent-soft: rgba(124, 168, 139, 0.17);
+  --color-accent-softer: rgba(124, 168, 139, 0.09);
+  --color-accent-ring: rgba(124, 168, 139, 0.45);
+
+  --color-warm: #D9A06A;
+  --color-warm-soft: rgba(217, 160, 106, 0.16);
+
+  /* ---- Status ---- */
+  --color-success: #74B68B;
+  --color-success-soft: rgba(116, 182, 139, 0.15);
+  --color-warning: #DDA756;
+  --color-warning-soft: rgba(221, 167, 86, 0.16);
+  --color-danger: #E58572;
+  --color-danger-soft: rgba(229, 133, 114, 0.15);
+  --color-info: #86AACB;
+  --color-info-soft: rgba(134, 170, 203, 0.15);
+  --color-neutral-soft: rgba(236, 238, 234, 0.1);
+
+  /* ---- Hero ---- */
+  --hero-base: #1C3633;
+  --hero-scrim: linear-gradient(180deg, rgba(6, 14, 13, 0.5) 0%, rgba(6, 14, 13, 0.3) 55%, rgba(6, 14, 13, 0.22) 100%);
+
+  /* ---- Glass ---- */
+  --glass-bg: rgba(30, 36, 33, 0.7);
+  --glass-bg-strong: rgba(30, 36, 33, 0.86);
+  --glass-bg-solid: rgba(25, 30, 28, 0.96);
+  --glass-border: rgba(255, 255, 255, 0.07);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+
+  /* ---- Depth ---- */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 14px rgba(0, 0, 0, 0.22);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.3), 0 12px 32px rgba(0, 0, 0, 0.32);
+  --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.35), 0 24px 64px rgba(0, 0, 0, 0.5);
+  --shadow-hero-card: 0 10px 40px rgba(0, 0, 0, 0.45);
+}
+
+/* ---- Base ---------------------------------------------------------------- */
+[data-theme="dark"] body::before {
+  background:
+    radial-gradient(60vw 50vh at 100% 0%, rgba(110, 154, 132, 0.10), transparent 70%),
+    radial-gradient(50vw 50vh at 0% 100%, rgba(201, 138, 75, 0.06), transparent 70%),
+    linear-gradient(180deg, var(--color-bg) 0%, var(--color-bg-deep) 100%);
+}
+[data-theme="dark"] * { scrollbar-color: rgba(236, 238, 234, 0.2) transparent; }
+[data-theme="dark"] .hero-canvas::after { background: linear-gradient(180deg, transparent, rgba(18, 22, 20, 0.25)); }
+[data-theme="dark"] .signin { background: var(--color-bg); }
+
+/* ---- Buttons and chips: light fills need dark text ------------------------ */
+[data-theme="dark"] .btn--primary { color: #121614; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4); }
+[data-theme="dark"] .btn--primary:hover { background: #FFFFFF; }
+[data-theme="dark"] .btn--accent { color: #0E1311; background: var(--color-accent-strong); }
+[data-theme="dark"] .btn--accent:hover { background: var(--color-accent-ink); }
+[data-theme="dark"] .btn--danger { color: #fff; background: #B5483B; }
+[data-theme="dark"] .btn--light,
+[data-theme="dark"] .icon-btn[aria-expanded="true"],
+[data-theme="dark"] .hero-action__icon { color: #1E2321; }
+[data-theme="dark"] .chip[aria-pressed="true"] { color: #121614; }
+[data-theme="dark"] .chip[aria-pressed="true"] svg { color: rgba(18, 22, 20, 0.7); }
+[data-theme="dark"] .wizard__step.is-current .wizard__dot,
+[data-theme="dark"] .get-started__step.is-next .get-started__mark,
+[data-theme="dark"] .image-option__check { color: #0E1311; }
+
+/* ---- Surfaces that were white glass ---------------------------------------- */
+[data-theme="dark"] .hero-card {
+  background: linear-gradient(150deg, rgba(34, 41, 38, 0.9) 0%, rgba(26, 32, 30, 0.82) 100%);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: var(--shadow-hero-card), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+[data-theme="dark"] .card--warm { background: linear-gradient(180deg, rgba(30, 36, 33, 0.74) 30%, rgba(58, 44, 30, 0.5) 100%); }
+[data-theme="dark"] .card--cool { background: linear-gradient(180deg, rgba(30, 40, 37, 0.78) 0%, rgba(30, 36, 33, 0.66) 100%); }
+[data-theme="dark"] .popover { background: rgba(30, 36, 33, 0.96); }
+[data-theme="dark"] .modal { background: rgba(27, 32, 30, 0.98); }
+[data-theme="dark"] .dock { background: rgba(24, 29, 27, 0.78); }
+[data-theme="dark"] .dock__bar { background: rgba(34, 40, 37, 0.8); }
+[data-theme="dark"] .dock__bar:hover { background: rgba(40, 47, 44, 0.95); }
+[data-theme="dark"] .property-card__menu { background: rgba(30, 36, 33, 0.86); border-color: rgba(255, 255, 255, 0.1); }
+[data-theme="dark"] .expiries__list { background: rgba(30, 36, 33, 0.9); }
+[data-theme="dark"] .glass-tag:not(.property-head__tags .glass-tag) { background: rgba(30, 36, 33, 0.8); border-color: rgba(255, 255, 255, 0.1); }
+[data-theme="dark"] .property-card--add,
+[data-theme="dark"] .variant-card--add { background: rgba(255, 255, 255, 0.03); }
+[data-theme="dark"] .property-card--add:hover,
+[data-theme="dark"] .variant-card--add:hover { background: rgba(255, 255, 255, 0.06); }
+[data-theme="dark"] .attention-item { background: rgba(255, 255, 255, 0.03); }
+[data-theme="dark"] .attention-item:hover { background: rgba(255, 255, 255, 0.07); }
+[data-theme="dark"] .upcoming-row:hover { background: rgba(255, 255, 255, 0.05); }
+[data-theme="dark"] .unit-tile--vacant { background: rgba(229, 133, 114, 0.07); }
+[data-theme="dark"] .signin__accounts { background: rgba(255, 255, 255, 0.03); }
+[data-theme="dark"] .image-option__tag,
+[data-theme="dark"] .image-picker__chosen figcaption { color: #1E2321; }
+[data-theme="dark"] .status-dot { box-shadow: 0 0 0 2px rgba(18, 22, 20, 0.8); }
+[data-theme="dark"] .avatar { box-shadow: 0 0 0 2px rgba(18, 22, 20, 0.9); }
+[data-theme="dark"] .icon-btn__dot { box-shadow: 0 0 0 2px rgba(18, 22, 20, 0.85); }
+[data-theme="dark"] .sync-banner,
+[data-theme="dark"] .demo-strip { box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+
+/* ---- Small marks drawn in dark ink --------------------------------------- */
+[data-theme="dark"] .tick-chart__col--muted .tick-chart__mark,
+[data-theme="dark"] .pair-chart__key--expected,
+[data-theme="dark"] .pair-chart__bar--expected { background: rgba(236, 238, 234, 0.18); }
+[data-theme="dark"] .dot-matrix__dot--empty { background: rgba(236, 238, 234, 0.12); }
+[data-theme="dark"] .ruler__tick { background: rgba(236, 238, 234, 0.16); }
+[data-theme="dark"] .ruler__tick--major { background: rgba(236, 238, 234, 0.28); }
+[data-theme="dark"] button.list-row:hover,
+[data-theme="dark"] .pair-chart__col:hover,
+[data-theme="dark"] .pair-chart__col:focus-visible { background: rgba(236, 238, 234, 0.045); }
+[data-theme="dark"] .table tbody tr:hover { background: rgba(236, 238, 234, 0.035); }
+[data-theme="dark"] .switch__track { background: rgba(236, 238, 234, 0.2); }
+[data-theme="dark"] .priority__bars i { background: rgba(236, 238, 234, 0.18); }
+[data-theme="dark"] .skeleton { background: linear-gradient(90deg, rgba(236, 238, 234, 0.05) 25%, rgba(236, 238, 234, 0.1) 37%, rgba(236, 238, 234, 0.05) 63%); background-size: 400% 100%; }
+[data-theme="dark"] .toast,
+[data-theme="dark"] .tooltip { background: rgba(44, 52, 48, 0.97); border: 1px solid rgba(255, 255, 255, 0.08); }
+
+/* ---- Tinted notices: lighter text on dark tints -------------------------- */
+[data-theme="dark"] .notice--warning,
+[data-theme="dark"] .demo-flag { color: #EBC48A; }
+[data-theme="dark"] .notice--danger,
+[data-theme="dark"] .void-banner { color: #F0A898; }
+[data-theme="dark"] .notice--info { color: #B4CDE3; }
+[data-theme="dark"] .notice--success { color: #A7D5B6; }
+[data-theme="dark"] .signin__person-tag { color: #E1BE98; }
+[data-theme="dark"] .demo-strip__icon { color: #E1BE98; }
+[data-theme="dark"] .card--danger-zone { border-color: rgba(229, 133, 114, 0.28); }
+
+/* ---- Mobile ---------------------------------------------------------------- */
+[data-theme="dark"] .mobile-nav__tab--home[aria-current="page"] .mobile-nav__icon {
+  background: linear-gradient(160deg, #577A63, #2C4636);
+}
+
+/* ---- Accessibility preferences, dark versions --------------------------- */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme="dark"] {
+    --glass-bg: rgba(27, 32, 30, 0.98);
+    --glass-bg-strong: #1B201E;
+  }
+}
+@media (prefers-contrast: more) {
+  :root[data-theme="dark"] {
+    --color-line: rgba(236, 238, 234, 0.32);
+    --color-line-strong: rgba(236, 238, 234, 0.5);
+    --color-ink-3: #B0B6B2;
+    --glass-bg: #1B201E;
+    --glass-bg-strong: #1B201E;
+  }
+}
+
+/* ---- Paper stays paper ----------------------------------------------------- */
+@media print {
+  :root[data-theme="dark"] {
+    color-scheme: light;
+    --color-bg: #FFFFFF; --color-bg-deep: #FFFFFF; --color-surface: #FFFFFF; --color-surface-muted: #F1F0EB;
+    --color-ink: #1E2321; --color-ink-2: #4E5552; --color-ink-3: #7C8380;
+    --color-line: rgba(30, 35, 33, 0.12); --color-line-strong: rgba(30, 35, 33, 0.2);
+  }
+}

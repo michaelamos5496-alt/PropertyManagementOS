@@ -19,7 +19,9 @@
 
 import { db, byId, isLive, latency, clone, newId, commit, logActivity } from './demoDatabase.js';
 import { ValidationError } from './errors.js';
-import { actorName, visible } from './access.js';
+import { actorName, visible, actor } from './access.js';
+import { isCloud } from './environment.js';
+import { authorityOf } from '../data/team.js';
 import {
   PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, FURNISHING, OWNERSHIP_TYPES, REGIONS,
   SETTABLE_UNIT_STATUSES, DEFAULT_PROPERTY_PHOTO, DOCUMENT_CATEGORIES,
@@ -357,8 +359,8 @@ export async function createProperty(orgId, input) {
   let unitSpec = null;
   if (layout !== 'empty') {
     const unitType = UNIT_TYPES[setup.unitType] ? setup.unitType : PROPERTY_TYPES[fields.type].defaultUnit;
-    const rent = optionalNumber(setup.rent, { field: 'rent', label: 'Default rent', min: 0, max: 10_000_000 }) ?? 0;
-    const rentFrequency = RENT_FREQUENCIES[setup.rentFrequency] ? setup.rentFrequency : 'monthly';
+    const rent = pricesLocked() ? 0 : optionalNumber(setup.rent, { field: 'rent', label: 'Default rent', min: 0, max: 10_000_000 }) ?? 0;
+    const rentFrequency = !pricesLocked() && RENT_FREQUENCIES[setup.rentFrequency] ? setup.rentFrequency : 'monthly';
     if (layout === 'building') {
       const floors = optionalNumber(setup.floors, { field: 'floors', label: 'Floors', min: 1, max: 40, integer: true });
       const perFloor = optionalNumber(setup.unitsPerFloor, { field: 'unitsPerFloor', label: 'Units per floor', min: 0, max: 60, integer: true });
@@ -697,10 +699,10 @@ export async function createFloor(input) {
   const fields = floorFields(building, input);
   const count = optionalNumber(input.units, { field: 'units', label: 'Units to add', min: 0, max: 60, integer: true }) ?? 0;
   const unitType = UNIT_TYPES[input.unitType] ? input.unitType : PROPERTY_TYPES[property.type].defaultUnit;
-  const rent = optionalNumber(input.rent, { field: 'rent', label: 'Rent', min: 0, max: 10_000_000 }) ?? 0;
+  const rent = pricesLocked() ? 0 : optionalNumber(input.rent, { field: 'rent', label: 'Rent', min: 0, max: 10_000_000 }) ?? 0;
   const variant = text(input.variantId) ? requireLive(byId(db.variants, text(input.variantId)), 'Variant') : null;
   if (variant && variant.propertyId !== property.id) fail('Choose a variant of this property.', 'variantId');
-  const rentFrequency = RENT_FREQUENCIES[input.rentFrequency] ? input.rentFrequency : 'monthly';
+  const rentFrequency = !pricesLocked() && RENT_FREQUENCIES[input.rentFrequency] ? input.rentFrequency : 'monthly';
 
   const floor = addFloorRecord(building, fields);
   const made = !count ? 0 : addUnitsToFloor(floor, building, variant ? { count, ...unitSpecFromVariant(variant) } : { count, unitType, rent, rentFrequency });
@@ -821,6 +823,10 @@ function unitFields(property, input, existing = null) {
     fail(`${label} is already used in this property.`, 'label');
   }
   if (!UNIT_TYPES[input.type]) fail('Choose a category.', 'type');
+  if (pricesLocked()) {
+    const from = existing || byId(db.variants, text(input.variantId)) || null;
+    input = { ...input, rent: from?.rent ?? 0, rentFrequency: from?.rentFrequency || 'monthly' };
+  }
   const rent = optionalNumber(input.rent, { field: 'rent', label: 'Rent', min: 0, max: 10_000_000 });
   if (rent === null) fail('Enter the rent (0 if not yet set).', 'rent');
   if (!RENT_FREQUENCIES[input.rentFrequency]) fail('Choose how often rent is charged.', 'rentFrequency');
@@ -923,7 +929,19 @@ export async function restoreUnit(unitId) {
 
 const MAX_RENT = 10_000_000;
 
+/*
+ * Prices (each room or unit's rent, each variant's rent range, and how often
+ * rent is charged) are set and changed by the CEO only. Anyone else may add
+ * rooms and variants, but a new room takes its variant's price (or none),
+ * a new variant starts unpriced, and existing prices stay as they are. The
+ * server enforces the same (price_problem() in migration 0009).
+ */
+export const pricesLocked = () => isCloud && authorityOf(actor()) !== 'ceo';
+
 function variantFields(property, input, existing = null) {
+  if (pricesLocked()) {
+    input = { ...input, rent: existing?.rent ?? null, rentMax: existing?.rentMax ?? null, rentFrequency: existing?.rentFrequency || 'monthly' };
+  }
   const name = text(input.name);
   if (name.length < 2) fail('Name the variant, e.g. "2-bedroom apartment".', 'name');
   if (name.length > 60) fail('Keep the name under 60 characters.', 'name');
@@ -1023,7 +1041,7 @@ export async function updateVariant(variantId, input, { applyTo = 'none' } = {})
   if (applyTo === 'vacant') {
     db.units.filter((u) => u.variantId === variantId && isLive(u) && u.status === 'vacant' && !u.leaseId).forEach((u) => {
       const { variantId: _id, ...spec } = unitSpecFromVariant(variant);
-      Object.assign(u, spec, { rent: variant.rent ?? u.rent, updatedAt: new Date().toISOString() });
+      Object.assign(u, spec, pricesLocked() ? { rent: u.rent, rentFrequency: u.rentFrequency } : { rent: variant.rent ?? u.rent }, { updatedAt: new Date().toISOString() });
       updated += 1;
     });
   }

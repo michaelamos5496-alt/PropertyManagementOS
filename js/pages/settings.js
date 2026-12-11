@@ -12,6 +12,7 @@ import { icon } from '../components/icons.js';
 import { badge } from '../components/ui.js';
 import { toast } from '../components/toast.js';
 import { confirmDialog } from '../components/modal.js';
+import { THEME_CHOICES, themeChoice, setThemeChoice } from '../utils/theme.js';
 
 export default async function settingsPage(ctx) {
   const { orgId, session } = ctx;
@@ -67,6 +68,12 @@ export default async function settingsPage(ctx) {
           <article class="card" id="settings-prefs">
             <div class="card__head"><h2 class="card__title">Preferences</h2></div>
             <div class="setting-row">
+              <div><div class="setting-row__title">Appearance</div><div class="setting-row__text">Light, dark, or follow this device’s setting. Saved on this device.</div></div>
+              <div class="segmented" role="group" aria-label="Appearance">
+                ${THEME_CHOICES.map((t) => html`<button class="segmented__option" type="button" data-theme-choice="${t.id}" aria-pressed="${themeChoice() === t.id}">${t.label}</button>`)}
+              </div>
+            </div>
+            <div class="setting-row">
               <div><div class="setting-row__title">Collapse the sidebar</div><div class="setting-row__text">Show icons only to give the workspace more room. Shortcut: [</div></div>
               ${toggle('sidebarCollapsed', prefs.sidebarCollapsed, 'Collapse the sidebar')}
             </div>
@@ -106,6 +113,10 @@ export default async function settingsPage(ctx) {
         store.set({ [el.dataset.pref]: el.checked });
         toast({ title: 'Preference saved', text: 'Stored in this browser.', tone: 'success', duration: 2200 });
       }));
+      const syncTheme = () => root.querySelectorAll('[data-theme-choice]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeChoice === themeChoice())));
+      cleanup.add(delegate(root, 'click', '[data-theme-choice]', (_e, el) => { setThemeChoice(el.dataset.themeChoice); syncTheme(); }));
+      window.addEventListener('fie:theme', syncTheme);
+      cleanup.add(() => window.removeEventListener('fie:theme', syncTheme));
       cleanup.add(delegate(root, 'click', '[data-scroll]', (event, el) => {
         event.preventDefault(); // keep the hash route intact
         document.getElementById(el.dataset.scroll)?.scrollIntoView({ behavior: 'smooth', block: 'start' });

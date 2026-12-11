@@ -156,3 +156,27 @@ export const rules = {
   phone: (v) => (!v || /^(\+233|0)\d{9}$/.test(v.replace(/[\s-]/g, '')) ? '' : 'Enter a Ghana number, e.g. 024 412 3456.'),
   email: (v) => (!v || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) ? '' : 'Enter a valid email address.'),
 };
+
+/*
+ * Prices are set by the CEO only (see pricesLocked() in
+ * services/portfolioService.js; the server checks too). For anyone else the
+ * price boxes in property, variant and room forms are shown but locked.
+ */
+const PRICE_FIELDS = 'input[name="rent"], input[name="rentMax"], input[name$=".rent"], input[name$=".rentMax"], select[name="rentFrequency"]';
+export function lockPriceFields(root, locked) {
+  if (!locked || !root) return;
+  const boxes = [...root.querySelectorAll(PRICE_FIELDS)];
+  if (!boxes.length) return;
+  for (const el of boxes) {
+    el.disabled = true;
+    el.title = 'Prices are set by the CEO';
+  }
+  if (!root.querySelector('[data-price-note]')) {
+    const note = document.createElement('p');
+    note.className = 'notice';
+    note.dataset.priceNote = '';
+    note.innerHTML = `${icon('lock', 15)}<span>Prices are set by the CEO. New rooms take their variant’s price; anything else stays as it is.</span>`;
+    const body = root.querySelector('.modal__body form') || root.querySelector('.modal__body') || root;
+    body.prepend(note);
+  }
+}

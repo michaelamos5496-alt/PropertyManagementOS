@@ -91,7 +91,7 @@ const pickSection = (data, keys) => Object.fromEntries(keys.filter((k) => k in d
 
 async function main() {
   const migrated = await admin('/rest/v1/fie_migrations?select=name');
-  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company', '0007_leadership_and_role_permissions', '0008_member_access']) {
+  for (const name of ['0003_access_and_sections', '0004_member_removal_and_session_cutoff', '0005_demo_closed_once_company_exists', '0006_demo_closed_for_everyone_with_a_company', '0007_leadership_and_role_permissions', '0008_member_access', '0009_setup_links_and_ceo_prices']) {
     if (!migrated.ok || !migrated.data.some((m) => m.name === name)) throw new Error(`migration ${name} has not been run on this project.`);
   }
 
@@ -527,7 +527,45 @@ async function main() {
   const kBack = await rpc(K.token, 'load_workspace', { p_company: coA });
   const kMaintBack = await rpc(K.token, 'save_sections', { p_company: coA, p_sections: { maintenance: pickSection(kBack.data?.data || {}, ['maintenance']) }, p_versions: { maintenance: kBack.data?.sections?.maintenance } });
   check('back to their job role: maintenance works again, finance stays closed', aReset.ok && kMaintBack.ok && !kBack.data.readable.includes('finance'), `${aReset.code} ${kMaintBack.code}`);
+  // The platform owner makes a new setup link for a PIN member (migration 0009).
+  const cCode = await api({ action: 'new-code', companyId: coA, userId: K.id }, C.token);
+  check('an outsider can’t make setup links for A’s people', cCode.status === 403, JSON.stringify(cCode.body));
+  const dCode = await api({ action: 'new-code', companyId: coA, userId: K.id }, D.token);
+  const kOldPin = await api({ action: 'signin', companyId: coA, ref: addK.body.memberRef, pin: '730415' });
+  const kNew = await api({ action: 'setup', companyId: coA, ref: dCode.body.memberRef, code: dCode.body.code, pin: '905172' });
+  check('the platform owner makes a new setup link for a PIN member; the old PIN stops and the new link works', dCode.status === 200 && kOldPin.status !== 200 && kNew.status === 200, `${dCode.status} ${kOldPin.status} ${kNew.status}`);
+  const dAudit = await admin(`/rest/v1/admin_audit?select=actor&company_id=eq.${coA}&action=eq.member.setup_code&actor=eq.${D.id}`);
+  check('…and it is in the company’s audit log under the platform owner', dAudit.ok && dAudit.data.length === 1);
   await rpc(A.token, 'set_member', { p_company: coA, p_user: M.id, p_role: 'manager', p_authority: 'administrator' });
+
+  // Only the CEO sets or changes prices (migration 0009).
+  const saveStructure = async (token, change) => {
+    const cur = (await select(A.token, 'workspace_sections', `select=data,version&company_id=eq.${coA}&section=eq.structure`)).data?.[0];
+    const data = structuredClone(cur.data);
+    data.units ||= []; data.variants ||= [];
+    change(data);
+    return rpc(token, 'save_sections', { p_company: coA, p_sections: { structure: data }, p_versions: { structure: cur.version } });
+  };
+  const mPrice = await saveStructure(M.token, (d) => { d.units[0].rent = 999; });
+  check('an Administrator can’t change a room’s rent', !mPrice.ok && mPrice.code === 'price_ceo_only', mPrice.code);
+  const mFreq = await saveStructure(M.token, (d) => { d.units[0].rentFrequency = 'yearly'; });
+  check('…nor how often it is charged', !mFreq.ok && mFreq.code === 'price_ceo_only', mFreq.code);
+  const mVarPriced = await saveStructure(M.token, (d) => { d.variants.push({ id: `v-${tag}`, propertyId: 'p1', name: 'Studio', rent: 500 }); });
+  check('…nor add a priced variant', !mVarPriced.ok && mVarPriced.code === 'price_ceo_only', mVarPriced.code);
+  const mUnitPriced = await saveStructure(M.token, (d) => { d.units.push({ id: `u-${tag}`, propertyId: 'p1', label: '9Z', status: 'vacant', rent: 700 }); });
+  check('…nor add a room with its own price', !mUnitPriced.ok && mUnitPriced.code === 'price_ceo_only', mUnitPriced.code);
+  const mPlain = await saveStructure(M.token, (d) => {
+    d.units[0].label = `${d.units[0].label}`; d.units[0].description = 'Freshly painted';
+    d.variants.push({ id: `v-${tag}`, propertyId: 'p1', name: 'Studio', rent: null });
+    d.units.push({ id: `u-${tag}`, propertyId: 'p1', label: '9Z', status: 'vacant', rent: 0, variantId: `v-${tag}` });
+  });
+  check('…but can still edit rooms and add unpriced variants and rooms', mPlain.ok, mPlain.code);
+  const aPrice = await saveStructure(A.token, (d) => { d.variants.find((v) => v.id === `v-${tag}`).rent = 650; d.units.find((u) => u.id === `u-${tag}`).rent = 650; d.units[0].rent = 1200; });
+  check('the CEO sets and changes prices', aPrice.ok, aPrice.code);
+  const mFromVariant = await saveStructure(M.token, (d) => { d.units.push({ id: `u2-${tag}`, propertyId: 'p1', label: '9Y', status: 'vacant', rent: 650, variantId: `v-${tag}` }); });
+  check('a new room may take its variant’s price', mFromVariant.ok, mFromVariant.code);
+  // Put company A's rooms back as they were, for the checks below.
+  await saveStructure(A.token, (d) => { d.units = d.units.filter((u) => !String(u.id).endsWith(tag)); d.variants = d.variants.filter((v) => v.id !== `v-${tag}`); delete d.units[0].description; d.units[0].rent = undefined; });
 
   section('Platform owner: counts, backups, restore');
   const dov = await rpc(D.token, 'admin_overview');

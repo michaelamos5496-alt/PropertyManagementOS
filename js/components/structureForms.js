@@ -6,7 +6,16 @@
 
 import { html, $ } from '../utils/dom.js';
 import { money, currency } from '../utils/format.js';
-import { openModal, confirmDialog } from './modal.js';
+import { openModal as openBaseModal, confirmDialog } from './modal.js';
+import { lockPriceFields } from './formKit.js';
+import { pricesLocked } from '../services/portfolioService.js';
+
+/** Every form here may show prices: locked for anyone but the CEO. */
+const openModal = (options) => {
+  const dialog = openBaseModal(options);
+  lockPriceFields(dialog.element, pricesLocked());
+  return dialog;
+};
 import { toast } from './toast.js';
 import { icon } from './icons.js';
 import { mountImagePicker } from './imagePicker.js';

@@ -265,7 +265,7 @@ function mock(method, url, headers, raw) {
       if (fn === 'admin_overview') return { status: 200, body: {
         pendingRequests: state.requests.filter((r) => r.status === 'pending').length,
         companies: state.companies.map((c) => { const d = docOf(c.id); const n = (k) => (d[k] || []).length;
-          return { id: c.id, name: c.name, city: c.city, isDemo: c.is_demo, status: c.status, createdAt: new Date().toISOString(), members: state.members.filter((m) => m.company_id === c.id).map((m) => ({ userId: m.user_id, email: m.email, name: m.display_name, role: m.role, authority: m.authority, status: m.status })), invites: 0,
+          return { id: c.id, name: c.name, city: c.city, isDemo: c.is_demo, status: c.status, createdAt: new Date().toISOString(), members: state.members.filter((m) => m.company_id === c.id).map((m) => ({ userId: m.user_id, email: m.email, name: m.display_name, role: m.role, authority: m.authority, signIn: m.sign_in || 'email', status: m.status })), invites: 0,
             counts: { properties: n('properties'), units: n('units'), tenants: n('tenants'), leases: n('leases'), payments: n('payments'), expenses: n('expenses') }, version: state.workspaces[c.id].version, updatedAt: state.workspaces[c.id].updatedAt, sizeKb: 1, lastSignIn: null, signIns7d: 1, errors7d: 0, feedback: state.feedback.filter((f) => f.company_id === c.id).length, backups: 0 }; }),
         access: [...state.access].map((email) => ({ email, note: '', status: 'active', added_at: new Date().toISOString() })),
       } };
@@ -581,6 +581,20 @@ await step('pilot admin', async () => {
   await click('[data-tab=companies]');
   await until(`/Kwahu Lettings/.test(document.querySelector('#view')?.innerText||'')`, 'companies tab');
   check('a pilot admin sees companies with counts', /Kwahu Lettings/.test(await text('#view')) && /Properties/.test(await text('#view')));
+  check('PIN team members get “New setup link”, email users “Reset link”', await ev(`!!document.querySelector('[data-act="setup-link"][data-user="${YAW}"]') && !document.querySelector('[data-act="reset-link"][data-user="${YAW}"]') && !!document.querySelector('[data-act="reset-link"]')`));
+  const yawBefore = { code: state.codes[YAW], pinSet: state.members.find((m) => m.user_id === YAW)?.pin_set, password: state.users.find((u) => u.id === YAW)?.password, signedOut: [...(state.signedOut || [])] };
+  await click(`[data-act="setup-link"][data-user="${YAW}"]`);
+  await until(`document.querySelector('.modal-layer [data-confirm], .modal-layer .btn--primary')`, 'confirm');
+  await click('.modal-layer .btn--primary');
+  await until(`document.querySelector('.modal-layer [data-qr]')`, 'setup link dialog', 10000);
+  const adminLink = await ev(`[...document.querySelectorAll('.modal-layer')].map(l=>l.textContent).join(' | ')`);
+  check('the platform owner gets a setup link with a QR code for that company', /Kwahu Lettings/.test(adminLink) && /Setup link for Yaw/.test(adminLink), adminLink.slice(-400));
+  await ev(`document.querySelectorAll('.modal-layer [data-modal-close]').forEach(b=>b.click())`);
+  await sleep(400);
+  // Put Yaw back as he was, for the sign-in steps below.
+  state.codes[YAW] = yawBefore.code; state.signedOut = yawBefore.signedOut;
+  Object.assign(state.members.find((m) => m.user_id === YAW), { pin_set: yawBefore.pinSet });
+  Object.assign(state.users.find((u) => u.id === YAW), { password: yawBefore.password });
   await click('[data-tab=feedback]');
   await sleep(1500);
   if (!/deposit/.test(await text('#view'))) console.log('   debug admin feedback:', (await text('#view')).slice(0, 400).replace(/\n/g, ' | '), 'feedback rows in mock:', state.feedback.length);
@@ -738,9 +752,10 @@ await step('a setup link opens straight on “choose your PIN”', async () => {
   await click('.signin__submit');
   await until(`!document.querySelector('.signin__error').hidden`, 'old link refused');
   check('a replaced link is refused with a clear message', /already been used or has expired/.test(await text('.signin__error')), await text('.signin__error'));
-  await ev(`window.__stale = true`);
+  // Leave the page completely first, so the new link is a fresh start.
+  await send('Page.navigate', { url: 'about:blank' });
+  await sleep(300);
   await send('Page.navigate', { url: efuaLink2 });
-  await send('Page.reload');
   await until(`!window.__stale && /Hi Efua, choose your PIN/.test(document.querySelector('.signin')?.innerText||'')`, 'join screen from the new link', 15000);
   check('the new link greets them by name: no company, list or code to type', /Hi Efua, choose your PIN/.test(await text('.signin')) && !(await ev(`!!document.querySelector('.signin [name=code], .signin [name=company]')`)));
   await shot('16-join-phone');

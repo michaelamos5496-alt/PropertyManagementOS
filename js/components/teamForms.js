@@ -441,8 +441,8 @@ export function openResetLinkDialog({ name, email, link, invite = false }) {
   return dialog;
 }
 
-export function openSetupCodeDialog({ name, code, expiresAt, link = null }) {
-  const company = repo.currentCompanyName?.() || 'your company';
+export function openSetupCodeDialog({ name, code, expiresAt, link = null, company: companyName = null }) {
+  const company = companyName || repo.currentCompanyName?.() || 'your company';
   const until = new Date(expiresAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const first = String(name).split(' ')[0];
   const canShare = Boolean(link && typeof navigator !== 'undefined' && navigator.share);
