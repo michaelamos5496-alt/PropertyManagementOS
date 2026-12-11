@@ -18,7 +18,7 @@ import { createTopbar } from './components/topbar.js';
 import { createDock } from './components/dock.js';
 import { createMobileActions } from './components/mobileActions.js';
 import { createMobileNav } from './components/mobileNav.js';
-import { isSignedIn, showSignIn, hideSplash, signOut, currentDemoAuth } from './components/signIn.js';
+import { isSignedIn, showSignIn, hideSplash, restartSplash, signOut, currentDemoAuth } from './components/signIn.js';
 import { watchSwipers } from './components/swipe.js';
 import { openCommandPalette } from './components/commandPalette.js';
 import { openMaintenanceModal } from './components/forms.js';
@@ -563,6 +563,17 @@ async function bootCloud() {
     await hideSplash();
     return cloudAuth.configError(environment.configProblem);
   }
+  // The FIE website comes first at the main address (js/home-gate.js). Its
+  // buttons lead on: the splash shows again while the app or sign-in loads.
+  let homeChoice = null;
+  if (document.documentElement.hasAttribute('data-home')) {
+    window.__fieBooted = true; // waiting for the visitor is not a failure to start
+    const { showHome } = await import('./components/home.js');
+    homeChoice = await showHome({ signedIn: sb.hasStoredSession() });
+    // Inside the app from here on: reloading keeps you in, not on the website.
+    history.replaceState(null, '', `${location.pathname}${location.search}#/`);
+    restartSplash();
+  }
   // A team member's setup link (or its QR code): straight to "choose your PIN".
   const joining = cloudAuth.consumeJoinLink();
   if (joining) {
@@ -589,12 +600,7 @@ async function bootCloud() {
   if (!user) {
     window.__fieBooted = true;
     await hideSplash();
-    // Visitors new to FIE see the home page first (js/home-gate.js decides).
-    if (!atConsole && !notice && document.documentElement.hasAttribute('data-home')) {
-      const { showHome } = await import('./components/home.js');
-      if (await showHome() === 'request') await cloudAuth.register();
-    }
-    document.documentElement.removeAttribute('data-home');
+    if (homeChoice === 'request') await cloudAuth.register();
     user = atConsole ? await cloudAuth.signIn({ notice, console: true }) : await cloudAuth.start({ notice });
   }
 

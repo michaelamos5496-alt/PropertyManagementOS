@@ -1,14 +1,15 @@
 /**
- * The FIE home page: what FIE is, who it's for, pictures, prices and how
- * to get in touch. Shown to visitors who are signed out on a device where
- * nobody has used FIE yet (js/home-gate.js decides, before the first paint),
- * and at /?home. It resolves with what the visitor chose: 'signin' or
- * 'request'; app.js then opens that screen.
+ * The FIE website: the page at the main address, for everyone (js/home-gate.js
+ * decides before the first paint; links into the app, sign-in, reset and
+ * setup links and /admin skip it). A product site: what FIE does, how it
+ * works, features, prices, questions. "Log in" / "Open dashboard" and
+ * "Get started" resolve with 'signin' or 'request'; app.js then shows the
+ * splash and opens the app, sign-in or the request form.
  *
- * The pictures (assets/images/home/) are of the fictional demonstration
- * company, Sankofa Homes (Demo), never of a real client.
+ * Pictures (assets/images/home/) and the drawn cards in the hero use the
+ * fictional demonstration company (Sankofa Homes), never a real client.
  *
- * PRICES and CONTACT below are placeholders until the real details are
+ * PLANS and CONTACT below are placeholders until the real details are
  * supplied: a plan without a price says "Price on request", and the contact
  * section only lists the details that are filled in.
  */
@@ -16,6 +17,7 @@
 import { html, mount } from '../utils/dom.js';
 import { icon } from './icons.js';
 import { brandLogo } from './brand.js';
+import { currentTheme, toggleTheme } from '../utils/theme.js';
 
 /* ---- To be supplied ------------------------------------------------- */
 
@@ -31,36 +33,77 @@ const CONTACT = { company: '', email: '', phone: '', whatsapp: '', location: '' 
 
 /* ---- Content -------------------------------------------------------- */
 
+const BENEFITS = [
+  ['checkCircle', 'Nothing slips through', 'Every rent date is scheduled for the whole lease, so you always know what is due, what is paid and who is behind.'],
+  ['phone', 'Works on any phone', 'No app to install. Your team opens FIE in the browser on a phone, tablet or computer and signs in with a PIN.'],
+  ['receipt', 'Receipts in seconds', 'Record cash, bank or Mobile Money and FIE issues the receipt and updates the balance straight away.'],
+  ['shield', 'Your data, your company', 'Each company has its own private workspace. People see only what their role allows, and every change is recorded.'],
+];
+
+const STEPS = [
+  ['Request access', 'Tell us your company’s name and how many properties you manage. The FIE team reviews every request.'],
+  ['Set up your buildings', 'Add each building floor by floor. Same rooms on every floor? Set one and copy it up.'],
+  ['Add tenants and leases', 'Register tenants and their leases. FIE schedules every rent date for the whole lease.'],
+  ['Record rent, FIE does the rest', 'Payments, receipts, balances, arrears and reports stay up to date on their own.'],
+];
+
 const FEATURES = [
-  ['building', 'Buildings, floor by floor', 'Add a building with its floors and rooms in one go, copy a floor upwards, and keep every flat, room and shop in its place.'],
-  ['bed', 'Rooms let by the bed', 'Hostels and shared rooms: each bed is its own lettable unit with its own tenant, lease and rent.'],
-  ['lease', 'Tenants and leases', 'Tenant profiles, lease terms, renewals and move-outs, with every rent date scheduled for the whole lease.'],
-  ['receipt', 'Payments and receipts', 'Record cash, bank and mobile money payments. FIE issues the receipt and updates the balance straight away.'],
-  ['alert', 'Arrears at a glance', 'See who is behind, by how much and for how long, and follow up before small debts become big ones.'],
-  ['coins', 'Deposits and expenses', 'Hold and return deposits properly, and keep each property’s costs next to its income.'],
-  ['wrench', 'Maintenance', 'Log repairs, set priorities, track them to the fix, and see what each property costs to keep.'],
-  ['chart', 'Reports and dashboards', 'Collection, occupancy and outstanding rent in clear charts, for the month or the year.'],
-  ['shield', 'Your team, safely', 'Roles for owners, managers and staff, PIN sign-in on shared devices, and a record of every change.'],
+  ['building', 'Buildings, floor by floor', 'Floors, rooms, flats and shops in their places. Copy a floor upwards in one click.'],
+  ['bed', 'Rooms let by the bed', 'Hostels and shared rooms: each bed is its own unit with its own tenant, lease and rent.'],
+  ['lease', 'Tenants and leases', 'Profiles, lease terms, renewals and move-outs, with every rent date scheduled.'],
+  ['wallet', 'Payments and receipts', 'Cash, bank and Mobile Money recorded and receipted, balances updated at once.'],
+  ['alert', 'Arrears by age', 'Who is behind, by how much and for how long, so you know who to call first.'],
+  ['coins', 'Deposits and expenses', 'Deposits held and returned properly; each property’s costs next to its income.'],
+  ['wrench', 'Maintenance', 'Log repairs, set priorities and follow them through to the fix.'],
+  ['chart', 'Reports and dashboards', 'Collection, occupancy and outstanding rent in clear, animated charts.'],
+  ['users', 'Your whole team', 'Owners, managers and staff, each with the access their role needs.'],
 ];
 
-const AUDIENCES = [
-  ['building', 'Property companies', 'Run every building and every tenant from one place, with your team working side by side.'],
-  ['home', 'Landlords', 'From one house to a few blocks: know what is due, what is paid and what needs fixing.'],
-  ['bed', 'Hostels and student housing', 'Let by the room or by the bed, with each occupant on their own lease.'],
-  ['grid', 'Mixed-use and commercial', 'Shops, offices and flats in the same building, each with its own rent and terms.'],
+const FAQ = [
+  ['Who is FIE for?', 'Property companies, landlords, hostels and student housing, and owners of mixed-use or commercial buildings: anyone who lets homes, rooms, beds or shops and wants every tenant and payment in one place.'],
+  ['Do my staff need to install anything?', 'No. FIE runs in the web browser on phones, tablets and computers. Team members sign in with your company’s name, their name and a PIN; on a shared device FIE signs them out when they leave it.'],
+  ['Does FIE collect rent online?', 'No. FIE records the payments you receive, by cash, bank transfer or Mobile Money, issues the receipt and keeps every balance up to date. It does not take payments from tenants itself.'],
+  ['Which currency does FIE use?', 'Each company chooses its own currency when its workspace is set up, and all of its rent, payments and reports use it.'],
+  ['Can I let a room by the bed?', 'Yes. A room can be split into beds, and each bed is let on its own lease to its own tenant, with its own rent.'],
+  ['Is my company’s data private?', 'Yes. Each company has its own workspace that other companies cannot see, and within it people see only what their role allows. Every change is recorded with who made it and when.'],
+  ['How do I get started?', 'Request access with your company’s details. Once the FIE team approves it, you get an email to set your password and open your company’s workspace.'],
 ];
 
-const SHOTS = {
-  overview: { src: 'assets/images/home/overview.jpg', alt: 'The FIE overview: rent collected, occupancy, overdue rent and what needs attention today' },
-  property: { src: 'assets/images/home/property.jpg', alt: 'A building in FIE, floor by floor, with each room’s status' },
-  finance: { src: 'assets/images/home/finance.jpg', alt: 'FIE’s financial overview with rent collected and outstanding' },
-};
+const SHOT = { src: 'assets/images/home/overview.jpg', alt: 'The FIE overview: rent collected, occupancy, overdue rent and what needs attention today (demonstration company)' };
 
-const shot = (s, cls = '') => html`
-  <figure class="home-shot ${cls}">
-    <div class="home-shot__bar" aria-hidden="true"><span></span><span></span><span></span></div>
-    <img src="${s.src}" alt="${s.alt}" loading="lazy" decoding="async">
-  </figure>`;
+/* ---- Drawn product cards for the hero (fictional demo data) ----------- */
+
+const ROOMS = [
+  ['A-101', 'let'], ['A-102', 'let'], ['A-103', 'vacant'], ['A-104', 'let'],
+  ['A-201', 'let'], ['A-202', 'bed'], ['A-203', 'let'], ['A-204', 'let'],
+];
+const heroArt = () => html`
+  <div class="home-art" aria-hidden="true">
+    <div class="home-art__card home-art__building">
+      <div class="home-art__head">
+        <span class="home-art__icon">${icon('building', 16)}</span>
+        <span><strong>Cantonments Court</strong><small>Block A · 2 floors shown</small></span>
+        <span class="home-art__pill">87% let</span>
+      </div>
+      <div class="home-art__rooms">
+        ${ROOMS.map(([label, state]) => html`<span class="home-art__room home-art__room--${state}"><b>${label}</b><small>${state === 'let' ? 'Let' : state === 'bed' ? '4 beds' : 'Vacant'}</small></span>`)}
+      </div>
+      <div class="home-art__bar"><span style="--w:76%"></span></div>
+      <p class="home-art__note">Rent collected this month <b>76%</b></p>
+    </div>
+    <div class="home-art__card home-art__receipt">
+      <div class="home-art__receipt-head">${icon('checkCircle', 16)} Payment recorded</div>
+      <dl>
+        <dt>Tenant</dt><dd>Ama Boateng · A-104</dd>
+        <dt>Paid by</dt><dd>Mobile Money</dd>
+        <dt>For</dt><dd>Rent, January</dd>
+      </dl>
+      <p class="home-art__amount">GH₵ 6,650.00</p>
+      <p class="home-art__receipt-foot">${icon('receipt', 14)} Receipt RCT-0142 issued</p>
+    </div>
+  </div>`;
+
+/* ---- Page ------------------------------------------------------------- */
 
 const contactRows = () => [
   CONTACT.email && html`<li>${icon('mail', 16)}<a href="mailto:${CONTACT.email}">${CONTACT.email}</a></li>`,
@@ -69,18 +112,21 @@ const contactRows = () => [
   CONTACT.location && html`<li>${icon('pin', 16)}<span>${CONTACT.location}</span></li>`,
 ].filter(Boolean);
 
-const NAV = [['features', 'Features'], ['who', 'Who it’s for'], ['pricing', 'Pricing'], ['about', 'About']];
+const NAV = [['benefits', 'Benefits'], ['how', 'How it works'], ['features', 'Features'], ['pricing', 'Pricing'], ['faq', 'FAQ']];
 
 let root = null;
 
-/** Show the home page. Resolves with 'signin' or 'request'. */
-export function showHome() {
+/**
+ * Show the website. signedIn: someone is signed in on this device, so the
+ * buttons open their dashboard. Resolves with 'signin' or 'request'.
+ */
+export function showHome({ signedIn = false } = {}) {
   return new Promise((resolve) => {
     root = document.createElement('div');
     root.className = 'home';
-    document.documentElement.setAttribute('data-signed-out', '');
-    const year = new Date().getFullYear();
+    const enter = signedIn ? 'Open dashboard' : 'Log in';
     const contacts = contactRows();
+    const themeIcon = () => icon(currentTheme() === 'dark' ? 'sun' : 'moon', 18);
     mount(root, html`
       <header class="home-nav">
         <div class="home-nav__inner">
@@ -89,114 +135,163 @@ export function showHome() {
             ${NAV.map(([id, label]) => html`<button type="button" data-scroll="${id}">${label}</button>`)}
           </nav>
           <div class="home-nav__actions">
-            <button class="btn btn--ghost" type="button" data-choose="signin">Sign in</button>
-            <button class="btn btn--primary" type="button" data-choose="request">Request access</button>
+            <button class="home-nav__icon" type="button" data-theme-toggle aria-label="Switch between light and dark">${themeIcon()}</button>
+            <button class="home-nav__link" type="button" data-choose="signin">${enter}</button>
+            ${signedIn ? '' : html`<button class="btn btn--primary home-nav__cta" type="button" data-choose="request">Get started</button>`}
           </div>
         </div>
       </header>
 
-      <main id="home-top">
+      <main>
         <section class="home-hero">
-          <div class="home-hero__text">
-            <p class="home-eyebrow">Property Management</p>
-            <h1 class="home-hero__title">Every property, tenant and payment, in one calm place.</h1>
-            <p class="home-hero__lede">FIE runs the day-to-day of letting property: buildings and rooms, tenants and leases, rent and receipts, arrears, deposits and repairs, for property companies, landlords and hostels.</p>
-            <div class="home-hero__cta">
-              <button class="btn btn--primary btn--lg" type="button" data-choose="request">Request access ${icon('arrowRight', 16)}</button>
-              <button class="btn btn--secondary btn--lg" type="button" data-choose="signin">Sign in</button>
+          <div class="home-hero__glow" aria-hidden="true"></div>
+          <div class="home-wrap home-hero__grid">
+            <div class="home-hero__text">
+              <p class="home-badge">${icon('building', 15)} For property companies, landlords and hostels</p>
+              <h1 class="home-hero__title">Every property, tenant and payment in <span class="home-gradient">one calm place</span></h1>
+              <p class="home-hero__lede">Buildings and rooms, tenants and leases, rent, receipts, arrears and repairs: FIE keeps the whole lettings business up to date, so you always know what is due, what is paid and what needs doing.</p>
+              <div class="home-hero__cta">
+                ${signedIn
+                  ? html`<button class="btn btn--primary btn--lg" type="button" data-choose="signin">Open dashboard ${icon('arrowRight', 16)}</button>`
+                  : html`<button class="btn btn--primary btn--lg" type="button" data-choose="request">Get started ${icon('arrowRight', 16)}</button>
+                    <button class="btn btn--secondary btn--lg" type="button" data-choose="signin">Log in</button>`}
+              </div>
+              <p class="home-hero__small">Cash, bank and Mobile Money payments recorded and receipted.</p>
             </div>
-            <ul class="home-hero__points">
-              <li>${icon('check', 15)} Works on phone, tablet and computer</li>
-              <li>${icon('check', 15)} Rent in your company’s currency</li>
-              <li>${icon('check', 15)} Every change recorded</li>
-            </ul>
+            ${heroArt()}
           </div>
-          ${shot(SHOTS.overview, 'home-shot--hero')}
+        </section>
+
+        <section class="home-section" id="home-benefits" aria-labelledby="benefits-title">
+          <div class="home-wrap">
+            <header class="home-head">
+              <p class="home-eyebrow">Why FIE</p>
+              <h2 class="home-title" id="benefits-title">Built for the way property is let</h2>
+              <p class="home-sub">You don’t need spreadsheets, notebooks and a pile of receipt books. You need one place your whole team can trust.</p>
+            </header>
+            <div class="home-grid home-grid--4">
+              ${BENEFITS.map(([ic, title, text]) => html`
+                <article class="home-card">
+                  <span class="home-card__icon">${icon(ic, 20)}</span>
+                  <h3>${title}</h3>
+                  <p>${text}</p>
+                </article>`)}
+            </div>
+          </div>
+        </section>
+
+        <section class="home-section home-section--tint" id="home-how" aria-labelledby="how-title">
+          <div class="home-wrap">
+            <header class="home-head">
+              <p class="home-eyebrow">How it works</p>
+              <h2 class="home-title" id="how-title">From your first building to your first receipt</h2>
+              <p class="home-sub">Four steps. No installation, no technical setup.</p>
+            </header>
+            <ol class="home-steps">
+              ${STEPS.map(([title, text], i) => html`
+                <li class="home-step">
+                  <span class="home-step__num">${String(i + 1).padStart(2, '0')}</span>
+                  <h3>${title}</h3>
+                  <p>${text}</p>
+                </li>`)}
+            </ol>
+          </div>
         </section>
 
         <section class="home-section" id="home-features" aria-labelledby="features-title">
-          <p class="home-eyebrow">What FIE does</p>
-          <h2 class="home-section__title" id="features-title">Everything a lettings business runs on</h2>
-          <div class="home-features">
-            ${FEATURES.map(([ic, title, text]) => html`
-              <article class="home-feature">
-                <span class="home-feature__icon">${icon(ic, 20)}</span>
-                <h3>${title}</h3>
-                <p>${text}</p>
-              </article>`)}
+          <div class="home-wrap">
+            <header class="home-head">
+              <p class="home-eyebrow">Features</p>
+              <h2 class="home-title" id="features-title">Everything a lettings business runs on</h2>
+            </header>
+            <figure class="home-shot">
+              <div class="home-shot__bar" aria-hidden="true"><span></span><span></span><span></span></div>
+              <img src="${SHOT.src}" alt="${SHOT.alt}" loading="lazy" decoding="async">
+            </figure>
+            <div class="home-grid home-grid--3">
+              ${FEATURES.map(([ic, title, text]) => html`
+                <article class="home-feature">
+                  <span class="home-card__icon">${icon(ic, 18)}</span>
+                  <div><h3>${title}</h3><p>${text}</p></div>
+                </article>`)}
+            </div>
           </div>
         </section>
 
-        <section class="home-section home-split" aria-labelledby="floors-title">
-          <div class="home-split__text">
-            <p class="home-eyebrow">Buildings</p>
-            <h2 class="home-section__title" id="floors-title">Set up a building in minutes</h2>
-            <p>Say how many floors it has and which rooms are on each. If the floors are the same, set one and copy it up. Rooms let by the bed become separate beds, each with its own tenant.</p>
-          </div>
-          ${shot(SHOTS.property)}
-        </section>
-
-        <section class="home-section home-split home-split--flip" aria-labelledby="money-title">
-          <div class="home-split__text">
-            <p class="home-eyebrow">Money</p>
-            <h2 class="home-section__title" id="money-title">Know what is paid and what is owed</h2>
-            <p>Rent falls due on schedule. Payments are matched to what they pay, receipts are issued, and arrears are aged so you know who to call first.</p>
-          </div>
-          ${shot(SHOTS.finance)}
-        </section>
-
-        <section class="home-section" id="home-who" aria-labelledby="who-title">
-          <p class="home-eyebrow">Who it’s for</p>
-          <h2 class="home-section__title" id="who-title">Built for the way property is let</h2>
-          <div class="home-audiences">
-            ${AUDIENCES.map(([ic, title, text]) => html`
-              <article class="home-audience">
-                <span class="home-feature__icon">${icon(ic, 20)}</span>
-                <h3>${title}</h3>
-                <p>${text}</p>
-              </article>`)}
+        <section class="home-section home-section--tint" id="home-pricing" aria-labelledby="pricing-title">
+          <div class="home-wrap">
+            <header class="home-head">
+              <p class="home-eyebrow">Pricing</p>
+              <h2 class="home-title" id="pricing-title">Plans for every size of portfolio</h2>
+            </header>
+            <div class="home-grid home-grid--3 home-plans">
+              ${PLANS.map((p) => html`
+                <article class="home-plan ${p.featured ? 'home-plan--featured' : ''}">
+                  ${p.featured ? html`<span class="home-plan__tag">Most popular</span>` : ''}
+                  <h3 class="home-plan__name">${p.name}</h3>
+                  <p class="home-plan__for">${p.for}</p>
+                  <p class="home-plan__price">${p.price ? html`<strong>${p.price}</strong> <span>${p.per}</span>` : html`<strong>Price on request</strong>`}</p>
+                  <ul>${p.features.map((f) => html`<li>${icon('check', 15)} ${f}</li>`)}</ul>
+                  <button class="btn ${p.featured ? 'btn--primary' : 'btn--secondary'}" type="button" data-choose="request">Get started</button>
+                </article>`)}
+            </div>
           </div>
         </section>
 
-        <section class="home-section" id="home-pricing" aria-labelledby="pricing-title">
-          <p class="home-eyebrow">Pricing</p>
-          <h2 class="home-section__title" id="pricing-title">Plans for every size of portfolio</h2>
-          <div class="home-plans">
-            ${PLANS.map((p) => html`
-              <article class="home-plan ${p.featured ? 'home-plan--featured' : ''}">
-                <h3 class="home-plan__name">${p.name}</h3>
-                <p class="home-plan__for">${p.for}</p>
-                <p class="home-plan__price">${p.price ? html`<strong>${p.price}</strong> <span>${p.per}</span>` : html`<strong>Price on request</strong>`}</p>
-                <ul>${p.features.map((f) => html`<li>${icon('check', 15)} ${f}</li>`)}</ul>
-                <button class="btn ${p.featured ? 'btn--primary' : 'btn--secondary'}" type="button" data-choose="request">Request access</button>
-              </article>`)}
+        <section class="home-section" id="home-faq" aria-labelledby="faq-title">
+          <div class="home-wrap home-faq-wrap">
+            <header class="home-head">
+              <p class="home-eyebrow">FAQ</p>
+              <h2 class="home-title" id="faq-title">Questions, answered</h2>
+            </header>
+            <div class="home-faq">
+              ${FAQ.map(([q, a]) => html`
+                <details class="home-faq__item">
+                  <summary>${q}<span aria-hidden="true">${icon('plus', 18)}</span></summary>
+                  <p>${a}</p>
+                </details>`)}
+            </div>
           </div>
         </section>
 
-        <section class="home-section home-about" id="home-about" aria-labelledby="about-title">
-          <div>
-            <p class="home-eyebrow">About</p>
-            <h2 class="home-section__title" id="about-title">About FIE</h2>
-            <p>FIE is property management software for companies and landlords who let homes, rooms, beds and shops. Each company gets its own private workspace; the FIE team reviews every request to join before it is opened.</p>
-          </div>
-          <div class="home-contact">
-            <h3>Get in touch</h3>
-            ${CONTACT.company ? html`<p class="home-contact__company">${CONTACT.company}</p>` : ''}
-            ${contacts.length ? html`<ul>${contacts}</ul>` : html`<p>Request access with your company’s details and the FIE team will contact you.</p>`}
-            <button class="btn btn--primary" type="button" data-choose="request">Request access</button>
+        <section class="home-section">
+          <div class="home-wrap">
+            <div class="home-cta">
+              <div>
+                <h2>Ready to run your properties from one place?</h2>
+                <p>${contacts.length ? 'Get started, or get in touch:' : 'Request access with your company’s details and the FIE team will get back to you.'}</p>
+                ${contacts.length ? html`<ul class="home-cta__contact">${contacts}</ul>` : ''}
+              </div>
+              <div class="home-cta__actions">
+                ${signedIn
+                  ? html`<button class="btn btn--light btn--lg" type="button" data-choose="signin">Open dashboard</button>`
+                  : html`<button class="btn btn--light btn--lg" type="button" data-choose="request">Get started</button>
+                    <button class="btn btn--glass btn--lg" type="button" data-choose="signin">Log in</button>`}
+              </div>
+            </div>
           </div>
         </section>
       </main>
 
       <footer class="home-foot">
-        <span class="home-foot__brand">${brandLogo({ label: '' })}</span>
-        <span>© ${year} FIE · Property Management</span>
-        <button class="signin__link" type="button" data-choose="signin">Sign in</button>
+        <div class="home-wrap home-foot__inner">
+          <span class="home-foot__brand">${brandLogo({ label: '' })}</span>
+          <span>© ${new Date().getFullYear()} FIE${CONTACT.company ? ` · ${CONTACT.company}` : ''} · Property Management</span>
+          <button class="home-nav__link" type="button" data-choose="signin">${enter}</button>
+        </div>
       </footer>`);
     document.body.append(root);
     requestAnimationFrame(() => root.classList.add('is-in'));
 
-    const sections = { top: root, features: '#home-features', who: '#home-who', pricing: '#home-pricing', about: '#home-about' };
+    // Sections fade up as they scroll into view.
+    const reveal = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+      entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('is-seen'); reveal.unobserve(e.target); } });
+    }, { root, threshold: 0.12 }) : null;
+    root.querySelectorAll('.home-head, .home-card, .home-step, .home-feature, .home-plan, .home-shot, .home-faq, .home-cta').forEach((el) => {
+      if (reveal) { el.classList.add('home-reveal'); reveal.observe(el); }
+    });
+
+    const sections = { benefits: '#home-benefits', how: '#home-how', features: '#home-features', pricing: '#home-pricing', faq: '#home-faq' };
     root.addEventListener('click', (event) => {
       const scroll = event.target.closest('[data-scroll]');
       if (scroll) {
@@ -205,8 +300,10 @@ export function showHome() {
         else root.querySelector(sections[id])?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
       }
+      const theme = event.target.closest('[data-theme-toggle]');
+      if (theme) { toggleTheme(); mount(theme, themeIcon()); return; }
       const choose = event.target.closest('[data-choose]');
-      if (choose) { close(); resolve(choose.dataset.choose); }
+      if (choose) { reveal?.disconnect(); close(); resolve(choose.dataset.choose); }
     });
     root.addEventListener('scroll', () => root.classList.toggle('is-scrolled', root.scrollTop > 8), { passive: true });
   });
@@ -217,7 +314,8 @@ function close() {
   const el = root;
   root = null;
   el.classList.add('is-leaving');
+  // The splash shows again underneath (css/home.css) while the app loads.
   document.documentElement.removeAttribute('data-home');
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  setTimeout(() => el.remove(), reduce ? 0 : 400);
+  setTimeout(() => el.remove(), reduce ? 0 : 500);
 }

@@ -21,7 +21,7 @@ import { brandLogo } from './brand.js';
 
 const AUTH_KEY = 'fie.demo-auth';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const shownAt = performance.now();
+let shownAt = performance.now();
 
 export function currentDemoAuth() {
   try { return JSON.parse(localStorage.getItem(AUTH_KEY) || sessionStorage.getItem(AUTH_KEY) || 'null'); } catch { return null; }
@@ -40,12 +40,13 @@ function remember(email, persist) {
   try { (persist ? localStorage : sessionStorage).setItem(AUTH_KEY, value); } catch { /* private mode: session-only */ }
 }
 
+/** The splash shows again (after the website) for its usual minimum time. */
+export function restartSplash() { shownAt = performance.now() - 400; }
+
 /** Fade the splash out, keeping it up for a short minimum so it doesn't flash. */
 export function hideSplash({ min = 1150 } = {}) {
   const el = document.getElementById('splash');
   if (!el) return Promise.resolve();
-  // Opening on the home page (js/home-gate.js), the splash never showed: no wait, no fade.
-  if (document.documentElement.hasAttribute('data-home')) { el.remove(); return Promise.resolve(); }
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const wait = Math.max(0, min - (performance.now() - shownAt));
   return new Promise((resolve) => {

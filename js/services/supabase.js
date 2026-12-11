@@ -60,6 +60,8 @@ function store(next) {
 
 export const onAuthChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 export const currentUser = () => session?.user || null;
+/** Whether a session is saved on this device (it may still need refreshing). */
+export const hasStoredSession = () => Boolean(readStored());
 
 function fromTokenResponse(body) {
   return {

@@ -410,8 +410,8 @@ const reloadApp = async (url) => {
 };
 // A new visitor (nobody has signed in on this device) first sees the home page.
 const throughHome = async () => {
-  await until(`!window.__stale && document.querySelector('.home .home-nav [data-choose=signin]')`, 'home page', 15000);
-  await click('.home-nav [data-choose=signin]');
+  await until(`!window.__stale && (document.querySelector('.home:not(.is-leaving) .home-nav [data-choose=signin]') || document.querySelector('.signin form'))`, 'website or sign-in', 15000);
+  await click('.home:not(.is-leaving) .home-nav [data-choose=signin]');
 };
 const results = [];
 const check = (name, ok, detail = '') => { results.push(ok); console.log(`${ok ? 'pass' : 'FAIL'}  ${name}${!ok && detail ? `  (${detail})` : ''}`); };
@@ -421,25 +421,27 @@ const step = async (name, fn) => { try { await fn(); } catch (e) { check(name, f
 await viewport(1440, 960);
 await send('Page.navigate', { url: BASE });
 
-await step('home page for new visitors', async () => {
-  await until(`document.querySelector('.home.is-in')`, 'home page');
-  check('a new visitor sees the home page, not the splash or the app', await ev(`!document.getElementById('splash') && !document.querySelector('#view h1') && !document.querySelector('.signin')`));
-  const sections = await ev(`['#home-features', '#home-who', '#home-pricing', '#home-about'].every((s) => document.querySelector(s))`);
-  check('it has features, who it’s for, pricing and about sections', sections);
-  await sleep(600);
-  const imgs = await ev(`Promise.all([...document.querySelectorAll('.home img')].map((i) => i.decode().then(() => i.naturalWidth > 0, () => false)))`);
-  check('its pictures load', imgs.length === 3 && imgs.every(Boolean), JSON.stringify(imgs));
-  check('its pictures are of the fictional demo company only', await ev(`[...document.querySelectorAll('.home img')].every((i) => i.getAttribute('src').startsWith('assets/images/home/'))`) && !/G29/.test(await text('.home')));
+await step('the FIE website at the main address', async () => {
+  await until(`document.querySelector('.home.is-in')`, 'website');
+  check('the main address opens on the FIE website, not the splash, sign-in or the app', await ev(`getComputedStyle(document.getElementById('splash')).display === 'none' && !document.querySelector('#view h1') && !document.querySelector('.signin')`));
+  check('signed out, it offers Log in and Get started', /Log in/.test(await text('.home-nav')) && /Get started/.test(await text('.home-nav')));
+  const sections = await ev(`['#home-benefits', '#home-how', '#home-features', '#home-pricing', '#home-faq'].every((s) => document.querySelector(s))`);
+  check('it has benefits, how it works, features, pricing and FAQ sections', sections);
+  check('how it works has four numbered steps', await ev(`document.querySelectorAll('.home-step').length === 4`));
+  const imgs = await ev(`Promise.all([...document.querySelectorAll('.home img')].map((i) => fetch(i.src).then((r) => r.ok && /image/.test(r.headers.get('content-type')), () => false)))`);
+  check('its picture loads, of the fictional demo company only', imgs.length === 1 && imgs.every(Boolean) && !/G29/.test(await text('.home')), JSON.stringify(imgs));
   check('plans without a price say “Price on request”', (await text('#home-pricing')).match(/Price on request/g)?.length === 3);
-  check('the home page fits the screen', !(await overflow()));
-  await shot('00-home-desktop');
+  check('the FAQ says plainly that FIE does not collect rent online', /does not take payments/.test(await ev(`document.querySelector('#home-faq').textContent`)));
+  await click('.home-faq__item summary');
+  check('FAQ answers open', await ev(`document.querySelector('.home-faq__item').open`));
+  check('the website fits the screen', !(await overflow()));
+  await shot('00-website-desktop');
   await click('#home-pricing [data-choose=request]');
-  await until(`document.querySelector('.signin [name=companyName]')`, 'request form from the home page');
-  check('“Request access” on the home page opens the request form', await ev(`!document.querySelector('.home:not(.is-leaving)')`));
+  await until(`document.querySelector('.signin [name=companyName]')`, 'request form from the website');
+  check('“Get started” opens the request form', await ev(`!document.querySelector('.home:not(.is-leaving)')`));
   await click('[data-back]');
   await until(`document.querySelector('.signin form [name=company]')`, 'sign-in after the request form');
   check('going back from the request form lands on sign-in', true);
-  check('sign-in links back to the home page', await ev(`document.querySelector('.signin__foot a')?.getAttribute('href') === '/?home'`));
 });
 
 await step('sign-in screen', async () => {
@@ -794,14 +796,14 @@ await step('pilot admin', async () => {
   await shot('07-administration');
   // Back to the CEO for the steps below.
   await ev(`window.__stale = true`);
-  await send('Page.navigate', { url: BASE });
+  await send('Page.navigate', { url: BASE + '#/' });
   await until(`!window.__stale && location.pathname === '/admin' && document.querySelector('.console__bar')`, 'developer sent to /admin', 20000);
   check('the developer account opening the main address is taken to /admin', true);
   await ev(`window.__stale = true`);
   await click('[data-console=signout]');
   await until(`!window.__stale && document.querySelector('.signin form [name=password]')`, 'sign-in after console sign-out', 15000);
   await ev(`window.__stale = true`);
-  await send('Page.navigate', { url: BASE });
+  await send('Page.navigate', { url: BASE + '#/' });
   await until(`!window.__stale && document.querySelector('.signin form')`, 'main sign-in', 15000);
   if (await ev(`!document.querySelector('.signin form [name=password]')`)) await click('[data-email]');
   await until(`document.querySelector('.signin form [name=password]')`, 'email form');
@@ -824,8 +826,20 @@ await step('phone widths', async () => {
   await shot('09-feedback-phone');
 });
 
-await step('sign out', async () => {
+await step('signed in, the main address still shows the website', async () => {
+  await viewport(1440, 960);
+  await ev(`window.__stale = true`);
   await send('Page.navigate', { url: BASE });
+  await until(`!window.__stale && document.querySelector('.home.is-in')`, 'website when signed in', 15000);
+  check('signed in, the website offers “Open dashboard” instead of Log in', /Open dashboard/.test(await text('.home-nav')) && !/Get started/.test(await text('.home-nav')));
+  await click('.home-nav [data-choose=signin]');
+  await until(`window.__fieBooted && document.querySelector('#view h1') && !document.querySelector('.home')`, 'dashboard from the website', 20000);
+  check('“Open dashboard” opens the company’s dashboard', true);
+  await viewport(390, 844, true);
+});
+
+await step('sign out', async () => {
+  await send('Page.navigate', { url: BASE + '#/' });
   await until(`document.querySelector('#view h1')`, 'app');
   await menuItem('signout');
   await until(`document.querySelector('.signin form [name=password]')`, 'sign-in after sign-out', 15000);
