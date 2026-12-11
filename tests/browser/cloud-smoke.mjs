@@ -423,7 +423,7 @@ await send('Page.navigate', { url: BASE });
 
 await step('the FIE website at the main address', async () => {
   await until(`document.querySelector('.home.is-in')`, 'website');
-  check('the main address opens on the FIE website, not the splash, sign-in or the app', await ev(`getComputedStyle(document.getElementById('splash')).display === 'none' && !document.querySelector('#view h1') && !document.querySelector('.signin')`));
+  check('the main address opens on the FIE website, not the splash (a plain cover underneath), sign-in or the app', await ev(`(() => { const sp = document.getElementById('splash'); return !sp || getComputedStyle(sp.querySelector('.splash__inner')).display === 'none'; })() && !document.querySelector('#view h1') && !document.querySelector('.signin')`));
   check('signed out, it offers Log in and Get started', /Log in/.test(await text('.home-nav')) && /Get started/.test(await text('.home-nav')));
   const sections = await ev(`['#home-benefits', '#home-how', '#home-features', '#home-pricing', '#home-faq'].every((s) => document.querySelector(s))`);
   check('it has benefits, how it works, features, pricing and FAQ sections', sections);
