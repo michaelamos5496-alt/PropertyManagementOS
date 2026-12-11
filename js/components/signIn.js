@@ -48,12 +48,12 @@ export function hideSplash({ min = 1150 } = {}) {
   const wait = Math.max(0, min - (performance.now() - shownAt));
   return new Promise((resolve) => {
     setTimeout(() => {
-      // The splash closes in on the logo while the app arrives behind it
+      // The splash fades away while the app fades in behind it
       // (css/motion.css: .splash.is-leaving and html.is-revealing).
       const root = document.documentElement;
       if (!reduce) root.classList.add('is-revealing');
       el.classList.add('is-leaving');
-      setTimeout(() => { el.remove(); resolve(); }, reduce ? 0 : 760);
+      setTimeout(() => { el.remove(); resolve(); }, reduce ? 0 : 950);
       setTimeout(() => root.classList.remove('is-revealing'), reduce ? 0 : 1800);
     }, reduce ? 0 : wait);
   });
