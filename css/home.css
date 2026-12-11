@@ -207,6 +207,8 @@ html[data-home] .splash { display: none; }
 .home-foot { border-top: 1px solid var(--home-line); }
 .home-foot__inner { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding-top: 28px; padding-bottom: 36px; color: var(--home-muted); font-size: 14px; }
 .home-foot__brand { height: 28px; }
+.home-foot__maker { color: var(--home-ink); font-weight: 600; text-decoration: none; }
+.home-foot__maker:hover { color: var(--home-primary); text-decoration: underline; }
 .home-foot__brand .fie-logo { height: 100%; }
 .home-foot .home-nav__link { margin-left: auto; }
 

@@ -281,7 +281,7 @@ export function showHome({ signedIn = false } = {}) {
       <footer class="home-foot">
         <div class="home-wrap home-foot__inner">
           <span class="home-foot__brand">${brandLogo({ label: '' })}</span>
-          <span>© ${new Date().getFullYear()} FIE${CONTACT.company ? ` · ${CONTACT.company}` : ''} · Property Management</span>
+          <span>© ${new Date().getFullYear()} FIE${CONTACT.company ? ` · ${CONTACT.company}` : ''} · Property Management · A product of <a class="home-foot__maker" href="https://theimagedept.vercel.app" target="_blank" rel="noopener">TheImageDept</a></span>
           <button class="home-nav__link" type="button" data-choose="signin">${enter}</button>
         </div>
       </footer>`);

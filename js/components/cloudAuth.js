@@ -50,7 +50,7 @@ function shell(card) {
     </section>
     <section class="signin__panel">
       ${card}
-      <p class="signin__foot">© ${new Date().getFullYear()} FIE${ENV_LABEL[environment.name] ? ` · ${ENV_LABEL[environment.name]}` : ''} · <a class="signin__link" href="/">About FIE</a></p>
+      <p class="signin__foot">© ${new Date().getFullYear()} FIE${ENV_LABEL[environment.name] ? ` · ${ENV_LABEL[environment.name]}` : ''} · <a class="signin__link" href="/">About FIE</a> · A product of <a class="signin__link" href="https://theimagedept.vercel.app" target="_blank" rel="noopener">TheImageDept</a></p>
     </section>`);
   return root;
 }
