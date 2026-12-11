@@ -430,7 +430,7 @@ await step('the FIE website at the main address', async () => {
   check('how it works has four numbered steps', await ev(`document.querySelectorAll('.home-step').length === 4`));
   const imgs = await ev(`Promise.all([...document.querySelectorAll('.home img')].map((i) => fetch(i.src).then((r) => r.ok && /image/.test(r.headers.get('content-type')), () => false)))`);
   check('its picture loads, of the fictional demo company only', imgs.length === 1 && imgs.every(Boolean) && !/G29/.test(await text('.home')), JSON.stringify(imgs));
-  check('plans without a price say “Price on request”', (await text('#home-pricing')).match(/Price on request/g)?.length === 3);
+  check('the price list shows both packages, one-time prices in cedis and dollars', await (async () => { const t = await text('#home-pricing'); return /GH₵ 10,000\.00/.test(t) && /\$1,000\.00/.test(t) && /GH₵ 30,000\.00/.test(t) && /\$3,000\.00/.test(t) && !/Price on request/.test(t); })());
   check('the FAQ says plainly that FIE does not collect rent online', /does not take payments/.test(await ev(`document.querySelector('#home-faq').textContent`)));
   await click('.home-faq__item summary');
   check('FAQ answers open', await ev(`document.querySelector('.home-faq__item').open`));

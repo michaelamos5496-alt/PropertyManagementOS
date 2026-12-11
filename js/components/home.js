@@ -9,8 +9,8 @@
  * Pictures (assets/images/home/) and the drawn cards in the hero use the
  * fictional demonstration company (Sankofa Homes), never a real client.
  *
- * PLANS and CONTACT below are placeholders until the real details are
- * supplied: a plan without a price says "Price on request", and the contact
+ * PLANS hold the price list. CONTACT below is a placeholder until the real
+ * details are supplied: the contact
  * section only lists the details that are filled in.
  */
 
@@ -21,11 +21,18 @@ import { currentTheme, toggleTheme } from '../utils/theme.js';
 
 /* ---- To be supplied ------------------------------------------------- */
 
-/** Plans as tiers, lowest first; each tier includes everything in the one before (includes). price: e.g. 'GHS 500' with per: 'per month'; leave price '' for "Price on request". */
+/** Plans as tiers, lowest first; each tier includes everything in the one before (includes). */
 const PLANS = [
-  { name: 'Starter', for: 'Landlords with a few properties', price: '', per: '', features: ['Properties, units and rooms', 'Tenants, leases and rent schedules', 'Payments and receipts', 'Arrears and follow-ups'] },
-  { name: 'Business', for: 'Property companies with a team', price: '', per: '', featured: true, includes: 'Starter', features: ['Team members with roles and PIN sign-in', 'Buildings floor by floor, beds as units', 'Deposits, expenses and reports'] },
-  { name: 'Portfolio', for: 'Large portfolios, hostels and estates', price: '', per: '', includes: 'Business', features: ['Many buildings and sites', 'Large teams across properties', 'Full activity history'] },
+  {
+    name: 'Standard Package', for: 'For landlords and small to medium property businesses that need little support',
+    price: 'GH₵ 10,000.00', alt: '$1,000.00', per: 'one time',
+    features: ['5-year licence', 'Unlimited users', 'Rent tracking and reports', 'Receipt generation', 'Technical support', 'Data storage', 'Backend maintenance', 'Cloud synchronisation', 'Online or in-person assisted setup'],
+  },
+  {
+    name: 'Enterprise Package', for: 'For large property companies with multiple users and branches',
+    price: 'GH₵ 30,000.00', alt: '$3,000.00', per: 'one time', featured: true, includes: 'Standard',
+    features: ['10 branches'],
+  },
 ];
 
 /** Leave a value '' and it is not shown. */
@@ -224,17 +231,16 @@ export function showHome({ signedIn = false } = {}) {
               <p class="home-eyebrow">Pricing</p>
               <h2 class="home-title" id="pricing-title">Plans for every size of portfolio</h2>
             </header>
-            <div class="home-grid home-grid--3 home-plans">
+            <div class="home-grid home-grid--2 home-plans">
               ${PLANS.map((p, i) => html`
                 <article class="home-plan ${p.featured ? 'home-plan--featured' : ''}" style="--tier:${i + 1}">
-                  ${p.featured ? html`<span class="home-plan__tag">Most popular</span>` : ''}
                   <p class="home-plan__tier">
                     <span class="home-plan__bars" aria-hidden="true">${PLANS.map((_, j) => html`<i class="${j <= i ? 'is-on' : ''}"></i>`)}</span>
                     Tier ${i + 1}
                   </p>
                   <h3 class="home-plan__name">${p.name}</h3>
                   <p class="home-plan__for">${p.for}</p>
-                  <p class="home-plan__price">${p.price ? html`<strong>${p.price}</strong> <span>${p.per}</span>` : html`<strong>Price on request</strong>`}</p>
+                  <p class="home-plan__price"><strong>${p.price}</strong>${p.alt ? html` <span class="home-plan__alt">/ ${p.alt}</span>` : ''}<span class="home-plan__per">${p.per}</span></p>
                   ${p.includes ? html`<p class="home-plan__includes">Everything in ${p.includes}, plus:</p>` : html`<p class="home-plan__includes">Includes:</p>`}
                   <ul>${p.features.map((f) => html`<li>${icon('check', 15)} ${f}</li>`)}</ul>
                   <button class="hbtn ${p.featured ? 'hbtn--primary' : 'hbtn--outline'}" type="button" data-choose="request">Get started</button>

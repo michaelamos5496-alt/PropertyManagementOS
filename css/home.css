@@ -144,6 +144,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-grid { display: grid; gap: 24px; }
 .home-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .home-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.home-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 920px; margin: 0 auto; }
 .home-card { padding: 30px; border: 1px solid var(--home-line); border-radius: 16px; background: var(--home-bg); transition: transform .2s, box-shadow .2s; }
 .home-card:hover { transform: translateY(-3px); box-shadow: 0 24px 48px -28px rgba(15, 35, 25, 0.3); }
 .home-card p, .home-feature p { margin: 0; color: var(--home-muted); font-size: 17px; line-height: 1.65; }
@@ -182,6 +183,9 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-plan__price { margin: 22px 0 24px; }
 .home-plan__price strong { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; }
 .home-plan__price span { color: var(--home-muted); font-size: 15px; }
+.home-plan__price strong, .home-plan__price .home-plan__alt { white-space: nowrap; }
+.home-plan__price .home-plan__alt { color: var(--home-ink); font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.home-plan__price .home-plan__per { display: block; margin-top: 6px; }
 .home-plan ul { display: grid; gap: 12px; margin: 0 0 28px; padding: 0; list-style: none; font-size: 15px; }
 .home-plan li { display: flex; gap: 10px; align-items: flex-start; }
 .home-plan li svg { flex: none; margin-top: 4px; color: var(--home-primary); }
@@ -251,7 +255,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
   .home-art__receipt { width: 78%; }
   .home-section { padding: 72px 0; }
   .home-head { margin-bottom: 40px; }
-  .home-grid--4, .home-grid--3, .home-steps { grid-template-columns: minmax(0, 1fr); }
+  .home-grid--4, .home-grid--3, .home-grid--2, .home-steps { grid-template-columns: minmax(0, 1fr); }
   .home-step::before { display: none; }
   .home-cta { padding: 32px 24px; }
 }
