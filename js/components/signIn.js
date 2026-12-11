@@ -17,6 +17,7 @@
 import { html, mount } from '../utils/dom.js';
 import { icon } from './icons.js';
 import { avatar } from './ui.js';
+import { brandLogo } from './brand.js';
 
 const AUTH_KEY = 'fie.demo-auth';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -76,7 +77,7 @@ export function showSignIn(user, { check = () => user, accounts = [] } = {}) {
 
   mount(root, html`
     <section class="signin__art" aria-hidden="true">
-      <div class="signin__brand"><span class="signin__mark">${icon('logo', 26, { strokeWidth: 1.8 })}</span><span>FIE</span></div>
+      <div class="signin__brand">${brandLogo({ className: 'fie-logo--on-dark' })}</div>
       <div class="signin__pitch">
         <h1 class="signin__headline">Every property, tenant and payment, in one calm place.</h1>
         <p>Portfolios, leases, rent, deposits, arrears and maintenance for property companies and landlords.</p>
@@ -84,7 +85,7 @@ export function showSignIn(user, { check = () => user, accounts = [] } = {}) {
     </section>
     <section class="signin__panel">
       <form class="signin__card" novalidate>
-        <div class="signin__brand signin__brand--small"><span class="signin__mark">${icon('logo', 22, { strokeWidth: 1.8 })}</span><span>FIE</span></div>
+        <div class="signin__brand signin__brand--small">${brandLogo()}</div>
         <h2 class="signin__title">Sign in</h2>
         <p class="signin__lede">Welcome back. Sign in to your workspace.</p>
 

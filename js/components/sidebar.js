@@ -7,6 +7,7 @@ import { store } from '../utils/store.js';
 import { navFor } from '../navigation.js';
 import { can, isCloud } from '../services/repository.js';
 import { icon } from './icons.js';
+import { brandMark, brandWord } from './brand.js';
 
 export function createSidebar(el, { onToggle, onFeedback, isDemoCompany = () => false } = {}) {
   let counts = {};
@@ -25,8 +26,8 @@ export function createSidebar(el, { onToggle, onFeedback, isDemoCompany = () => 
     queueMicrotask(() => { if (refocus) el.querySelector('[data-action="toggle-sidebar"]')?.focus(); });
     mount(el, html`
       <div class="sidebar__brand">
-        <span class="brand-mark">${icon('logo', 19, { strokeWidth: 1.8 })}</span>
-        <span class="brand-name" data-collapsible>FIE</span>
+        <span class="brand-mark">${brandMark()}</span>
+        <span class="brand-name" data-collapsible>${brandWord({ label: 'FIE' })}</span>
       </div>
 
       <nav class="sidebar__nav" aria-label="Main navigation">

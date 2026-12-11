@@ -25,6 +25,7 @@ import { icon } from './icons.js';
 import * as sb from '../services/supabase.js';
 import { environment } from '../services/environment.js';
 import { publicAccess } from '../services/cloudWorkspace.js';
+import { brandLogo } from './brand.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 let root = null;
@@ -41,7 +42,7 @@ function shell(card) {
   }
   mount(root, html`
     <section class="signin__art" aria-hidden="true">
-      <div class="signin__brand"><span class="signin__mark">${icon('logo', 26, { strokeWidth: 1.8 })}</span><span>FIE</span></div>
+      <div class="signin__brand">${brandLogo({ className: 'fie-logo--on-dark' })}</div>
       <div class="signin__pitch">
         <h1 class="signin__headline">Every property, tenant and payment, in one calm place.</h1>
         <p>Portfolios, leases, rent, deposits, arrears and maintenance for property companies and landlords.</p>
@@ -64,7 +65,7 @@ function close() {
   setTimeout(() => el.remove(), reduce ? 0 : 380);
 }
 
-const brandSmall = () => html`<div class="signin__brand signin__brand--small"><span class="signin__mark">${icon('logo', 22, { strokeWidth: 1.8 })}</span><span>FIE</span></div>`;
+const brandSmall = () => html`<div class="signin__brand signin__brand--small">${brandLogo()}</div>`;
 
 /** Wire a form: error display, busy state, and submit → handler. */
 function wire(form, onSubmit) {

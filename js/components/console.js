@@ -11,6 +11,7 @@
 import { html, mount } from '../utils/dom.js';
 import { icon } from './icons.js';
 import { currentTheme, toggleTheme } from '../utils/theme.js';
+import { brandMark } from './brand.js';
 
 export async function openConsole({ email, onSignOut }) {
   document.documentElement.dataset.console = '';
@@ -20,7 +21,7 @@ export async function openConsole({ email, onSignOut }) {
   root.innerHTML = String(html`
     <header class="console__bar">
       <div class="console__brand">
-        <span class="console__mark" aria-hidden="true">${icon('logo', 20)}</span>
+        <span class="console__mark">${brandMark({ className: 'fie-logo--on-dark' })}</span>
         <span class="console__name">FIE Console</span>
         <span class="console__tag">Developer</span>
       </div>
