@@ -67,7 +67,10 @@ export function enrich(record) {
 export function describeUnit(unit) {
   const type = UNIT_TYPES[unit.type] || { label: unit.type, category: 'residential' };
   const frequency = RENT_FREQUENCIES[unit.rentFrequency] || RENT_FREQUENCIES.monthly;
+  // A bed: its room's beds and what the room brings in (rent per bed × beds).
+  const roomBeds = unit.room ? db.units.filter((u) => u.propertyId === unit.propertyId && u.room === unit.room && isLive(u)) : null;
   return {
+    ...(roomBeds ? { roomBeds: roomBeds.length, roomRent: roomBeds.reduce((sum, u) => sum + (Number(u.rent) || 0), 0), roomRentEven: roomBeds.every((u) => Number(u.rent) === Number(unit.rent)) } : {}),
     ...unit,
     ...placementOf(unit),
     typeLabel: type.label,

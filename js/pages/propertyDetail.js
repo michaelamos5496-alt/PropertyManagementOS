@@ -273,7 +273,7 @@ function unitTile(p, u) {
     <a class="unit-tile unit-tile--${u.status}" href="${unitHref(p, u)}" aria-label="Unit ${u.label}, ${u.typeLabel}, ${UNIT_STATUS[u.status].label}${u.tenantName ? `, ${u.tenantName}` : ''}">
       <span class="unit-tile__label">${u.label}</span>
       <span class="unit-tile__meta">${u.tenantName || UNIT_STATUS[u.status].label}</span>
-      <span class="unit-tile__meta num">${money(u.rent, { whole: true })}${u.rentFrequency !== 'monthly' ? ` / ${u.rentPer}` : ''}</span>
+      <span class="unit-tile__meta num">${money(u.rent, { whole: true })}${u.room ? ' / bed' : u.rentFrequency !== 'monthly' ? ` / ${u.rentPer}` : ''}</span>
     </a>`;
 }
 
@@ -428,6 +428,7 @@ function variantCard(p, v) {
           ${editable ? menuButton('data-variant-menu', v.id, `Actions for ${v.name}`) : ''}
         </div>
         <p class="variant-card__price ${v.priced ? 'num' : 'subtle'}">${variantPrice(v)}</p>
+        ${v.priced && v.bedSpaces > 1 ? html`<p class="meta num">per bed · ${money(v.rent * v.bedSpaces, { whole: true })}${v.rentMax ? ` – ${money(v.rentMax * v.bedSpaces, { whole: true })}` : ''} a room (${v.bedSpaces} beds)</p>` : ''}
         <div class="variant-card__units">
           ${v.units ? html`
             <div class="row gap-3"><div class="grow">${meter(rate, { label: `${v.name} occupancy` })}</div><span class="num meta">${v.occupied}/${v.units} ${v.bedSpaces > 1 ? 'beds ' : ''}let</span></div>

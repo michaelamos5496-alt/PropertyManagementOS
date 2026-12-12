@@ -253,7 +253,8 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
             ${field({ name: 'rent', label: `Rent (${currency().symbol})`, control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="0" inputmode="decimal">` })}
             ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), PROPERTY_TYPES[property.type]?.defaultRentFrequency || 'monthly')}</select>` })}
           </div>
-          <p class="meta" data-label-preview aria-live="polite"></p>`, { lede: 'Optional. Units are named by continuing the pattern of this building’s units, or from the building code and level, e.g. B-201.' })}
+          <p class="meta" data-label-preview aria-live="polite"></p>
+          <p class="meta" data-floor-total aria-live="polite"></p>`, { lede: 'Optional. Units are named by continuing the pattern of this building’s units, or from the building code and level, e.g. B-201.' })}
         ${demoNotice()}
       </form>`,
     footer: html`
@@ -268,6 +269,21 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
     const syncFloorBeds = () => { $('[data-field="bedSpaces"]', form).style.display = ROOM_TYPES.includes(form.elements.unitType.value) ? '' : 'none'; };
     form.elements.unitType.addEventListener('change', syncFloorBeds);
     syncFloorBeds();
+    // Rooms let by the bed: rent per bed × beds is what each room brings in.
+    const floorTotal = () => {
+      const rooms = Math.floor(Number(form.elements.units.value) || 0);
+      const beds = ROOM_TYPES.includes(form.elements.unitType.value) && !form.elements.variantId.value ? Math.floor(Number(form.elements.bedSpaces.value) || 0) : 0;
+      const rent = Number(form.elements.rent.value) || 0;
+      const per = repo.catalog.perPeriod(RENT_FREQUENCIES[form.elements.rentFrequency.value]?.per || 'month');
+      const label = $('[data-field="rent"] .field__label', form);
+      if (label) label.textContent = `${beds > 1 ? 'Rent per bed' : 'Rent'} (${currency().symbol})`;
+      $('[data-floor-total]', form).textContent = rooms && beds > 1 && rent
+        ? `Each room: ${beds} beds × ${money(rent, { whole: true })} = ${money(rent * beds, { whole: true })} ${per}. The floor: ${rooms * beds} beds, ${money(rent * beds * rooms, { whole: true })} ${per}.`
+        : '';
+    };
+    form.addEventListener('input', floorTotal);
+    form.addEventListener('change', floorTotal);
+    floorTotal();
     form.elements.variantId.addEventListener('change', syncVariant);
     syncVariant();
     bindLabelPreview(form, property, () => ({
@@ -478,8 +494,13 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
     if (form.elements.bedSpaces && form.elements.bedSpaces.closest('[data-field]').style.display === 'none') { note.textContent = ''; return; }
     const beds = Math.floor(Number(form.elements.bedSpaces?.value) || 0);
     const label = form.elements.label.value.trim() || 'the room';
-    if (editing && beds > 1) { note.textContent = `Splits ${label} into ${beds} beds: ${label}-A to ${label}-${'ABCDEFGHJKLMNPQRSTUV'[Math.min(beds, 20) - 1]}, each let on its own lease.`; return; }
-    note.textContent = beds > 1 ? `Creates ${beds} beds: ${label}-A to ${label}-${'ABCDEFGHJKLMNPQRSTUV'[Math.min(beds, 20) - 1]}, each let on its own lease.` : '';
+    const rentLabel = $('[data-field="rent"] .field__label', form);
+    if (rentLabel) rentLabel.textContent = `${beds > 1 ? 'Rent per bed' : 'Rent amount'} (${currency().symbol})`;
+    const rent = Number(form.elements.rent.value) || 0;
+    const per = RENT_FREQUENCIES[form.elements.rentFrequency.value]?.per || 'month';
+    const total = beds > 1 && rent ? ` The room brings in ${beds} × ${money(rent, { whole: true })} = ${money(rent * beds, { whole: true })} ${repo.catalog.perPeriod(per)}.` : '';
+    if (editing && beds > 1) { note.textContent = `Splits ${label} into ${beds} beds: ${label}-A to ${label}-${'ABCDEFGHJKLMNPQRSTUV'[Math.min(beds, 20) - 1]}, each let on its own lease.${total}`; return; }
+    note.textContent = beds > 1 ? `Creates ${beds} beds: ${label}-A to ${label}-${'ABCDEFGHJKLMNPQRSTUV'[Math.min(beds, 20) - 1]}, each let on its own lease.${total}` : '';
   };
   form.addEventListener('input', bedsNote);
   form.addEventListener('change', bedsNote);
@@ -663,8 +684,12 @@ ${hostel ? '' : html`            ${field({ name: 'bedSpaces', label: 'Beds let s
 
   const priceNote = () => {
     const rent = form.elements.rent.value;
+    const beds = Math.floor(Number(form.elements.bedSpaces?.value) || 0);
+    const max = Number(form.elements.rentMax.value) || null;
+    const per = RENT_FREQUENCIES[form.elements.rentFrequency.value]?.per || 'month';
+    $('[data-field="rent"] .field__label', form).firstChild.textContent = `${beds > 1 ? 'Rent per bed from' : 'Rent from'} (${sym}) `;
     $('[data-price-note]', form).textContent = rent === '' ? 'Shown as “Price on request”. Units created from it start with no rent set.'
-      : `Shown as ${variantPrice({ rent: Number(rent), rentMax: Number(form.elements.rentMax.value) || null, rentFrequency: form.elements.rentFrequency.value })}.`;
+      : `Shown as ${variantPrice({ rent: Number(rent), rentMax: max, rentFrequency: form.elements.rentFrequency.value })}${beds > 1 ? ` per bed. Each room brings in ${beds} × ${money(Number(rent), { whole: true })} = ${money(Number(rent) * beds, { whole: true })}${max ? ` to ${money(max * beds, { whole: true })}` : ''} ${repo.catalog.perPeriod(per)}` : ''}.`;
   };
   form.addEventListener('input', priceNote);
   form.addEventListener('change', priceNote);

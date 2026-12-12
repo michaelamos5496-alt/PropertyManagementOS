@@ -261,7 +261,11 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
       text = `Creates ${count} vacant ${count === 1 ? 'unit' : 'units'} directly under the property${mix ? ` (${mix})` : ''}${bedNote}.`;
     }
     const bedRent = rows.reduce((sum, r) => sum + (Number(r.bedSpaces) > 1 ? (Number(r.count) || 0) * (Number(r.bedSpaces) - 1) * (Number(r.rent) || 0) : 0), 0);
-    if (layout !== 'empty' && potential + bedRent) text += ` Potential rent from ${money((potential + bedRent) / freq.months, { whole: true })} per month${beds ? ' (rent is per bed where beds are let separately)' : ''}.`;
+    if (layout !== 'empty' && potential + bedRent) {
+      text += form.elements.rentFrequency.value === 'academic'
+        ? ` Potential rent from ${money(potential + bedRent, { whole: true })} an academic year${beds ? ' (rent per bed × beds in each room)' : ''}.`
+        : ` Potential rent from ${money((potential + bedRent) / freq.months, { whole: true })} per month${beds ? ' (rent per bed × beds in each room)' : ''}.`;
+    }
     $('[data-summary]', form).textContent = text;
   };
   if (!editing) {
