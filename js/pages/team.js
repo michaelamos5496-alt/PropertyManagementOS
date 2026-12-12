@@ -10,6 +10,7 @@ import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, badge, emptyState, cardHead } from '../components/ui.js';
 import { openMemberForm, openRoleAccessDialog, accessList } from '../components/teamForms.js';
+import { isPublicDemo } from '../services/environment.js';
 
 const GROUP_ORDER = ['leadership', 'administration', 'facilities', 'other'];
 
@@ -70,7 +71,7 @@ export default async function teamPage(ctx) {
     html: html`
       <section class="page-head">
         <div>
-          <p class="page-head__meta">${pluralize(active.length, 'active account')}${repo.isCloud ? '' : ' · G29’s published team, with demonstration roles'}</p>
+          <p class="page-head__meta">${pluralize(active.length, 'active account')}${repo.isCloud || isPublicDemo ? '' : ' · G29’s published team, with demonstration roles'}</p>
           <h1 class="display page-head__title">Team &amp; access</h1>
           <p class="page-head__lede">Mini accounts for the team. Each person’s role decides what they can open and change; their clearance decides which properties they see.</p>
         </div>

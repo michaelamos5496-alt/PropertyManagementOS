@@ -10,6 +10,7 @@ import { icon } from '../components/icons.js';
 import { emptyState, statusBadge, LEASE_STATUS } from '../components/ui.js';
 import { openLeaseForm } from '../components/tenancyForms.js';
 import { config } from '../config.js';
+import { termLabel } from '../services/rentSchedule.js';
 
 const FILTERS = [
   { id: 'current', label: 'Current' },
@@ -61,7 +62,7 @@ export default async function leasesPage(ctx) {
               ${rows.map((l) => html`
                 <tr data-href="#/leases/${l.id}" tabindex="0">
                   <td><a class="table__primary" href="#/leases/${l.id}">${l.tenantName}</a>${l.renewedFromId ? html`<span class="table__sub">Renewal</span>` : ''}</td>
-                  <td><a href="#/properties/${l.propertyId}">${l.propertyName}</a><span class="table__sub">Unit ${l.unitLabel} · ${l.termMonths}-month term</span></td>
+                  <td><a href="#/properties/${l.propertyId}">${l.propertyName}</a><span class="table__sub">Unit ${l.unitLabel} · ${termLabel(l, 'term')}</span></td>
                   <td>${date(l.startDate)}</td>
                   <td>${l.status === 'cancelled' ? html`${date(l.endDate)}<span class="table__sub">never started</span>` : html`${date(l.lastDay)}${l.terminatedOn ? html`<span class="table__sub">agreed ${date(l.endDate)}</span>` : ''}`}</td>
                   <td class="is-num">${timing(l)}</td>

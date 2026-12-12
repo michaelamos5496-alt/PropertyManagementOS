@@ -34,6 +34,7 @@ import { ValidationError } from './errors.js';
 import { ymd, toDay, addDays, addMonths, endOfTerm, isDay, daysBetweenDays } from '../utils/dates.js';
 import { date as fmtDate } from '../utils/format.js';
 import { RENT_FREQUENCIES, TENANT_ID_TYPES, TENANT_TYPES, TERMINATION_REASONS } from '../data/catalog.js';
+import { termLabel } from './rentSchedule.js';
 
 const fail = (message, field) => { throw new ValidationError(message, field); };
 const text = (v, max = 200) => (v == null ? '' : String(v).trim()).slice(0, max);
@@ -489,10 +490,10 @@ export async function createLease(orgId, input) {
   // Signing activates the lease: its full rent schedule and its deposit record.
   const schedule = ensureLeaseSchedule(lease);
   ensureLeaseDeposit(lease);
-  audit({ organisationId: orgId, action: 'lease.signed', entity: 'lease', entityId: lease.id, reference: lease.reference, summary: `${tenant.name} · Unit ${unit.label} · ${lease.termMonths} months from ${lease.startDate}; ${schedule.created.length} rent ${schedule.created.length === 1 ? 'charge' : 'charges'} scheduled` });
+  audit({ organisationId: orgId, action: 'lease.signed', entity: 'lease', entityId: lease.id, reference: lease.reference, summary: `${tenant.name} · Unit ${unit.label} · ${termLabel(lease)} from ${lease.startDate}; ${schedule.created.length} rent ${schedule.created.length === 1 ? 'charge' : 'charges'} scheduled` });
   logActivity({
     organisationId: orgId, propertyId: unit.propertyId, unitId: unit.id, tenantId: tenant.id, leaseId: lease.id, type: 'lease',
-    title: 'New lease signed', detail: `${tenant.name} · Unit ${unit.label} · ${lease.termMonths}-month term from ${fmtDate(lease.startDate)}`,
+    title: 'New lease signed', detail: `${tenant.name} · Unit ${unit.label} · ${termLabel(lease, 'term')} from ${fmtDate(lease.startDate)}`,
   });
   syncTenancies();
   commit({ type: 'lease:created', id: lease.id });
@@ -529,11 +530,11 @@ export async function renewLease(leaseId, input) {
   lease.renewedToId = renewal.id;
   const schedule = ensureLeaseSchedule(renewal);
   carryDepositToRenewal(lease, renewal);
-  audit({ organisationId: lease.organisationId, action: 'lease.renewed', entity: 'lease', entityId: renewal.id, reference: renewal.reference, summary: `Renewal of ${lease.reference} · ${renewal.termMonths} months from ${renewal.startDate}; ${schedule.created.length} rent charges scheduled` });
+  audit({ organisationId: lease.organisationId, action: 'lease.renewed', entity: 'lease', entityId: renewal.id, reference: renewal.reference, summary: `Renewal of ${lease.reference} · ${termLabel(renewal)} from ${renewal.startDate}; ${schedule.created.length} rent charges scheduled` });
   const change = renewal.rent === lease.rent ? 'same rent' : `rent ${lease.rent} → ${renewal.rent}`;
   logActivity({
     organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: unit.id, tenantId: tenant.id, leaseId: renewal.id, type: 'lease',
-    title: 'Lease renewed', detail: `${tenant.name} · Unit ${unit.label} · ${renewal.termMonths} months from ${fmtDate(renewal.startDate)} · ${change}`,
+    title: 'Lease renewed', detail: `${tenant.name} · Unit ${unit.label} · ${termLabel(renewal)} from ${fmtDate(renewal.startDate)} · ${change}`,
   });
   syncTenancies();
   commit({ type: 'lease:renewed', id: renewal.id });

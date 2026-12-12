@@ -66,7 +66,8 @@ const FAQ = [
   ['How do I get started?', 'Request access with your company’s details. Once the FIE team approves it, you get an email to set your password and open your company’s workspace.'],
 ];
 
-const SHOT = { src: 'assets/images/home/overview.jpg', alt: 'The FIE overview: rent collected, occupancy, overdue rent and what needs attention today (demonstration company)' };
+// The laptop shows the dashboard in the website's current theme.
+const SHOT = { light: 'assets/images/home/overview.jpg', dark: 'assets/images/home/overview-dark.jpg', alt: 'The FIE overview: rent collected, occupancy, overdue rent and what needs attention today (demonstration company)' };
 
 /* ---- Drawn product pictures for the tiles (fictional demo data) ------- */
 
@@ -157,6 +158,8 @@ const contactRows = () => [
   CONTACT.location && html`<li>${icon('pin', 16)}<span>${CONTACT.location}</span></li>`,
 ].filter(Boolean);
 
+const shotSrc = () => (currentTheme() === 'dark' ? SHOT.dark : SHOT.light);
+
 const NAV = [['benefits', 'Overview'], ['features', 'Features'], ['how', 'How it works'], ['pricing', 'Pricing'], ['faq', 'FAQ']];
 
 let root = null;
@@ -172,10 +175,10 @@ export function showHome({ signedIn = false } = {}) {
     const enter = signedIn ? 'Open dashboard' : 'Log in';
     const contacts = contactRows();
     const themeIcon = () => icon(currentTheme() === 'dark' ? 'sun' : 'moon', 18);
+    const demo = (tone = '') => html`<a class="pill pill--outline ${tone}" href="/?demo" data-demo>Try the demo</a>`;
     const cta = (tone = '') => signedIn
-      ? html`<button class="pill pill--primary ${tone}" type="button" data-choose="signin">Open dashboard</button>`
-      : html`<button class="pill pill--primary ${tone}" type="button" data-choose="request">Get started</button>
-        <button class="pill pill--outline ${tone}" type="button" data-choose="signin">Log in</button>`;
+      ? html`<button class="pill pill--primary ${tone}" type="button" data-choose="signin">Open dashboard</button>${demo(tone)}`
+      : html`<button class="pill pill--primary ${tone}" type="button" data-choose="request">Get started</button>${demo(tone)}`;
     mount(root, html`
       <header class="home-nav">
         <div class="home-nav__inner">
@@ -185,6 +188,7 @@ export function showHome({ signedIn = false } = {}) {
           </nav>
           <div class="home-nav__actions">
             <button class="home-nav__icon" type="button" data-theme-toggle aria-label="Switch between light and dark">${themeIcon()}</button>
+            <a class="home-nav__link home-nav__demo" href="/?demo" data-demo>Live demo</a>
             <button class="home-nav__link" type="button" data-choose="signin">${enter}</button>
             ${signedIn ? '' : html`<button class="pill pill--primary pill--sm home-nav__cta" type="button" data-choose="request">Get started</button>`}
           </div>
@@ -195,14 +199,15 @@ export function showHome({ signedIn = false } = {}) {
         <section class="home-hero">
           <div class="home-hero__text">
             <p class="home-hero__eyebrow">FIE · Property Management</p>
-            <h1 class="home-hero__title">Every property.<br>Every tenant.<br><span class="home-gradient">One calm place.</span></h1>
+            <h1 class="home-hero__title"><span class="home-line">Every property.</span> <span class="home-line">Every tenant.</span> <span class="home-line"><span class="home-gradient">One calm place.</span></span></h1>
             <p class="home-hero__lede">Buildings, leases, rent, receipts, arrears and repairs, kept up to date for your whole team.</p>
             <div class="home-hero__cta">${cta('pill--lg')}</div>
+            <p class="home-hero__demo">Or <button type="button" data-choose="signin">${signedIn ? 'open your dashboard' : 'log in'}</button>. The demo needs no account and uses a made-up company.</p>
           </div>
           <figure class="home-device">
             <div class="home-device__lid">
               <div class="home-device__screen">
-                <img src="${SHOT.src}" alt="${SHOT.alt}" decoding="async" fetchpriority="high">
+                <img src="${shotSrc()}" alt="${SHOT.alt}" decoding="async" fetchpriority="high" data-shot>
               </div>
             </div>
             <div class="home-device__base" aria-hidden="true"></div>
@@ -300,7 +305,7 @@ export function showHome({ signedIn = false } = {}) {
         <div class="home-wrap">
           <div class="home-foot__top">
             <span class="home-foot__brand">${brandLogo({ label: '' })}</span>
-            <nav aria-label="Sections">${NAV.map(([id, label]) => html`<button type="button" data-scroll="${id}">${label}</button>`)}<button type="button" data-choose="signin">${enter}</button></nav>
+            <nav aria-label="Sections">${NAV.map(([id, label]) => html`<button type="button" data-scroll="${id}">${label}</button>`)}<a href="/?demo" data-demo>Live demo</a><button type="button" data-choose="signin">${enter}</button></nav>
           </div>
           <p class="home-foot__legal">© ${new Date().getFullYear()} FIE${CONTACT.company ? ` · ${CONTACT.company}` : ''} · Property Management · A product of <a class="home-foot__maker" href="https://theimagedept.vercel.app" target="_blank" rel="noopener">TheImageDept</a></p>
         </div>
@@ -311,13 +316,27 @@ export function showHome({ signedIn = false } = {}) {
     const page = root;
     requestAnimationFrame(() => page.classList.add('is-in'));
 
-    // Sections fade up as they scroll into view.
-    const reveal = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
-      entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('is-seen'); reveal.unobserve(e.target); } });
-    }, { root: page, threshold: 0.12 }) : null;
-    page.querySelectorAll('.home-hero__text, .home-device, .tile, .home-head, .home-step, .home-feature, .home-plan, .home-faq, .home-final .home-wrap').forEach((el) => {
-      if (reveal) { el.classList.add('home-reveal'); reveal.observe(el); }
+    // Whatever changes the theme (the toggle, or the device when following
+    // the system), the laptop shows the dashboard in the same theme.
+    const shot = page.querySelector('[data-shot]');
+    const themeWatch = new MutationObserver(() => {
+      if (!page.isConnected) { themeWatch.disconnect(); return; }
+      if (shot && !shot.src.endsWith(shotSrc())) shot.src = shotSrc();
+      const toggle = page.querySelector('[data-theme-toggle]');
+      if (toggle) mount(toggle, themeIcon());
     });
+    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+    // Animation (Motion): hidden by CSS until it plays, shown at once without it.
+    const motionOn = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (motionOn) {
+      page.classList.add('home--motion');
+      waitForMotion().then((Motion) => {
+        if (!page.isConnected) return;
+        if (Motion) animatePage(page, Motion);
+        else page.classList.remove('home--motion');
+      });
+    }
 
     const sections = { benefits: '#home-benefits', how: '#home-how', features: '#home-features', pricing: '#home-pricing', faq: '#home-faq' };
     page.addEventListener('click', (event) => {
@@ -329,12 +348,132 @@ export function showHome({ signedIn = false } = {}) {
         return;
       }
       const theme = event.target.closest('[data-theme-toggle]');
-      if (theme) { toggleTheme(); mount(theme, themeIcon()); return; }
+      if (theme) {
+        toggleTheme();
+        mount(theme, themeIcon());
+        return;
+      }
       const choose = event.target.closest('[data-choose]');
-      if (choose) { reveal?.disconnect(); close(); resolve(choose.dataset.choose); }
+      if (choose) { close(); resolve(choose.dataset.choose); }
     });
     page.addEventListener('scroll', () => page.classList.toggle('is-scrolled', page.scrollTop > 8), { passive: true });
   });
+}
+
+/* ---- Animation (Motion, assets/vendor/motion-15.0.2, MIT) -------------- */
+
+/** Motion, once js/home-gate.js has loaded it (null if it doesn't arrive in time). */
+function waitForMotion(limit = 2500) {
+  return new Promise((resolve) => {
+    const started = performance.now();
+    const tick = () => {
+      if (window.Motion?.animate) resolve(window.Motion);
+      else if (performance.now() - started > limit) resolve(null);
+      else setTimeout(tick, 40);
+    };
+    tick();
+  });
+}
+
+const SPRING = { type: 'spring', stiffness: 120, damping: 22, mass: 1 };
+const EASE = [0.22, 1, 0.36, 1];
+
+function animatePage(page, { animate, scroll, stagger }) {
+  const $$ = (sel, el = page) => [...el.querySelectorAll(sel)];
+  // Play each part once, when it comes into view or has been scrolled past
+  // (a jump with the End key or a far link still shows everything).
+  const pending = [];
+  const once = (target, play, amount = 0.25) => { pending.push({ target, play, amount }); };
+  const check = () => {
+    const h = page.clientHeight;
+    for (let i = pending.length - 1; i >= 0; i -= 1) {
+      const { target, play, amount } = pending[i];
+      const r = target.getBoundingClientRect();
+      if (r.top < h - Math.min(r.height, h) * amount) { pending.splice(i, 1); play(target); }
+    }
+    if (!pending.length) page.removeEventListener('scroll', onScroll);
+  };
+  let queued = false;
+  const onScroll = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; check(); }); } };
+  const rise = (els, { delay = 0, y = 40, gap = 0.08, blur = true } = {}) => els.length && animate(els,
+    { opacity: [0, 1], y: [y, 0], ...(blur ? { filter: ['blur(10px)', 'blur(0px)'] } : {}) },
+    { ...SPRING, delay: stagger(gap, { startDelay: delay }) });
+
+  // Hero: the headline line by line, then the words and buttons.
+  rise($$('.home-hero__eyebrow'), { y: 16 });
+  rise($$('.home-line'), { delay: 0.08, y: 56, gap: 0.12 });
+  rise($$('.home-hero__lede, .home-hero__cta, .home-hero__demo'), { delay: 0.45, y: 24, gap: 0.1, blur: false });
+
+  // The laptop rises, tilts upright and grows as you scroll to it.
+  const device = page.querySelector('.home-device');
+  if (device) {
+    animate(device, { opacity: [0, 1] }, { duration: 1, delay: 0.5, ease: EASE });
+    scroll(animate(device, { y: [120, 0], scale: [0.86, 1], rotateX: [22, 0] }, { ease: 'linear' }),
+      { container: page, target: device, offset: ['start end', 'center center'] });
+  }
+
+  // Tiles: the tile, then its picture.
+  $$('.tile').forEach((tile) => once(tile, () => {
+    animate(tile, { opacity: [0, 1], y: [60, 0], scale: [0.97, 1] }, { ...SPRING });
+    rise($$('.tile__eyebrow, .tile__title, .tile__sub', tile), { delay: 0.1, y: 24, gap: 0.07, blur: false });
+    const rooms = $$('.tile-room', tile);
+    if (rooms.length) animate(rooms, { opacity: [0, 1], scale: [0.6, 1] }, { type: 'spring', stiffness: 260, damping: 18, delay: stagger(0.03, { startDelay: 0.35, from: 'center' }) });
+    $$('.tile-floor__n', tile).forEach((n, i) => animate(n, { opacity: [0, 1], x: [-12, 0] }, { duration: 0.6, delay: 0.4 + i * 0.1, ease: EASE }));
+    $$('.tile-receipt, .tile-phone, .tile-bedroom', tile).forEach((card) => animate(card, { opacity: [0, 1], y: [120, 0], rotate: [-4, 0] }, { ...SPRING, delay: 0.3 }));
+    const bars = $$('.tile-age__bar i', tile);
+    if (bars.length) animate(bars, { scaleX: [0, 1] }, { duration: 1.2, ease: EASE, delay: stagger(0.12, { startDelay: 0.4 }) });
+    rise($$('.tile-age, .tile-bed, .tile-role, .tile-phone li', tile), { delay: 0.45, y: 20, gap: 0.07, blur: false });
+    const ring = tile.querySelector('.tile-phone__ring .is-value');
+    if (ring) animate(0, 76, { duration: 1.6, delay: 0.7, ease: EASE, onUpdate: (v) => { ring.style.strokeDasharray = `${v} 100`; } });
+  }, 0.2));
+
+  // Section headings, features, steps, FAQ.
+  $$('.home-head').forEach((head) => once(head, () => rise($$(':scope > *', head), { y: 36, gap: 0.1 })));
+  const features = page.querySelector('.home-features');
+  if (features) once(features, () => {
+    rise($$('.home-feature', features), { y: 40, gap: 0.06, blur: false });
+    animate($$('.home-feature__icon', features), { scale: [0.4, 1], rotate: [-25, 0] }, { type: 'spring', stiffness: 220, damping: 14, delay: stagger(0.06, { startDelay: 0.15 }) });
+  }, 0.15);
+  const steps = page.querySelector('.home-steps');
+  if (steps) once(steps, () => {
+    rise($$('.home-step', steps), { y: 60, gap: 0.1, blur: false });
+    animate($$('.home-step__num', steps), { opacity: [0, 1], y: [30, 0], scale: [0.7, 1] }, { type: 'spring', stiffness: 200, damping: 15, delay: stagger(0.1, { startDelay: 0.2 }) });
+  });
+  const faq = page.querySelector('.home-faq');
+  if (faq) once(faq, () => rise($$('.home-faq__item', faq), { y: 24, gap: 0.05, blur: false }), 0.15);
+
+  // Pricing: the price counts up as it arrives.
+  const plan = page.querySelector('.home-plan');
+  if (plan) once(plan, () => {
+    rise($$('.home-plan__name, .home-plan__price, .home-plan__alt, .home-plan__for', plan), { y: 30, gap: 0.08 });
+    rise($$('.home-plan__list li', plan), { delay: 0.35, y: 16, gap: 0.04, blur: false });
+    rise($$('.home-plan__cta', plan), { delay: 0.7, y: 20, blur: false });
+    const price = plan.querySelector('.home-plan__price .home-gradient');
+    const final = price?.textContent || '';
+    const m = final.match(/^(\D*)([\d,]+(?:\.\d+)?)(.*)$/);
+    if (price && m) {
+      const target = Number(m[2].replace(/,/g, ''));
+      const decimals = (m[2].split('.')[1] || '').length;
+      animate(0, target, {
+        duration: 1.8, delay: 0.2, ease: EASE,
+        onUpdate: (v) => { price.textContent = `${m[1]}${v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${m[3]}`; },
+        onComplete: () => { price.textContent = final; },
+      });
+    }
+  }, 0.3);
+
+  // The closing band.
+  const final = page.querySelector('.home-final .home-wrap');
+  if (final) once(final, () => {
+    animate(final.querySelector('.home-final__title'), { opacity: [0, 1], scale: [0.9, 1], filter: ['blur(12px)', 'blur(0px)'] }, { ...SPRING });
+    rise($$('.home-final__sub, .home-final__contact, .home-final__cta', final), { delay: 0.25, y: 24, gap: 0.1, blur: false });
+  }, 0.3);
+
+  // A gentle parallax on the big pictures.
+  $$('.tile-art').forEach((art) => scroll(animate(art, { y: [40, -20] }, { ease: 'linear' }), { container: page, target: art.closest('.tile'), offset: ['start end', 'end start'] }));
+
+  page.addEventListener('scroll', onScroll, { passive: true });
+  check();
 }
 
 function close() {

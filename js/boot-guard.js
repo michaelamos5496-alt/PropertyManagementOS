@@ -37,7 +37,7 @@
     if (!cloud) {
       var reset = el('button', { class: 'btn btn--primary', type: 'button' }, 'Reset demonstration data');
       reset.addEventListener('click', function () {
-        try { localStorage.removeItem('estateos.demo-db'); } catch (err) { /* ignore */ }
+        try { localStorage.removeItem(window.FIE_ENV && window.FIE_ENV.publicDemo ? 'fie.visitor-demo.db' : 'estateos.demo-db'); } catch (err) { /* ignore */ }
         location.hash = '#/';
         location.reload();
       });

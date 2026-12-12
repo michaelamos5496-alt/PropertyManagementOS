@@ -16,6 +16,7 @@ import {
 } from './formKit.js';
 import * as repo from '../services/repository.js';
 import { statusBadge, LEASE_STATUS } from './ui.js';
+import { stayNights } from '../services/rentSchedule.js';
 
 const { RENT_FREQUENCIES, TENANT_ID_TYPES, TERMINATION_REASONS, UNIT_TYPES } = repo.catalog;
 
@@ -141,24 +142,87 @@ export function openTenantForm({ orgId, tenant = null, onSaved }) {
 
 const TERM_CHOICES = [3, 6, 12, 18, 24, 36, 60];
 
+const MAX_NIGHTS = 365;
+
+/** The Term choices: months, a short stay counted in nights, or a custom end date. */
+const termSelect = (selected, { long = true } = {}) => html`<select class="input" name="termMonths">${options([
+  ...TERM_CHOICES.map((m) => [m, `${m} months${long && m % 12 === 0 ? ` (${m / 12} ${m === 12 ? 'year' : 'years'})` : ''}`]),
+  ['nights', 'Short stay: custom nights'],
+  ['', 'Custom end date'],
+], selected)}</select>`;
+
+const nightsField = (nights = 1) => field({
+  name: 'nights', label: 'Nights',
+  hint: 'Charged at the daily rate, as one bill due on arrival.',
+  control: html`<input class="input num" name="nights" type="number" min="1" max="${MAX_NIGHTS}" step="1" value="${nights}" inputmode="numeric">`,
+});
+
 function termFields({ start, termMonths = 12, end }) {
   return html`
     ${field({ name: 'startDate', label: 'Start date', control: html`<input class="input num" name="startDate" type="date" value="${start}">` })}
-    ${field({ name: 'termMonths', label: 'Term', control: html`<select class="input" name="termMonths">${options([...TERM_CHOICES.map((m) => [m, `${m} months${m % 12 === 0 ? ` (${m / 12} ${m === 12 ? 'year' : 'years'})` : ''}`]), ['', 'Custom end date']], termMonths)}</select>` })}
-    ${field({ name: 'endDate', label: 'End date', hint: 'Last day of the lease.', control: html`<input class="input num" name="endDate" type="date" value="${end}">` })}`;
+    ${field({ name: 'termMonths', label: 'Term', control: termSelect(termMonths) })}
+    ${field({ name: 'endDate', label: 'End date', hint: 'Last day of the lease.', control: html`<input class="input num" name="endDate" type="date" value="${end}">` })}
+    ${nightsField()}`;
 }
 
-/** Keep term and end date in step: choosing a term sets the end date; editing the end date makes it custom. */
+/** "Short stay: custom nights" is a form choice, not a term: send the end date only. */
+function termData(data) {
+  if (data.termMonths === 'nights') data.termMonths = '';
+  delete data.nights;
+  return data;
+}
+
+const nightsRule = (v, f) => {
+  if (f.elements.termMonths.value !== 'nights') return '';
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_NIGHTS ? '' : `Enter 1 to ${MAX_NIGHTS} nights.`;
+};
+
+/**
+ * Keep term and end date in step: choosing a term sets the end date; editing
+ * the end date makes it custom. A short stay counts nights (the end date is
+ * the last night) and is charged daily; choosing a daily rate offers it.
+ */
 function bindTerm(form, { fixedStart = null } = {}) {
-  const { termMonths, endDate } = form.elements;
+  const { termMonths, endDate, nights, rentFrequency } = form.elements;
   const start = () => fixedStart || form.elements.startDate.value;
-  const fromTerm = () => { if (termMonths.value && isDay(start())) endDate.value = endOfTerm(start(), Number(termMonths.value)); };
+  const isNights = () => termMonths.value === 'nights';
+  const nightsBox = nights?.closest('.field');
+  const show = () => { if (nightsBox) nightsBox.style.display = isNights() ? '' : 'none'; };
+  const fromTerm = () => {
+    show();
+    if (!isDay(start())) return;
+    if (isNights()) {
+      const n = Math.min(MAX_NIGHTS, Math.max(1, Math.round(Number(nights.value) || 1)));
+      endDate.value = addDays(start(), n - 1);
+      if (rentFrequency && rentFrequency.value !== 'daily') rentFrequency.value = 'daily';
+    } else if (termMonths.value) {
+      endDate.value = endOfTerm(start(), Number(termMonths.value));
+    }
+  };
   termMonths.addEventListener('change', fromTerm);
+  nights?.addEventListener('input', fromTerm);
   form.elements.startDate?.addEventListener('change', fromTerm);
   endDate.addEventListener('input', () => {
-    const match = TERM_CHOICES.find((m) => isDay(start()) && endOfTerm(start(), m) === endDate.value);
+    if (!isDay(start()) || !isDay(endDate.value)) return;
+    if (isNights()) {
+      if (endDate.value >= start()) nights.value = String(daysBetweenDays(start(), endDate.value) + 1);
+      return;
+    }
+    const match = TERM_CHOICES.find((m) => endOfTerm(start(), m) === endDate.value);
     termMonths.value = match ? String(match) : '';
   });
+  // A daily (short-stay) rate goes with a stay counted in nights.
+  const toNights = () => {
+    if (!rentFrequency || rentFrequency.value !== 'daily' || isNights() || !nights) return;
+    termMonths.value = 'nights';
+    nights.value = '1';
+    fromTerm();
+  };
+  rentFrequency?.addEventListener('change', toNights);
+  form.addEventListener('fie:rent-filled', toNights);
+  show();
+  toNights();
 }
 
 function moneyFields({ rent = '', rentFrequency = 'monthly', deposit = '', paymentDay = 1 }) {
@@ -293,6 +357,7 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
     if (!u || rentTouched) return;
     form.elements.rent.value = u.rent || '';
     form.elements.rentFrequency.value = u.rentFrequency || 'monthly';
+    form.dispatchEvent(new Event('fie:rent-filled'));
     if (!form.elements.deposit.dataset.touched) {
       const monthly = (u.rent || 0) / (RENT_FREQUENCIES[u.rentFrequency]?.months || 1);
       form.elements.deposit.value = monthly ? Math.round(monthly * 2) : '';
@@ -334,13 +399,14 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
     unitId: rules.required('Room / unit'),
     startDate: dayRule('start date'),
     endDate: (v, f) => (!isDay(v) ? 'Choose the end date.' : v < f.elements.startDate.value ? 'The end date must be on or after the start date.' : ''),
+    nights: nightsRule,
     ...moneyRules,
   });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!validate()) return;
-    const data = readForm(form);
+    const data = termData(readForm(form));
     save(form, submit, () => repo.createLease(orgId, data), {
       dialog, onSaved,
       success: (l) => ({ title: `Lease signed for ${l.tenantName}`, text: `Unit ${l.unitLabel} · ${l.propertyName} · ${l.startDate === ymd() ? 'starts today' : `${l.status === 'upcoming' ? 'starts' : 'started'} ${date(l.startDate)}`}` }),
@@ -353,7 +419,9 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
 export function openRenewLeaseForm({ lease, onSaved }) {
   const expired = lease.status === 'expired';
   const start = expired ? (ymd() > lease.endDate ? ymd() : addDays(lease.endDate, 1)) : addDays(lease.endDate, 1);
-  const term = lease.termMonths && TERM_CHOICES.includes(lease.termMonths) ? lease.termMonths : 12;
+  const shortStay = lease.rentFrequency === 'daily';
+  const stay = shortStay ? stayNights(lease) : 1;
+  const term = shortStay ? 'nights' : lease.termMonths && TERM_CHOICES.includes(lease.termMonths) ? lease.termMonths : 12;
   const dialog = openModal({
     title: 'Renew lease',
     subtitle: `${lease.tenantName} · Unit ${lease.unitLabel} · ${lease.propertyName}`,
@@ -368,8 +436,9 @@ export function openRenewLeaseForm({ lease, onSaved }) {
             ${expired
               ? field({ name: 'startDate', label: 'Start date', hint: 'The unit has had no tenant since the lease ended.', control: html`<input class="input num" name="startDate" type="date" value="${start}" min="${addDays(lease.endDate, 1)}">` })
               : field({ name: 'startDisplay', label: 'Starts', hint: 'The day after the current lease ends.', control: html`<input class="input num" value="${date(start)}" disabled>` })}
-            ${field({ name: 'termMonths', label: 'Term', control: html`<select class="input" name="termMonths">${options([...TERM_CHOICES.map((m) => [m, `${m} months`]), ['', 'Custom end date']], term)}</select>` })}
-            ${field({ name: 'endDate', label: 'End date', control: html`<input class="input num" name="endDate" type="date" value="${endOfTerm(start, term)}">` })}
+            ${field({ name: 'termMonths', label: 'Term', control: termSelect(term, { long: false }) })}
+            ${field({ name: 'endDate', label: 'End date', control: html`<input class="input num" name="endDate" type="date" value="${shortStay ? addDays(start, stay - 1) : endOfTerm(start, term)}">` })}
+            ${nightsField(stay)}
           </div>
           <div class="notice" data-availability aria-live="polite" hidden></div>`)}
         ${section('Rent & deposit', moneyFields({ rent: lease.rent, rentFrequency: lease.rentFrequency, deposit: lease.deposit, paymentDay: lease.paymentDay }), { lede: 'Change the rent here if it is being reviewed.' })}
@@ -396,12 +465,13 @@ export function openRenewLeaseForm({ lease, onSaved }) {
   const validate = bindValidation(form, {
     ...(expired ? { startDate: dayRule('start date') } : {}),
     endDate: (v) => (!isDay(v) ? 'Choose the end date.' : v < (form.elements.startDate?.value || start) ? 'The end date must be after the start.' : ''),
+    nights: nightsRule,
     ...moneyRules,
   });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!validate()) return;
-    save(form, submit, () => repo.renewLease(lease.id, readForm(form)), {
+    save(form, submit, () => repo.renewLease(lease.id, termData(readForm(form))), {
       dialog, onSaved,
       success: (l) => ({ title: 'Lease renewed', text: `${l.tenantName} · Unit ${l.unitLabel} · ${date(l.startDate)} – ${date(l.endDate)}` }),
     });

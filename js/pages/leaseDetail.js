@@ -15,6 +15,7 @@ import { openRenewLeaseForm, openLeaseStatusDialog, openTerminateLeaseForm, open
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { DEPOSIT_STATUS, PAYMENT_STATUS, statusOf } from '../components/financeViews.js';
 import { openGenerateChargesForm, openChargeForm, openDepositTxnForm } from '../components/financeForms.js';
+import { termLabel } from '../services/rentSchedule.js';
 
 const notFound = () => ({
   title: 'Lease not found',
@@ -52,7 +53,7 @@ export default async function leaseDetailPage(ctx) {
     ['Room / unit', l.unit && !l.unit.archived ? html`<a href="#/properties/${l.propertyId}/units/${l.unitId}">Unit ${l.unitLabel}</a> <span class="subtle">${l.placement}</span>` : `Unit ${l.unitLabel}`],
     ['Start', date(l.startDate)],
     ['End', l.status === 'cancelled' ? html`${date(l.endDate)} <span class="subtle">(cancelled before it started)</span>` : l.terminatedOn ? html`${date(l.lastDay)} <span class="subtle">(agreed ${date(l.endDate)})</span>` : date(l.endDate)],
-    ['Term', `${l.termMonths} months`],
+    ['Term', termLabel(l)],
     ['Rent', html`<span class="num">${money(l.rent)}</span> <span class="subtle">${l.frequencyLabel.toLowerCase()}${l.rentFrequency !== 'monthly' ? ` · ${money(l.monthlyRent, { whole: true })} a month` : ''}</span>`],
     ['Rent due on', `Day ${l.paymentDay || 1} of the period`],
     ['Deposit', html`<span class="num">${money(l.deposit)}</span>${l.depositReturned != null ? html` <span class="subtle">· ${money(l.depositReturned)} returned</span>` : ''}`],

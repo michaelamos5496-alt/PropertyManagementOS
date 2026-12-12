@@ -45,6 +45,23 @@ export function periodLabel(start, end, frequency) {
 
 const lastDayOf = (lease) => lease.terminatedOn || lease.endDate;
 
+/** Nights in a short stay (daily rent): every day from the start to the agreed end date. */
+export const stayNights = (lease) => Math.max(1, daysBetweenDays(lease.startDate, lease.endDate) + 1);
+
+/**
+ * The lease's term in words. Short stays (daily rent) count nights; other
+ * leases count months. style 'term': "12-month term" / "3-night stay";
+ * 'short': "12 mo" / "3 nights"; otherwise "12 months" / "3 nights".
+ */
+export function termLabel(lease, style = 'long') {
+  if (lease?.rentFrequency === 'daily' && lease.startDate && lease.endDate) {
+    const n = stayNights(lease);
+    return style === 'term' ? `${n}-night stay` : `${n} ${n === 1 ? 'night' : 'nights'}`;
+  }
+  const m = lease?.termMonths || 1;
+  return style === 'term' ? `${m}-month term` : style === 'short' ? `${m} mo` : `${m} ${m === 1 ? 'month' : 'months'}`;
+}
+
 /**
  * All billing periods of a lease, oldest first.
  * Returns [{ periodStart, periodEnd, dueDate, issueDate, amountMinor, description }].

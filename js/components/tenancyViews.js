@@ -10,6 +10,7 @@ import { icon } from './icons.js';
 import { meter, statusBadge, LEASE_STATUS } from './ui.js';
 import { openRenewLeaseForm, openTerminateLeaseForm, openLeaseStatusDialog } from './tenancyForms.js';
 import { can } from '../services/repository.js';
+import { termLabel } from '../services/rentSchedule.js';
 
 /** The tenancy card for one current or upcoming lease. */
 /** Lease link, or the unit's page for roles that can't open leases. */
@@ -31,7 +32,7 @@ export function tenancyCard(l, { showTenant = false, editable = true } = {}) {
         <span class="tenancy__bar">${meter(l.progress, { label: 'Lease progress' })}</span>
         <span>${date(l.lastDay)}</span>
       </div>
-      <p class="meta">${upcoming ? `Starts in ${pluralize(l.daysToStart, 'day')}` : l.status === 'notice' ? `Ending early: last day in ${pluralize(l.daysLeft, 'day')}` : `${pluralize(l.daysLeft, 'day')} left`} · ${l.termMonths}-month term${l.renewedToId ? ' · renewal signed' : ''}</p>
+      <p class="meta">${upcoming ? `Starts in ${pluralize(l.daysToStart, 'day')}` : l.status === 'notice' ? `Ending early: last day in ${pluralize(l.daysLeft, 'day')}` : `${pluralize(l.daysLeft, 'day')} left`} · ${termLabel(l, 'term')}${l.renewedToId ? ' · renewal signed' : ''}</p>
       <dl class="kv" style="margin-top:12px">
         ${can('finance') || can('leases') ? html`<dt>Rent</dt><dd class="num">${money(l.rent)} <span class="subtle">${l.frequencyLabel.toLowerCase()}</span></dd>` : ''}
         ${can('finance') ? html`<dt>Deposit held</dt><dd class="num">${money(l.deposit)}</dd>` : ''}
@@ -63,7 +64,7 @@ export function leaseHistoryTable(leases, { showTenant = false, showUnit = true 
               ${showUnit ? html`<td><a class="table__primary" href="${leaseHref(l)}">${l.propertyName}</a><span class="table__sub">Unit ${l.unitLabel}</span></td>` : ''}
               <td>${date(l.startDate)}</td>
               <td>${l.status === 'cancelled' ? html`${date(l.endDate)}<span class="table__sub">never started</span>` : html`${date(l.lastDay)}${l.terminatedOn ? html`<span class="table__sub">agreed ${date(l.endDate)}</span>` : ''}`}</td>
-              <td class="is-num">${l.termMonths} mo</td>
+              <td class="is-num">${termLabel(l, 'short')}</td>
               <td class="is-num">${money(l.rent, { whole: true })}<span class="table__sub">${l.frequencyLabel.toLowerCase()}</span></td>
               <td>${statusBadge(LEASE_STATUS, l.status)}${l.terminationReason ? html`<span class="table__sub">${l.terminationReason}</span>` : l.renewedFromId ? html`<span class="table__sub">Renewal</span>` : ''}</td>
             </tr>`)}

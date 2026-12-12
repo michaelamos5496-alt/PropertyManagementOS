@@ -41,6 +41,12 @@ export const environment = Object.freeze({
   release: String(raw.release || ''),
   /** Why cloud mode can't start ('missing' | 'secret'), or null. */
   configProblem: problem,
+  /** The visitor demo (/?demo, js/home-gate.js): a made-up company in this browser. */
+  publicDemo: !wantsCloud && raw.publicDemo === true,
 });
 
 export const isCloud = environment.dataSource === 'cloud';
+export const isPublicDemo = environment.publicDemo;
+/** Where demo data and the demo sign-in are kept: the visitor demo has its own. */
+export const DEMO_DB_KEY = isPublicDemo ? 'fie.visitor-demo.db' : 'estateos.demo-db';
+export const DEMO_AUTH_KEY = isPublicDemo ? 'fie.visitor-demo.auth' : 'fie.demo-auth';

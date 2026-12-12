@@ -13,12 +13,18 @@
 
 import { generateDemoDatabase } from '../data/generate.js';
 import { seedTeam } from '../data/team.js';
-import { normaliseWorkspace } from '../data/workspace.js';
+import { normaliseWorkspace, demoWorkspace } from '../data/workspace.js';
 import { ymd } from '../utils/dates.js';
-import { isCloud } from './environment.js';
+import { isCloud, isPublicDemo, DEMO_DB_KEY } from './environment.js';
 
-// Kept as 'estateos.*' through the rename to FIE so saved demo data is not orphaned.
-const STORAGE_KEY = 'estateos.demo-db';
+// 'estateos.demo-db' (kept through the rename to FIE so saved demo data is
+// not orphaned), or the visitor demo's own key.
+const STORAGE_KEY = DEMO_DB_KEY;
+
+/** The visitor demo's company and owner: made up, never a real client. */
+const VISITOR_COMPANY = { id: 'org-sankofa', name: 'Sankofa Homes (Demo)', currency: 'GHS', city: 'Accra' };
+const VISITOR_OWNER = { userId: 'u-kofi', email: 'kofi.mensah@example.com', name: 'Kofi Mensah' };
+export const VISITOR_EMAIL = VISITOR_OWNER.email;
 /** Bump when the shape of generated data changes, to discard old snapshots. */
 const SCHEMA_VERSION = 11; // 11: unedited demo data is rebuilt each day so every device shows the same figures; 10: G29 only (sample organisations removed); 4: unit variants, G29 client portfolio; 5: G29 website listings; 6: tenant profiles, lease lifecycle, real dates; 7–8: financial ledger (minor units, allocations, deposits, expenses, audit); 8 drops snapshots saved by in-progress Phase 4 builds; 9 rent periods follow the lease start date
 
@@ -62,7 +68,9 @@ const seededOn = restored?.seededOn || ymd(new Date());
 const generationTime = () => { const d = new Date(); d.setHours(6, 0, 0, 0); return d; };
 // In Supabase mode the dataset starts empty and is replaced by the signed-in
 // person's company workspace (replaceData) before any page is shown.
-export const db = restored?.db || (isCloud ? normaliseWorkspace({ organisations: [], user: { name: '', memberships: [] } }) : generateDemoDatabase(generationTime()));
+export const db = restored?.db || (isCloud ? normaliseWorkspace({ organisations: [], user: { name: '', memberships: [] } })
+  : isPublicDemo ? demoWorkspace(VISITOR_COMPANY, VISITOR_OWNER, generationTime())
+    : generateDemoDatabase(generationTime()));
 db.variants ||= [];
 for (const key of ['charges', 'adjustments', 'payments', 'allocations', 'deposits', 'depositTransactions', 'expenses', 'followUps', 'auditLog']) db[key] ||= [];
 db.sequences ||= {};

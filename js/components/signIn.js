@@ -18,8 +18,9 @@ import { html, mount } from '../utils/dom.js';
 import { icon } from './icons.js';
 import { avatar } from './ui.js';
 import { brandLogo } from './brand.js';
+import { DEMO_AUTH_KEY, isPublicDemo } from '../services/environment.js';
 
-const AUTH_KEY = 'fie.demo-auth';
+const AUTH_KEY = DEMO_AUTH_KEY;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 let shownAt = performance.now();
 
@@ -31,9 +32,14 @@ export const isSignedIn = () => Boolean(currentDemoAuth()?.email);
 
 export function signOut() {
   try { localStorage.removeItem(AUTH_KEY); sessionStorage.removeItem(AUTH_KEY); } catch { /* ignore */ }
+  // Leaving the visitor demo goes back to the FIE website.
+  if (isPublicDemo) { location.href = '/'; return; }
   location.hash = '#/';
   location.reload();
 }
+
+/** The visitor demo opens straight in, as the made-up company's owner (this tab only). */
+export function enterVisitorDemo(email) { remember(email, false); }
 
 function remember(email, persist) {
   const value = JSON.stringify({ email, at: new Date().toISOString() });

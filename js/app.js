@@ -18,7 +18,7 @@ import { createTopbar } from './components/topbar.js';
 import { createDock } from './components/dock.js';
 import { createMobileActions } from './components/mobileActions.js';
 import { createMobileNav } from './components/mobileNav.js';
-import { isSignedIn, showSignIn, hideSplash, restartSplash, signOut, currentDemoAuth } from './components/signIn.js';
+import { isSignedIn, showSignIn, hideSplash, restartSplash, signOut, currentDemoAuth, enterVisitorDemo } from './components/signIn.js';
 import { watchSwipers } from './components/swipe.js';
 import { openCommandPalette } from './components/commandPalette.js';
 import { openMaintenanceModal } from './components/forms.js';
@@ -31,7 +31,7 @@ import { openCompanyForm } from './components/companyForm.js';
 import { pageSkeleton, emptyState } from './components/ui.js';
 import { icon } from './components/icons.js';
 import { installFigureFit } from './utils/fit.js';
-import { isCloud, environment } from './services/environment.js';
+import { isCloud, isPublicDemo, environment, DEMO_DB_KEY } from './services/environment.js';
 import * as sb from './services/supabase.js';
 import * as cloud from './services/cloudWorkspace.js';
 import * as cloudAuth from './components/cloudAuth.js';
@@ -413,7 +413,7 @@ function errorPage(error) {
     mount(root) {
       const onClick = (e) => {
         const action = e.target.closest('[data-error-action]')?.dataset.errorAction;
-        if (action === 'reset') { try { localStorage.removeItem('estateos.demo-db'); } catch { /* ignore */ } location.hash = '#/'; location.reload(); }
+        if (action === 'reset') { try { localStorage.removeItem(DEMO_DB_KEY); } catch { /* ignore */ } location.hash = '#/'; location.reload(); }
         if (action === 'reload') location.reload();
       };
       root.addEventListener('click', onClick);
@@ -701,6 +701,8 @@ function installIdleSignOut() {
 async function boot() {
   installFigureFit();
   if (isCloud) return bootCloud();
+  // The visitor demo has no sign-in: it opens as the demo company's owner.
+  if (isPublicDemo && !isSignedIn()) enterVisitorDemo((await repo.getSession()).user.email);
   session = await repo.getSession(currentDemoAuth()?.email);
   // Signed out, or the saved account was suspended or removed: show sign-in.
   if (!isSignedIn() || session.user.email !== currentDemoAuth()?.email?.toLowerCase()) {
@@ -722,9 +724,23 @@ async function boot() {
   applyOrganisation(store.get().organisationId);
   applyShellState();
   await refreshChrome();
+  if (isPublicDemo) createVisitorDemoStrip(view);
   await firstPage();
   window.__fieBooted = true;
   hideSplash();
+}
+
+/** The visitor demo says what it is, and offers the way out and the way in. */
+function createVisitorDemoStrip(before) {
+  const el = document.createElement('div');
+  el.className = 'demo-strip demo-strip--visitor';
+  el.setAttribute('role', 'note');
+  mount(el, html`
+    <span class="demo-strip__icon">${icon('sparkle', 16)}</span>
+    <span class="demo-strip__text">You’re trying FIE with a made-up company. Explore freely: changes stay in this browser and nobody else sees them.</span>
+    <a class="btn btn--ghost btn--sm" href="/">Exit demo</a>
+    <a class="btn btn--primary btn--sm" href="/">Get FIE</a>`);
+  before.parentNode.insertBefore(el, before);
 }
 
 /** Draw the first page (at most a few seconds' wait: a slow page then finishes in view). */

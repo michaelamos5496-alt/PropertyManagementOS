@@ -94,7 +94,14 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-nav__links button:hover, .home-nav__link:hover, .home-nav__icon:hover { opacity: 1; }
 .home-nav__actions { display: flex; align-items: center; gap: 4px; }
 .home-nav__icon { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
-.home-nav__link { white-space: nowrap; }
+.home-nav__link { white-space: nowrap; text-decoration: none; }
+.home-nav__demo { color: var(--link) !important; opacity: 1 !important; font-weight: 500; }
+.home a.pill { text-decoration: none; }
+.home-hero__demo { margin-top: 18px !important; color: var(--muted); font-size: 14px; }
+.home-hero__demo button { padding: 0; border: 0; background: none; color: var(--link); font-size: inherit; cursor: pointer; }
+.home-hero__demo button:hover { text-decoration: underline; }
+.home-foot__top nav a { color: var(--text); font-size: 12px; text-decoration: none; }
+.home-foot__top nav a:hover { text-decoration: underline; }
 
 /* ---- Hero ------------------------------------------------------------- */
 .home-hero { padding: 88px 22px 0; overflow: hidden; text-align: center; }
@@ -277,23 +284,19 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-foot__maker { color: var(--ink); font-weight: 600; text-decoration: none; }
 .home-foot__maker:hover { color: var(--link); text-decoration: underline; }
 
-/* ---- Motion: things arrive as they scroll into view -------------------- */
-.home-reveal { opacity: 0; translate: 0 36px; transition: opacity 1000ms var(--ease), translate 1000ms var(--ease); }
-.home-reveal.is-seen { opacity: 1; translate: 0 0; }
-.home-device.home-reveal { translate: 0 80px; scale: 0.94; transition: opacity 1200ms var(--ease), translate 1400ms var(--ease), scale 1400ms var(--ease); }
-.home-device.home-reveal.is-seen { translate: 0 0; scale: 1; }
-.home-features .home-reveal:nth-child(3n + 2), .home-steps .home-reveal:nth-child(2) { transition-delay: 90ms; }
-.home-features .home-reveal:nth-child(3n), .home-steps .home-reveal:nth-child(3) { transition-delay: 180ms; }
-.home-steps .home-reveal:nth-child(4) { transition-delay: 270ms; }
-/* The pictures in the tiles play once their tile arrives. */
-.tile.home-reveal .tile-floor, .tile.home-reveal .tile-role { opacity: 0; translate: 0 18px; transition: opacity 800ms var(--ease), translate 800ms var(--ease); transition-delay: calc(300ms + var(--i) * 120ms); }
-.tile.home-reveal.is-seen .tile-floor, .tile.home-reveal.is-seen .tile-role { opacity: 1; translate: 0 0; }
-.tile.home-reveal .tile-age__bar i { scale: 0 1; transition: scale 1100ms var(--ease); transition-delay: calc(350ms + var(--i) * 120ms); }
-.tile.home-reveal.is-seen .tile-age__bar i { scale: 1 1; }
-.tile.home-reveal .tile-phone, .tile.home-reveal .tile-receipt, .tile.home-reveal .tile-bedroom { translate: 0 60px; transition: translate 1200ms var(--ease) 200ms; }
-.tile.home-reveal.is-seen .tile-phone, .tile.home-reveal.is-seen .tile-receipt, .tile.home-reveal.is-seen .tile-bedroom { translate: 0 0; }
-.tile.home-reveal .tile-phone__ring .is-value { stroke-dasharray: 0 100; transition: stroke-dasharray 1400ms var(--ease) 600ms; }
-.tile.home-reveal.is-seen .tile-phone__ring .is-value { stroke-dasharray: 76 100; }
+/* ---- Animation (Motion, in js/components/home.js) ---------------------
+   While Motion is on its way, what it will animate waits hidden; without it
+   (it failed to load, or reduced motion is on) everything simply shows. */
+.home--motion :is(.home-hero__eyebrow, .home-line, .home-hero__lede, .home-hero__cta, .home-hero__demo, .home-device,
+  .tile, .tile-room, .tile-floor__n, .tile-receipt, .tile-phone, .tile-bedroom, .tile-age, .tile-bed, .tile-role,
+  .home-head > *, .home-feature, .home-step, .home-faq__item, .home-plan__name, .home-plan__price, .home-plan__alt,
+  .home-plan__for, .home-plan__list li, .home-plan__cta, .home-final__title, .home-final__sub, .home-final__cta) { opacity: 0; }
+.home--motion .tile-age__bar i { transform: scaleX(0); }
+.home--motion .tile-phone__ring .is-value { stroke-dasharray: 0 100; }
+.home-line { display: block; }
+.home-hero__title, .home-device { will-change: transform; }
+.home-hero { perspective: 1400px; }
+.home-device { transform-origin: 50% 100%; }
 
 /* ---- Smaller screens -------------------------------------------------- */
 @media (max-width: 1000px) {
@@ -324,6 +327,9 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
   .home-device__base { height: 10px; border-radius: 0 0 12px 12px; }
   .home-foot__top nav { margin-left: 0; }
 }
+@media (max-width: 560px) {
+  .home-nav__demo { display: none; }
+}
 @media (max-width: 420px) {
   .home-nav__inner { gap: 8px; padding: 0 14px; }
   .home-nav__link { padding: 6px 8px; }
@@ -334,8 +340,6 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 @media (prefers-reduced-motion: reduce) {
   .home, .home.is-leaving { transition: none; }
   .home { scroll-behavior: auto; }
-  .home-reveal, .home-reveal *, .home-device.home-reveal { opacity: 1 !important; translate: none !important; scale: none !important; transition: none !important; }
-  .tile.home-reveal .tile-phone__ring .is-value { stroke-dasharray: 76 100; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .home-nav { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }

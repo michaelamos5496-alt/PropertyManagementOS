@@ -26,6 +26,7 @@ import {
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
+import { termLabel } from '../services/rentSchedule.js';
 
 // What the signed-in member may change (their role; see services/access.js).
 const canEditProperty = () => repo.can('properties', 'manage');
@@ -632,7 +633,7 @@ function leasesTab(p) {
                 <td>${l.unitLabel}</td>
                 <td>${date(l.startDate)}</td>
                 <td>${date(l.lastDay)}<span class="table__sub">${l.status === 'upcoming' ? `starts in ${pluralize(l.daysToStart, 'day')}` : `${pluralize(l.daysLeft, 'day')} left`}</span></td>
-                <td class="is-num">${l.termMonths} mo</td>
+                <td class="is-num">${termLabel(l, 'short')}</td>
                 <td class="is-num">${money(l.monthlyRent, { whole: true })}</td>
                 <td class="is-num">${money(l.deposit, { whole: true })}</td>
                 <td>${statusBadge(LEASE_STATUS, l.status)}</td>
