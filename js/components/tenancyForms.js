@@ -143,10 +143,12 @@ export function openTenantForm({ orgId, tenant = null, onSaved }) {
 const TERM_CHOICES = [3, 6, 12, 18, 24, 36, 60];
 
 const MAX_NIGHTS = 365;
+const ACADEMIC_MONTHS = 9; // a typical academic year; the end date can be moved
 
 /** The Term choices: months, a short stay counted in nights, or a custom end date. */
 const termSelect = (selected, { long = true } = {}) => html`<select class="input" name="termMonths">${options([
   ...TERM_CHOICES.map((m) => [m, `${m} months${long && m % 12 === 0 ? ` (${m / 12} ${m === 12 ? 'year' : 'years'})` : ''}`]),
+  ['academic', `Academic year (${ACADEMIC_MONTHS} months)`],
   ['nights', 'Short stay: custom nights'],
   ['', 'Custom end date'],
 ], selected)}</select>`;
@@ -165,9 +167,9 @@ function termFields({ start, termMonths = 12, end }) {
     ${nightsField()}`;
 }
 
-/** "Short stay: custom nights" is a form choice, not a term: send the end date only. */
+/** "Short stay" and "Academic year" are form choices, not terms: send the end date only. */
 function termData(data) {
-  if (data.termMonths === 'nights') data.termMonths = '';
+  if (data.termMonths === 'nights' || data.termMonths === 'academic') data.termMonths = '';
   delete data.nights;
   return data;
 }
@@ -187,6 +189,7 @@ function bindTerm(form, { fixedStart = null } = {}) {
   const { termMonths, endDate, nights, rentFrequency } = form.elements;
   const start = () => fixedStart || form.elements.startDate.value;
   const isNights = () => termMonths.value === 'nights';
+  const isAcademic = () => termMonths.value === 'academic';
   const nightsBox = nights?.closest('.field');
   const show = () => { if (nightsBox) nightsBox.style.display = isNights() ? '' : 'none'; };
   const fromTerm = () => {
@@ -196,6 +199,9 @@ function bindTerm(form, { fixedStart = null } = {}) {
       const n = Math.min(MAX_NIGHTS, Math.max(1, Math.round(Number(nights.value) || 1)));
       endDate.value = addDays(start(), n - 1);
       if (rentFrequency && rentFrequency.value !== 'daily') rentFrequency.value = 'daily';
+    } else if (isAcademic()) {
+      endDate.value = endOfTerm(start(), ACADEMIC_MONTHS);
+      if (rentFrequency && rentFrequency.value !== 'academic') rentFrequency.value = 'academic';
     } else if (termMonths.value) {
       endDate.value = endOfTerm(start(), Number(termMonths.value));
     }
@@ -209,6 +215,7 @@ function bindTerm(form, { fixedStart = null } = {}) {
       if (endDate.value >= start()) nights.value = String(daysBetweenDays(start(), endDate.value) + 1);
       return;
     }
+    if (isAcademic()) return; // the academic year's own end date
     const match = TERM_CHOICES.find((m) => endOfTerm(start(), m) === endDate.value);
     termMonths.value = match ? String(match) : '';
   });
@@ -219,10 +226,17 @@ function bindTerm(form, { fixedStart = null } = {}) {
     nights.value = '1';
     fromTerm();
   };
-  rentFrequency?.addEventListener('change', toNights);
-  form.addEventListener('fie:rent-filled', toNights);
+  // Rent per academic year goes with an academic-year term.
+  const toAcademic = () => {
+    if (!rentFrequency || rentFrequency.value !== 'academic' || isAcademic()) return;
+    termMonths.value = 'academic';
+    fromTerm();
+  };
+  const fromRate = () => { toNights(); toAcademic(); };
+  rentFrequency?.addEventListener('change', fromRate);
+  form.addEventListener('fie:rent-filled', fromRate);
   show();
-  toNights();
+  fromRate();
 }
 
 function moneyFields({ rent = '', rentFrequency = 'monthly', deposit = '', paymentDay = 1 }) {
@@ -373,7 +387,8 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
     form.dispatchEvent(new Event('fie:rent-filled'));
     if (!form.elements.deposit.dataset.touched) {
       const monthly = (u.rent || 0) / (RENT_FREQUENCIES[u.rentFrequency]?.months || 1);
-      form.elements.deposit.value = monthly ? Math.round(monthly * 2) : '';
+      // Two months' rent; for rent per academic year, rounded to the nearest 50.
+      form.elements.deposit.value = monthly ? (u.rentFrequency === 'academic' ? Math.round((monthly * 2) / 50) * 50 : Math.round(monthly * 2)) : '';
     }
   };
   const roomSel = form.elements.room;
@@ -463,7 +478,7 @@ export function openRenewLeaseForm({ lease, onSaved }) {
   const start = expired ? (ymd() > lease.endDate ? ymd() : addDays(lease.endDate, 1)) : addDays(lease.endDate, 1);
   const shortStay = lease.rentFrequency === 'daily';
   const stay = shortStay ? stayNights(lease) : 1;
-  const term = shortStay ? 'nights' : lease.termMonths && TERM_CHOICES.includes(lease.termMonths) ? lease.termMonths : 12;
+  const term = shortStay ? 'nights' : lease.rentFrequency === 'academic' ? 'academic' : lease.termMonths && TERM_CHOICES.includes(lease.termMonths) ? lease.termMonths : 12;
   const dialog = openModal({
     title: 'Renew lease',
     subtitle: `${lease.tenantName} · Unit ${lease.unitLabel} · ${lease.propertyName}`,

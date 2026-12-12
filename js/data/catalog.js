@@ -12,7 +12,7 @@ export const PROPERTY_TYPES = {
   commercial: { label: 'Commercial building', category: 'commercial', defaultUnit: 'office' },
   rooms: { label: 'Rooms for rent', category: 'rooms', defaultUnit: 'room' },
   // Rooms shared by several tenants: each bed is let as its own unit.
-  hostel: { label: 'Hostel', category: 'rooms', defaultUnit: 'room', byBed: true },
+  hostel: { label: 'Hostel', category: 'rooms', defaultUnit: 'room', byBed: true, defaultRentFrequency: 'academic' },
   townhouses: { label: 'Townhouse estate', category: 'residential', defaultUnit: 'house' },
   mixed: { label: 'Mixed-use building', category: 'commercial', defaultUnit: 'apartment' },
 };
@@ -42,7 +42,13 @@ export const RENT_FREQUENCIES = {
   biannual: { label: 'Every 6 months', per: '6 months', months: 6 },
   annual: { label: 'Yearly', per: 'year', months: 12 },
   daily: { label: 'Daily (short stay)', per: 'day', months: 12 / 365 },
+  // Hostels: one payment per bed for the academic year (about 9 months),
+  // charged once a year; counted as yearly rent in monthly figures.
+  academic: { label: 'Per academic year', per: 'academic year', months: 12 },
 };
+
+/** "a month", "an academic year" */
+export const perPeriod = (per) => `${/^[aeiou]/i.test(per) ? 'an' : 'a'} ${per}`;
 
 /** Occupancy states a user may set directly. "Occupied" comes from a lease. */
 export const SETTABLE_UNIT_STATUSES = ['vacant', 'reserved', 'maintenance'];

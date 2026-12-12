@@ -143,7 +143,7 @@ $$;
 create type property_type as enum ('house', 'apartments', 'commercial', 'rooms', 'townhouses', 'mixed');
 -- JS uses camelCase keys (selfContained, chamberHall); the adapter maps them.
 create type unit_type as enum ('apartment', 'room', 'self_contained', 'chamber_hall', 'house', 'office', 'shop', 'storage');
-create type rent_frequency as enum ('daily', 'monthly', 'quarterly', 'biannual', 'annual');
+create type rent_frequency as enum ('daily', 'monthly', 'quarterly', 'biannual', 'annual', 'academic');
 create type furnishing as enum ('unfurnished', 'semi', 'furnished');
 create type ownership_type as enum ('company', 'landlord', 'joint');
 create type unit_status as enum ('occupied', 'vacant', 'maintenance', 'reserved');

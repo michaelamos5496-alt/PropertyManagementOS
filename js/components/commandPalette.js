@@ -15,7 +15,7 @@ import { can } from '../services/repository.js';
 import * as repo from '../services/repository.js';
 import { money, date } from '../utils/format.js';
 
-const FREQ = { daily: 'day', monthly: 'month', quarterly: 'quarter', biannual: 'half-year', annual: 'year' };
+const FREQ = { daily: 'day', monthly: 'month', quarterly: 'quarter', biannual: 'half-year', annual: 'year', academic: 'academic year' };
 const tel = (phone) => `tel:${phone.replace(/\s/g, '')}`;
 const kv = (rows) => html`<dl class="palette__kv">${rows.filter(([, v]) => v).map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
 

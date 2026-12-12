@@ -300,6 +300,9 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
     });
     form.elements.type.addEventListener('change', () => {
       const type = form.elements.type.value;
+      // A hostel is usually paid per bed for the academic year; others monthly.
+      form.elements.rentFrequency.value = PROPERTY_TYPES[type]?.defaultRentFrequency || 'monthly';
+      form.elements.rentFrequency.dispatchEvent(new Event('change', { bubbles: true }));
       if (!rowsTouched) {
         rows = defaultVariants(type);
         renderRows();

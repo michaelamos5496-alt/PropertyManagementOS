@@ -251,7 +251,7 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
             ${field({ name: 'unitType', label: 'Category', control: html`<select class="input" name="unitType">${options(Object.entries(UNIT_TYPES).map(([k, v]) => [k, v.label]), defaultUnit)}</select>` })}
             ${field({ name: 'bedSpaces', label: 'Beds per room', optional: !PROPERTY_TYPES[property.type]?.byBed, hint: 'Each bed is let on its own lease; the rent is per bed. Blank lets rooms whole.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${PROPERTY_TYPES[property.type]?.byBed ? 4 : ''}" inputmode="numeric" placeholder="–">` })}
             ${field({ name: 'rent', label: `Rent (${currency().symbol})`, control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="0" inputmode="decimal">` })}
-            ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), 'monthly')}</select>` })}
+            ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), PROPERTY_TYPES[property.type]?.defaultRentFrequency || 'monthly')}</select>` })}
           </div>
           <p class="meta" data-label-preview aria-live="polite"></p>`, { lede: 'Optional. Units are named by continuing the pattern of this building’s units, or from the building code and level, e.g. B-201.' })}
         ${demoNotice()}
@@ -305,7 +305,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
   const [buildings, variants] = await Promise.all([repo.listBuildingsForProperty(property.id), repo.listVariants(property.id)]);
   const presetVariant = variants.find((v) => v.id === preset.variantId) || null;
   const u = unit || {
-    type: PROPERTY_TYPES[property.type]?.defaultUnit || 'room', rentFrequency: 'monthly', status: 'vacant', furnishing: 'unfurnished',
+    type: PROPERTY_TYPES[property.type]?.defaultUnit || 'room', rentFrequency: PROPERTY_TYPES[property.type]?.defaultRentFrequency || 'monthly', status: 'vacant', furnishing: 'unfurnished',
     amenities: [], images: [], buildingId: preset.buildingId || '', floorId: preset.floorId || '',
     ...(presetVariant ? {
       variantId: presetVariant.id, type: presetVariant.unitType, bedrooms: presetVariant.bedrooms, bathrooms: presetVariant.bathrooms,
@@ -530,7 +530,7 @@ const halfRule = (label) => (v) => rules.number(label, { min: 0, max: 20 })(v)
 export function variantPrice(v) {
   if (v.rent == null) return 'Price on request';
   const per = RENT_FREQUENCIES[v.rentFrequency]?.per || 'month';
-  return `${money(v.rent, { whole: true })}${v.rentMax ? ` – ${money(v.rentMax, { whole: true })}` : ''} a ${per}`;
+  return `${money(v.rent, { whole: true })}${v.rentMax ? ` – ${money(v.rentMax, { whole: true })}` : ''} ${repo.catalog.perPeriod(per)}`;
 }
 
 /** Building + floor pickers; "" building means directly under the property. */
@@ -592,7 +592,7 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
   const buildings = editing ? [] : await repo.listBuildingsForProperty(property.id);
   const defaultType = PROPERTY_TYPES[property.type]?.defaultUnit || 'apartment';
   const hostel = Boolean(PROPERTY_TYPES[property.type]?.byBed);
-  const v = variant || { unitType: defaultType, rentFrequency: 'monthly', furnishing: 'unfurnished', amenities: [], images: [], ...(hostel ? { bedSpaces: 4 } : {}) };
+  const v = variant || { unitType: defaultType, rentFrequency: PROPERTY_TYPES[property.type]?.defaultRentFrequency || 'monthly', furnishing: 'unfurnished', amenities: [], images: [], ...(hostel ? { bedSpaces: 4 } : {}) };
   const amenities = [...new Set([...UNIT_AMENITIES, ...(v.amenities || [])])];
   const sym = currency().symbol;
   const vacant = variant?.vacantUnitIds?.length || 0;

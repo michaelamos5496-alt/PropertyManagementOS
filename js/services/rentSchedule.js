@@ -14,6 +14,8 @@
  *    the agreed end date (a term that is not a whole number of periods) is
  *    prorated by days. Periods after an early termination are cancelled.
  *  - A short stay (daily rent) is one charge for all its nights, due on arrival.
+ *  - Rent per academic year (hostels) is one full charge for each year of
+ *    the lease, due on its start date, never prorated.
  *  - A charge is issued 14 days before it falls due (never before the lease
  *    was signed); until then it shows as "upcoming".
  *  - `billingFrom` is the first day the ledger tracks for a lease. Leases
@@ -36,6 +38,7 @@ const monthLabel = (day) => { const d = toDay(day); return `${MONTHS[d.getMonth(
 /** "Rent · Mar 2027", "Rent · Jan–Mar 2027", "Rent · Jan 2027–Dec 2027" */
 export function periodLabel(start, end, frequency) {
   if (frequency === 'daily') return `Short stay · ${daysBetweenDays(start, end) + 1} nights`;
+  if (frequency === 'academic') return `Academic year · ${monthLabel(start)}–${monthLabel(end)}`;
   const a = toDay(start);
   const b = toDay(end);
   if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()) return `Rent · ${monthLabel(start)}`;
@@ -106,8 +109,9 @@ export function rentPeriods(lease, { currency = 'GHS', from = null, to = null } 
     // A final period cut short by the agreed end date (a term that is not a
     // whole number of billing periods) is charged pro rata by days. Early
     // terminations are not prorated here: later periods are cancelled.
+    // An academic year is shorter than the yearly step by design: charged in full.
     let amountMinor = rentMinor;
-    if (periodEnd < naturalEnd && periodEnd === lease.endDate) {
+    if (periodEnd < naturalEnd && periodEnd === lease.endDate && lease.rentFrequency !== 'academic') {
       const full = daysBetweenDays(periodStart, naturalEnd) + 1;
       const used = daysBetweenDays(periodStart, periodEnd) + 1;
       amountMinor = Math.round((rentMinor * used) / full);

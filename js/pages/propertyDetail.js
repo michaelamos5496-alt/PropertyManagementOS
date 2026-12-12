@@ -402,7 +402,7 @@ function structureTab(p, { showArchived }) {
 /* Variants                                                                */
 /* ---------------------------------------------------------------------- */
 
-const priceRangeText = (r) => `${money(r.min, { whole: true })}${r.max > r.min ? ` – ${money(r.max, { whole: true })}` : ''} a ${r.per}`;
+const priceRangeText = (r) => `${money(r.min, { whole: true })}${r.max > r.min ? ` – ${money(r.max, { whole: true })}` : ''} ${repo.catalog.perPeriod(r.per)}`;
 
 const variantSpecs = (v) => [
   v.bedSpaces > 1 ? `${v.bedSpaces} beds per room` : v.bedrooms === 0 ? 'Studio' : v.bedrooms ? `${v.bedrooms} bed` : '',

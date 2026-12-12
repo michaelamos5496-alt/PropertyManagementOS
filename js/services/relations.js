@@ -105,8 +105,15 @@ export function describeVariant(variant) {
   };
 }
 
-/** Lowest and highest published monthly price across a property's variants. */
+/**
+ * Lowest and highest published price across a property's variants: per
+ * month, or per day / academic year when every priced variant is charged so.
+ */
 export function priceRangeOf(propertyId) {
+  const priced = liveVariantsOf(propertyId).filter((v) => v.rent != null);
+  if (priced.length && priced.every((v) => v.rentFrequency === 'academic')) {
+    return { min: Math.min(...priced.map((v) => v.rent)), max: Math.max(...priced.map((v) => v.rentMax ?? v.rent)), per: 'academic year' };
+  }
   const monthly = liveVariantsOf(propertyId)
     .filter((v) => v.rent != null && v.rentFrequency !== 'daily')
     .flatMap((v) => [v.rent, v.rentMax ?? v.rent].map((r) => r / (RENT_FREQUENCIES[v.rentFrequency]?.months || 1)));

@@ -219,7 +219,8 @@ export const demoPropertySpecs = [
     manager: 'Fiifi Acquah',
     landSizeAcres: 0.25,
     occupancyTarget: 0.9,
-    rentRange: { room: [300, 450] }, // per bed
+    rentRange: { room: [2400, 3600] }, // per bed, for the academic year
+    rentFrequency: 'academic',
     amenities: ['Study room', 'Wi-Fi', 'Water tank'],
     buildings: [
       // Shared rooms, let by the bed: 4 to a room downstairs, 2 upstairs.

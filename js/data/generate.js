@@ -200,6 +200,14 @@ const VARIANT_NAMES = {
  * priced from the cheapest to the dearest unit it covers.
  */
 const BED_LETTERS = 'ABCDEFGHJKLMNPQRSTUV'; // as portfolioService
+
+/** The academic year containing `on`: 1 September to 31 May. */
+const ACADEMIC_MONTHS = 9;
+function academicYear(on) {
+  const d = toDay(on);
+  const y = d.getMonth() >= 7 ? d.getFullYear() : d.getFullYear() - 1; // from August, the year starting this September
+  return { start: new Date(y, 8, 1), end: new Date(y + 1, 4, 31) };
+}
 const bedsInRoom = (units, room) => units.filter((u) => u.room === room).length;
 
 function deriveVariants(db, spec, units, today) {
@@ -232,6 +240,7 @@ function deriveVariants(db, spec, units, today) {
       furnishing: first.furnishing,
       amenities: first.amenities,
       images: first.images,
+      rentFrequency: first.rentFrequency,
     }, today);
     if (beds) variant.bedSpaces = beds;
     db.variants.push(variant);
@@ -365,6 +374,7 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
       }
       // A bed let on its own: same room as its neighbours, its own lease.
       if (room) Object.assign(unit, { room, bed });
+      if (!variant && spec.rentFrequency) unit.rentFrequency = spec.rentFrequency; // e.g. a hostel: per academic year
       propertyUnits.push(unit);
       db.units.push(unit);
     };
@@ -434,12 +444,15 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
       const tenantId = `ten-${tenantSeq++}`;
       const leaseId = `lse-${leaseSeq++}`;
 
-      const termMonths = unit.type === 'room' ? 12
+      const academic = unit.rentFrequency === 'academic';
+      const termMonths = academic ? ACADEMIC_MONTHS : unit.type === 'room' ? 12
         : commercial ? pick(rng, [24, 36])
           : pick(rng, [12, 12, 24]);
       const endOffsetDays = intBetween(rng, 6, termMonths * 30 - 12);
-      const endDate = addDays(today, endOffsetDays);
-      const startDate = addDays(addMonths(endDate, -termMonths), 1);
+      // Hostel beds are let for the current academic year (September to May).
+      const year = academic ? academicYear(today) : null;
+      const endDate = academic ? year.end : addDays(today, endOffsetDays);
+      const startDate = academic ? year.start : addDays(addMonths(endDate, -termMonths), 1);
 
       const emailLocal = commercial
         ? `accounts.${slug(name).slice(0, 18)}`
@@ -456,13 +469,14 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
       // ahead, as is common in Accra. Rent on the lease is per period.
       const fr = mulberry32(hashString(`frequency:${leaseId}`))();
       const rentFrequency = unit.rentFrequency === 'daily' ? 'monthly'
+        : unit.rentFrequency === 'academic' ? 'academic'
         : commercial ? (fr < 0.7 ? 'quarterly' : 'monthly')
           : unit.type === 'room' ? (fr < 0.5 ? 'biannual' : 'monthly')
             : fr < 0.12 ? 'annual' : fr < 0.24 ? 'biannual' : 'monthly';
-      const months = { monthly: 1, quarterly: 3, biannual: 6, annual: 12 }[rentFrequency];
+      const months = { monthly: 1, quarterly: 3, biannual: 6, annual: 12, academic: 1 }[rentFrequency];
       const lease = leaseRecord({
         id: leaseId, spec, unit, tenantId, startDate, endDate, termMonths, rent: unit.rent * months, rentFrequency,
-        deposit: unit.rent * (commercial ? 3 : 2),
+        deposit: academic ? roundTo(unit.rent * 0.2, 50) : unit.rent * (commercial ? 3 : 2),
       });
       db.leases.push(lease);
       addHistory(db, { spec, unit, lease, commercial, today });
@@ -727,6 +741,26 @@ function addHistory(db, { spec, unit, lease, commercial, today }) {
   if (roll >= 0.55) return;
   const start = toDay(lease.startDate);
 
+  if (lease.rentFrequency === 'academic') {
+    // Hostel beds: last academic year, the same student (renewed) or another.
+    const prevStart = addMonths(start, -12);
+    const prevEnd = addMonths(toDay(lease.endDate), -12);
+    const renewed = roll < 0.25;
+    const tenantId = renewed ? lease.tenantId : `${lease.tenantId}-p`;
+    if (!renewed) {
+      const person = personFrom(r, false);
+      db.tenants.push(tenantRecord({ id: tenantId, orgId: spec.organisationId, commercial: false, student: true, ...person, createdAt: iso(addDays(prevStart, -14)) }));
+    }
+    const prev = leaseRecord({
+      id: `${lease.id}-${renewed ? 'p' : 'q'}`, spec, unit, tenantId, startDate: prevStart, endDate: prevEnd, termMonths: ACADEMIC_MONTHS,
+      rent: roundTo(lease.rent * 0.9, 50), deposit: lease.deposit, rentFrequency: 'academic',
+    });
+    prev.depositReturned = prev.deposit;
+    if (renewed) { prev.renewedToId = lease.id; lease.renewedFromId = prev.id; }
+    db.leases.push(prev);
+    return;
+  }
+
   if (roll < 0.25) {
     // Renewal: the same tenant's previous 12-month lease ended the day before this one began.
     const prevEnd = addDays(start, -1);
@@ -779,11 +813,14 @@ function addPipeline(db, { spec, propertyUnits, occupied, today }) {
     const tenantId = `ten-${spec.code.toLowerCase()}-u1`;
     const person = personFrom(r, commercial);
     db.tenants.push(tenantRecord({ id: tenantId, orgId: spec.organisationId, commercial, student: unit.type === 'room', ...person, createdAt: iso(addDays(today, -intBetween(r, 3, 12))) }));
-    const startDate = addDays(today, intBetween(r, 6, 35));
-    const termMonths = commercial ? 24 : 12;
+    const academic = unit.rentFrequency === 'academic';
+    // A hostel bed is booked for the next academic year.
+    const next = academic ? academicYear(addMonths(today, 12)) : null;
+    const startDate = academic ? next.start : addDays(today, intBetween(r, 6, 35));
+    const termMonths = academic ? ACADEMIC_MONTHS : commercial ? 24 : 12;
     db.leases.push(leaseRecord({
-      id: `lse-${spec.code.toLowerCase()}-u1`, spec, unit, tenantId, startDate, endDate: addDays(addMonths(startDate, termMonths), -1), termMonths,
-      rent: unit.rent, deposit: unit.rent * (commercial ? 3 : 2),
+      id: `lse-${spec.code.toLowerCase()}-u1`, spec, unit, tenantId, startDate, endDate: academic ? next.end : addDays(addMonths(startDate, termMonths), -1), termMonths,
+      rent: unit.rent, deposit: academic ? roundTo(unit.rent * 0.2, 50) : unit.rent * (commercial ? 3 : 2), ...(academic ? { rentFrequency: 'academic' } : {}),
     }));
   }
 
