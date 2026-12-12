@@ -401,7 +401,9 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
     if (ref.length < 3) { state.dupWarning = ''; return; }
     const r = await repo.checkPaymentReference(orgId, ref);
     const before = state.dupWarning;
-    state.dupWarning = r.duplicate ? `Reference ${ref} is already recorded on payment ${r.payment.reference} (${r.payment.tenantName}, ${date(r.payment.paidOn)}, ${money(r.payment.amount)}). Check this transfer is not being recorded twice.` : '';
+    state.dupWarning = !r.duplicate ? '' : r.payment
+      ? `Reference ${ref} is already recorded on payment ${r.payment.reference} (${r.payment.tenantName}, ${date(r.payment.paidOn)}, ${money(r.payment.amount)}). Check this transfer is not being recorded twice.`
+      : r.message;
     if (before !== state.dupWarning) { readPayForm(); render(); }
   });
   delegate(root, 'click', '[data-rebalance]', () => {

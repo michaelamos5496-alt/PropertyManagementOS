@@ -100,6 +100,20 @@
 
 .nav-link[aria-current="page"] svg { color: var(--color-accent); }
 
+/* The stretching highlight (js/components/navPill.js) draws the current item's
+   background; the link itself stays clear so the pill shows through. */
+.sidebar__nav.has-pill { position: relative; }
+.sidebar__nav.has-pill > .nav-link { z-index: 1; }
+.sidebar__nav.has-pill > .nav-link[aria-current="page"] { background: transparent; box-shadow: none; }
+.nav-pill {
+  position: absolute;
+  z-index: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+}
+
 .nav-link__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .nav-link__count {

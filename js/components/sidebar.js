@@ -2,7 +2,8 @@
  * Sidebar — brand, primary navigation, demo-data notice and collapse control.
  */
 
-import { html, mount, $$ } from '../utils/dom.js';
+import { html, mount, $, $$ } from '../utils/dom.js';
+import { createNavPill } from './navPill.js';
 import { store } from '../utils/store.js';
 import { navFor } from '../navigation.js';
 import { can, isCloud } from '../services/repository.js';
@@ -62,17 +63,24 @@ export function createSidebar(el, { onToggle, onFeedback, isDemoCompany = () => 
         </button>
       </div>
     `);
-    setActive(currentId);
+    pill?.destroy();
+    pill = createNavPill($('.sidebar__nav', el));
+    setActive(currentId, { animate: false });
     markEnd();
   }
 
   let currentId = null;
-  function setActive(id) {
+  let pill = null;
+  /** Mark the current page; the highlight stretches across to it (navPill.js). */
+  function setActive(id, { animate = true } = {}) {
     currentId = id;
+    let current = null;
     $$('[data-nav]', el).forEach((link) => {
-      if (link.dataset.nav === id) link.setAttribute('aria-current', 'page');
+      if (link.dataset.nav === id) { link.setAttribute('aria-current', 'page'); current = link; }
       else link.removeAttribute('aria-current');
     });
+    if (animate) pill?.moveTo(current);
+    else pill?.snap(current);
   }
 
   function setCounts(next) {

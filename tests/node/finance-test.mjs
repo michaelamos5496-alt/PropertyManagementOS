@@ -64,6 +64,24 @@ const arrears = await repo.getArrears(org, { tenantId: tenant.id });
 const row = arrears.rows.find((x) => x.id === od.id);
 assert(row && row.daysOverdue === 10 && row.bucket === 'd8_30' && row.status === 'overdue', `T5 overdue ${row?.daysOverdue} days, bucket ${row?.bucket}`);
 
+// Test 5b: a transaction reference is recorded once, across rent payments and deposit receipts
+{
+  const depX = db.deposits.find((d) => d.leaseId === lease.id);
+  let e5 = null; try { await repo.recordDepositTransaction(depX.id, { type: 'receipt', amount: '1', date: today, method: 'mobile_money', transactionRef: 'MM T 0001' }); } catch (e) { e5 = e; }
+  assert(e5?.field === 'transactionRef' && /payment PAY-/.test(e5.message), `T5b deposit receipt reusing a rent payment's reference refused (${e5?.message})`);
+  await repo.recordDepositTransaction(depX.id, { type: 'receipt', amount: '1', date: today, method: 'mobile_money', transactionRef: 'DEP-MM-9001' });
+  let e6 = null; try { await repo.recordPayment(org, { tenantId: tenant.id, leaseId: lease.id, amount: '10', paidOn: today, method: 'mobile_money', transactionRef: 'dep-mm-9001', allocations: [], acceptCredit: true }); } catch (e) { e6 = e; }
+  assert(e6?.field === 'transactionRef' && /deposit payment/.test(e6.message), 'T5b rent payment reusing a deposit receipt\'s reference refused');
+  let e7 = null; try { await repo.recordDepositTransaction(depX.id, { type: 'receipt', amount: '1', date: today, method: 'bank_transfer', transactionRef: 'DEP-MM-9001' }); } catch (e) { e7 = e; }
+  assert(e7?.field === 'transactionRef', 'T5b second deposit receipt with the same reference refused');
+  const chk = await repo.checkPaymentReference(org, 'DEP MM 9001');
+  assert(chk.duplicate && /deposit payment/.test(chk.message), 'T5b payment form warns about a reference used on a deposit');
+  const txn = db.depositTransactions.find((t) => t.transactionRef === 'DEP-MM-9001');
+  await repo.reverseDepositTransaction(txn.id, { reason: 'Test receipt, undone' });
+  const free = await repo.checkPaymentReference(org, 'DEP-MM-9001');
+  assert(!free.duplicate, 'T5b a reversed deposit receipt frees its reference');
+}
+
 // Test 6: deposit excluded from income
 const period6 = { from: today, to: today };
 const before = await repo.getFinanceOverview(org, period6);

@@ -438,7 +438,8 @@ export async function getCharge(chargeId) {
 /* Payments                                                                */
 /* ====================================================================== */
 
-const normRef = (v) => text(v, 80).replace(/\s+/g, '').toUpperCase();
+// References compare without spaces, dashes or other punctuation, in any case (MM-T 0001 = mmt0001).
+const normRef = (v) => text(v, 80).replace(/[^0-9a-z]/gi, '').toUpperCase();
 
 /** The confirmed payment already carrying this transaction reference, if any. */
 function duplicateReference(orgId, ref, excludeId = null) {
@@ -447,11 +448,34 @@ function duplicateReference(orgId, ref, excludeId = null) {
   return db.payments.find((p) => p.organisationId === orgId && p.id !== excludeId && p.status !== 'reversed' && normRef(p.transactionRef) === key) || null;
 }
 
+/**
+ * Money received is recorded once: a transaction reference (MoMo ID, bank or
+ * cheque number) already on a rent payment or a deposit receipt, not
+ * reversed, can't be used again. Refunds paid out are checked among refunds.
+ * Returns a sentence naming where it is already recorded, or ''.
+ */
+function referenceInUse(orgId, ref, { outgoing = false } = {}) {
+  const key = normRef(ref);
+  if (!key) return '';
+  if (!outgoing) {
+    const pay = duplicateReference(orgId, ref);
+    if (pay) return `Reference ${text(ref, 60)} is already recorded on payment ${pay.reference} (${byId(db.tenants, pay.tenantId)?.name || 'a tenant'}, ${pay.paidOn}). Check you are not recording it twice.`;
+  }
+  const types = outgoing ? ['refund'] : ['receipt'];
+  const txn = (db.depositTransactions || []).find((t) => t.organisationId === orgId && !t.reversedAt && types.includes(t.type) && normRef(t.transactionRef) === key);
+  if (!txn) return '';
+  const deposit = byId(db.deposits, txn.depositId);
+  const who = byId(db.tenants, deposit?.tenantId)?.name || 'a tenant';
+  return `Reference ${text(ref, 60)} is already recorded on deposit ${outgoing ? 'refund' : 'payment'} ${txn.reference} (${who}, ${txn.date}). Check you are not recording it twice.`;
+}
+
 /** For the payment form's live check. */
 export async function checkPaymentReference(orgId, ref) {
   await latency(0);
   const dup = duplicateReference(orgId, ref);
-  return dup ? clone({ duplicate: true, payment: paymentView(dup) }) : { duplicate: false };
+  if (dup) return clone({ duplicate: true, payment: paymentView(dup) });
+  const message = referenceInUse(orgId, ref);
+  return message ? { duplicate: true, message } : { duplicate: false };
 }
 
 /**
@@ -520,8 +544,8 @@ export async function recordPayment(orgId, input) {
   if (REFERENCE_REQUIRED.has(method) && transactionRef.length < 3) {
     fail(method === 'mobile_money' ? 'Enter the Mobile Money transaction ID.' : method === 'cheque' ? 'Enter the cheque number.' : 'Enter the transaction reference.', 'transactionRef');
   }
-  const dup = duplicateReference(orgId, transactionRef);
-  if (dup) fail(`Reference ${transactionRef} is already recorded on payment ${dup.reference} (${byId(db.tenants, dup.tenantId)?.name}, ${dup.paidOn}). Check you are not recording it twice.`, 'transactionRef');
+  const inUse = referenceInUse(orgId, transactionRef);
+  if (inUse) fail(inUse, 'transactionRef');
   let momoNetwork = '';
   let senderNumber = '';
   if (method === 'mobile_money') {
@@ -860,6 +884,10 @@ export async function recordDepositTransaction(depositId, input) {
   const method = type === 'receipt' || type === 'refund' ? (Object.hasOwn(PAYMENT_METHODS, input.method) ? input.method : fail('Choose the payment method.', 'method')) : '';
   const transactionRef = text(input.transactionRef, 60);
   if (method && REFERENCE_REQUIRED.has(method) && transactionRef.length < 3) fail('Enter the transaction reference.', 'transactionRef');
+  if (method) {
+    const inUse = referenceInUse(deposit.organisationId, transactionRef, { outgoing: type === 'refund' });
+    if (inUse) fail(inUse, 'transactionRef');
+  }
 
   const txn = {
     id: newId('dtx'), organisationId: deposit.organisationId, depositId, reference: nextReference(deposit.organisationId, 'DTX'),
