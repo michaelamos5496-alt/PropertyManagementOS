@@ -207,7 +207,7 @@ export const demoPropertySpecs = [
     organisationId: DEMO_ORG,
     code: 'CCH',
     name: 'Abura Student Hostel',
-    type: 'rooms',
+    type: 'hostel',
     address: 'Abura Junction',
     area: 'Abura',
     city: 'Cape Coast',
@@ -219,10 +219,11 @@ export const demoPropertySpecs = [
     manager: 'Fiifi Acquah',
     landSizeAcres: 0.25,
     occupancyTarget: 0.9,
-    rentRange: { room: [650, 950] },
+    rentRange: { room: [300, 450] }, // per bed
     amenities: ['Study room', 'Wi-Fi', 'Water tank'],
     buildings: [
-      { code: 'H', name: 'Hostel Block', floors: [floor(0, 10, 'room'), floor(1, 10, 'room')] },
+      // Shared rooms, let by the bed: 4 to a room downstairs, 2 upstairs.
+      { code: 'H', name: 'Hostel Block', floors: [floor(0, 10, 'room', { beds: 4 }), floor(1, 10, 'room', { beds: 2 })] },
     ],
   },
 ];

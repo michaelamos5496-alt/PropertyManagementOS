@@ -11,6 +11,8 @@ export const PROPERTY_TYPES = {
   apartments: { label: 'Apartment complex', category: 'residential', defaultUnit: 'apartment' },
   commercial: { label: 'Commercial building', category: 'commercial', defaultUnit: 'office' },
   rooms: { label: 'Rooms for rent', category: 'rooms', defaultUnit: 'room' },
+  // Rooms shared by several tenants: each bed is let as its own unit.
+  hostel: { label: 'Hostel', category: 'rooms', defaultUnit: 'room', byBed: true },
   townhouses: { label: 'Townhouse estate', category: 'residential', defaultUnit: 'house' },
   mixed: { label: 'Mixed-use building', category: 'commercial', defaultUnit: 'apartment' },
 };
@@ -110,6 +112,7 @@ export const DEFAULT_PROPERTY_PHOTO = {
   apartments: PHOTO_LIBRARY.property[0].src,
   commercial: PHOTO_LIBRARY.property[1].src,
   rooms: PHOTO_LIBRARY.property[7].src,
+  hostel: PHOTO_LIBRARY.property[7].src,
   townhouses: PHOTO_LIBRARY.property[4].src,
   mixed: PHOTO_LIBRARY.property[5].src,
 };

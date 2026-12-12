@@ -199,10 +199,13 @@ const VARIANT_NAMES = {
  * For the sample portfolios: one variant per unit type and bedroom count,
  * priced from the cheapest to the dearest unit it covers.
  */
+const BED_LETTERS = 'ABCDEFGHJKLMNPQRSTUV'; // as portfolioService
+const bedsInRoom = (units, room) => units.filter((u) => u.room === room).length;
+
 function deriveVariants(db, spec, units, today) {
   const groups = new Map();
   for (const u of units) {
-    const key = `${u.type}-${u.bedrooms ?? 'x'}`;
+    const key = `${u.type}-${u.bedrooms ?? 'x'}${u.room ? `-b${bedsInRoom(units, u.room)}` : ''}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(u);
   }
@@ -215,7 +218,8 @@ function deriveVariants(db, spec, units, today) {
     const rents = list.map((u) => u.rent);
     const min = Math.min(...rents);
     const max = Math.max(...rents);
-    const named = VARIANT_NAMES[first.type]?.(first.bedrooms);
+    const beds = first.room ? bedsInRoom(units, first.room) : 0;
+    const named = beds ? `${beds}-in-a-room` : VARIANT_NAMES[first.type]?.(first.bedrooms);
     const variant = variantRecord(spec, {
       key,
       name: named || UNIT_TYPES[first.type]?.label || 'Unit',
@@ -229,6 +233,7 @@ function deriveVariants(db, spec, units, today) {
       amenities: first.amenities,
       images: first.images,
     }, today);
+    if (beds) variant.bedSpaces = beds;
     db.variants.push(variant);
     list.forEach((u) => { u.variantId = variant.id; });
   }
@@ -327,7 +332,7 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
 
     /* ---- Physical hierarchy ---- */
     const propertyUnits = [];
-    const makeUnit = ({ label, type, buildingId = null, floorId = null, variantKey = null }) => {
+    const makeUnit = ({ label, type, buildingId = null, floorId = null, variantKey = null, room = null, bed = null }) => {
       const unitId = `unit-${spec.code}-${label}`.toLowerCase();
       const variant = variantKey ? variantByKey.get(variantKey) : null;
       let unit;
@@ -358,6 +363,8 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
           variantId: null,
         };
       }
+      // A bed let on its own: same room as its neighbours, its own lease.
+      if (room) Object.assign(unit, { room, bed });
       propertyUnits.push(unit);
       db.units.push(unit);
     };
@@ -372,7 +379,13 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
 
         for (let i = 0; i < f.count; i += 1) {
           const variantKey = f.variants ? f.variants[i % f.variants.length] : null;
-          makeUnit({ label: unitLabel(b, f, i), type: f.unitType, buildingId, floorId, variantKey });
+          const label = unitLabel(b, f, i);
+          // floor.beds > 1: a shared room, each bed a unit of its own (H-G01-A, H-G01-B …).
+          if (f.beds > 1) {
+            for (let k = 0; k < f.beds; k += 1) makeUnit({ label: `${label}-${BED_LETTERS[k]}`, room: label, bed: BED_LETTERS[k], type: f.unitType, buildingId, floorId, variantKey });
+            const beds = propertyUnits.slice(-f.beds);
+            beds.forEach((u) => { u.rent = beds[0].rent; }); // one price per bed in a room
+          } else makeUnit({ label, type: f.unitType, buildingId, floorId, variantKey });
         }
       }
     }
@@ -395,7 +408,8 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
     const blocked = new Set(tickets.filter((t) => t.blocksOccupancy && t.status !== 'resolved').map((t) => t.unitLabel));
     const mustOccupy = new Set(tickets.filter((t) => !t.blocksOccupancy).map((t) => t.unitLabel));
 
-    propertyUnits.forEach((u) => { if (blocked.has(u.label)) u.status = 'maintenance'; });
+    // A ticket naming a shared room takes all of its beds off the market.
+    propertyUnits.forEach((u) => { if (blocked.has(u.label) || (u.room && blocked.has(u.room))) u.status = 'maintenance'; });
 
     const lettable = propertyUnits.filter((u) => u.status !== 'maintenance');
     const target = Math.min(lettable.length, Math.round(propertyUnits.length * spec.occupancyTarget));
@@ -482,7 +496,7 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
   /* ---- Maintenance ---- */
   for (const m of maintenanceSpecs) {
     const property = db.properties.find((p) => p.id === m.propertyId);
-    const unit = m.unitLabel ? db.units.find((u) => u.propertyId === m.propertyId && u.label === m.unitLabel) : null;
+    const unit = m.unitLabel ? db.units.find((u) => u.propertyId === m.propertyId && (u.label === m.unitLabel || u.room === m.unitLabel)) : null;
     db.maintenance.push({
       id: m.id,
       organisationId: property.organisationId,

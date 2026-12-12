@@ -346,7 +346,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
             ${field({ name: 'sizeSqm', label: 'Size (m²)', optional: true, control: html`<input class="input num" name="sizeSqm" type="number" min="1" step="0.1" value="${u.sizeSqm ?? ''}" inputmode="decimal">` })}
           </div>
           ${editing ? (unit.room ? html`<p class="meta">Bed ${unit.bed} in room ${unit.room}, let on its own lease.</p>` : '') : html`<div class="form-grid">
-            ${field({ name: 'bedSpaces', label: 'Beds let separately', optional: true, hint: 'For a room shared by several tenants (e.g. a hostel room with 4 beds): each bed gets its own tenant, lease and rent. The rent above is per bed. Leave blank to let the room whole.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${u.bedSpaces ?? ''}" inputmode="numeric" placeholder="–">` })}
+            ${field({ name: 'bedSpaces', label: PROPERTY_TYPES[property.type]?.byBed ? 'Beds in this room' : 'Beds let separately', optional: true, hint: 'For a room shared by several tenants (e.g. a hostel room with 4 beds): each bed gets its own tenant, lease and rent. The rent above is per bed. Leave blank to let the room whole.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${u.bedSpaces ?? ''}" inputmode="numeric" placeholder="–">` })}
           </div>
           <p class="meta" data-beds-note aria-live="polite"></p>`}
           <div class="form-grid">
@@ -579,7 +579,7 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
             ${field({ name: 'sizeSqm', label: 'Size (m²)', optional: true, control: html`<input class="input num" name="sizeSqm" type="number" min="1" step="0.1" value="${v.sizeSqm ?? ''}" inputmode="decimal">` })}
           </div>
           <div class="form-grid">
-            ${field({ name: 'bedSpaces', label: 'Beds let separately', optional: true, hint: 'For rooms shared by several tenants (e.g. hostel rooms with 4 beds): each new room of this kind becomes that many beds, each with its own tenant, lease and rent. The rent below is then per bed. Rooms already created don’t change.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${v.bedSpaces ?? ''}" inputmode="numeric" placeholder="–">` })}
+            ${field({ name: 'bedSpaces', label: PROPERTY_TYPES[property.type]?.byBed ? 'Beds per room' : 'Beds let separately', optional: true, hint: 'For rooms shared by several tenants (e.g. hostel rooms with 4 beds): each new room of this kind becomes that many beds, each with its own tenant, lease and rent. The rent below is then per bed. Rooms already created don’t change.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${v.bedSpaces ?? ''}" inputmode="numeric" placeholder="–">` })}
           </div>`)}
 
         ${section('Price', html`
