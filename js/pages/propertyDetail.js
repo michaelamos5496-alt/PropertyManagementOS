@@ -173,7 +173,7 @@ function overviewTab(p) {
                 <span class="building__icon">${icon('building', 18)}</span>
                 <span class="list-row__body">
                   <span class="list-row__title" style="display:block">${b.name}</span>
-                  <span class="list-row__sub" style="display:block">${pluralize(b.floors.length, 'floor')} · ${pluralize(b.occupancy.total, 'unit')} · ${b.occupancy.vacant} vacant</span>
+                  <span class="list-row__sub" style="display:block">${pluralize(b.floors.length, 'floor')} · ${unitCount(b.floors.flatMap((f) => f.units))} · ${b.occupancy.vacant} vacant</span>
                   <span style="display:block;margin-top:8px">${meter(b.occupancy.rate, { label: `${b.name} occupancy` })}</span>
                 </span>
                 <span class="list-row__end num">${percent(b.occupancy.rate, 0)}</span>
@@ -277,9 +277,52 @@ function unitTile(p, u) {
     </a>`;
 }
 
-const addTile = (attrs, label) => html`
+/**
+ * Tiles for a list of units: a room let by the bed is one tile, its beds
+ * small links inside it (each bed keeps its own tenant and lease).
+ */
+function unitTiles(p, units) {
+  const out = [];
+  const rooms = new Map();
+  for (const u of units) {
+    if (!u.room) { out.push(u); continue; }
+    if (!rooms.has(u.room)) { rooms.set(u.room, []); out.push({ roomOf: u.room }); }
+    rooms.get(u.room).push(u);
+  }
+  return out.map((x) => (x.roomOf ? roomTile(p, x.roomOf, rooms.get(x.roomOf)) : unitTile(p, x)));
+}
+
+function roomTile(p, room, beds) {
+  beds.sort((a, b) => String(a.bed).localeCompare(String(b.bed)));
+  const let_ = beds.filter((b) => b.status === 'occupied').length;
+  const vacant = beds.filter((b) => b.status === 'vacant').length;
+  const status = let_ === beds.length ? 'occupied'
+    : beds.every((b) => b.status === 'maintenance') ? 'maintenance'
+      : let_ ? 'partial' : 'vacant';
+  const total = beds.reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
+  const first = beds.find((b) => b.status === 'vacant') || beds[0];
+  return html`
+    <div class="unit-tile unit-tile--room unit-tile--${status}">
+      <a class="unit-tile__label" href="${unitHref(p, first)}">${room}</a>
+      <span class="unit-tile__meta">${beds.length} beds · ${status === 'maintenance' ? 'under repair' : `${let_} let${vacant ? `, ${vacant} vacant` : ''}`}</span>
+      <span class="unit-tile__meta num">${money(total, { whole: true })} / room</span>
+      <span class="unit-tile__beds">
+        ${beds.map((b) => html`<a class="bed-chip bed-chip--${b.status}" href="${unitHref(p, b)}" title="Bed ${b.bed}: ${b.tenantName || UNIT_STATUS[b.status].label} · ${money(b.rent, { whole: true })}" aria-label="Bed ${b.bed} of room ${room}, ${b.tenantName || UNIT_STATUS[b.status].label}">${b.bed}</a>`)}
+      </span>
+    </div>`;
+}
+
+/** "4 units" or, with rooms let by the bed, "1 room · 4 beds" */
+function unitCount(units) {
+  const beds = units.filter((u) => u.room);
+  if (!beds.length) return pluralize(units.length, 'unit');
+  const rooms = new Set(beds.map((u) => u.room)).size + (units.length - beds.length);
+  return `${pluralize(rooms, 'room')} · ${pluralize(beds.length, 'bed')}`;
+}
+
+const addTile = (attrs, label, text = 'Add unit') => html`
   <button class="unit-tile unit-tile--add" type="button" ${attrs} aria-label="${label}">
-    ${icon('plus', 16)}<span class="unit-tile__meta">Add unit</span>
+    ${icon('plus', 16)}<span class="unit-tile__meta">${text}</span>
   </button>`;
 
 function archivedSection(p) {
@@ -354,7 +397,7 @@ function structureTab(p, { showArchived }) {
               <span class="building__icon">${icon('building', 19)}</span>
               <div>
                 <h3 class="h3">${b.name} <span class="building__code">${b.code}</span></h3>
-                <p class="meta">${pluralize(b.floors.length, 'floor')} · ${pluralize(b.occupancy.total, 'unit')} · ${b.occupancy.occupied} occupied · ${b.occupancy.vacant} vacant${b.occupancy.maintenance ? ` · ${b.occupancy.maintenance} in works` : ''}</p>
+                <p class="meta">${pluralize(b.floors.length, 'floor')} · ${unitCount(b.floors.flatMap((f) => f.units))} · ${b.occupancy.occupied} occupied · ${b.occupancy.vacant} vacant${b.occupancy.maintenance ? ` · ${b.occupancy.maintenance} in works` : ''}</p>
                 ${b.description ? html`<p class="meta" style="margin-top:4px">${b.description}</p>` : ''}
               </div>
             </div>
@@ -367,12 +410,12 @@ function structureTab(p, { showArchived }) {
             <div class="floor">
               <div class="floor__label">
                 <span class="floor__name">${f.name}</span>
-                <small>Level ${f.level} · ${pluralize(f.units.length, 'unit')}</small>
+                <small>Level ${f.level} · ${unitCount(f.units)}</small>
                 ${editable ? html`<span class="floor__menu">${menuButton('data-floor-menu', f.id, `Actions for ${b.name}, ${f.name}`)}</span>` : ''}
               </div>
               <div class="unit-tiles">
-                ${f.units.map((u) => unitTile(p, u))}
-                ${editable ? addTile(`data-add-unit-floor="${f.id}" data-building="${b.id}"`, `Add a unit to ${b.name}, ${f.name}`) : ''}
+                ${unitTiles(p, f.units)}
+                ${editable ? addTile(`data-add-unit-floor="${f.id}" data-building="${b.id}"`, `Add a unit to ${b.name}, ${f.name}`, repo.catalog.PROPERTY_TYPES[p.type]?.byBed ? 'Add room' : 'Add unit') : ''}
               </div>
             </div>`)
           : html`<div class="floor floor--empty"><p class="meta">No floors yet.</p>${editable ? html`<button class="btn btn--secondary btn--sm" type="button" data-add-floor-building="${b.id}">${icon('plus', 14)} Add a floor</button>` : ''}</div>`}
@@ -390,7 +433,7 @@ function structureTab(p, { showArchived }) {
             </div>
           </div>
           <div class="unit-tiles">
-            ${p.directUnits.map((u) => unitTile(p, u))}
+            ${unitTiles(p, p.directUnits)}
             ${editable ? addTile('data-add-unit-direct', 'Add a room directly under the property') : ''}
           </div>
         </article>` : ''}

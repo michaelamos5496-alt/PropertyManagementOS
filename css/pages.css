@@ -325,6 +325,18 @@ a.kpi:hover { background: rgba(255, 255, 255, 0.1); }
 .unit-tile--vacant { --unit-color: var(--color-danger); background: rgba(255, 252, 250, 1); }
 .unit-tile--maintenance { --unit-color: #C48C34; }
 .unit-tile--reserved { --unit-color: var(--color-info); }
+/* A room let by the bed: one tile, its beds as small links. */
+.unit-tile--partial { --unit-color: #C9A227; }
+.unit-tile--room { grid-column: span 2; }
+.unit-tile--room .unit-tile__label { color: inherit; text-decoration: none; }
+.unit-tile--room .unit-tile__label:hover { text-decoration: underline; }
+.unit-tile__beds { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.bed-chip { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 6px; font-size: var(--text-2xs); font-weight: var(--weight-medium); color: inherit; text-decoration: none; border: 1px solid var(--color-line-strong); background: var(--color-surface, transparent); }
+.bed-chip--occupied { background: color-mix(in srgb, var(--color-success) 22%, transparent); border-color: color-mix(in srgb, var(--color-success) 55%, transparent); }
+.bed-chip--vacant { border-style: dashed; border-color: color-mix(in srgb, var(--color-danger) 60%, transparent); }
+.bed-chip--maintenance { background: color-mix(in srgb, #C48C34 22%, transparent); border-color: #C48C34; }
+.bed-chip--reserved { border-color: var(--color-info); }
+.bed-chip:hover { border-color: var(--color-accent); }
 
 .doc-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: var(--color-info); background: var(--color-info-soft); flex: none; }
 
