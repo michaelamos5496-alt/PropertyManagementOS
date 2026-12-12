@@ -8,7 +8,7 @@
  * workspace survives refreshes and data changes without losing its place.
  */
 
-import { html, mount, $, $$, delegate, createCleanup } from '../utils/dom.js';
+import { html, raw, mount, $, $$, delegate, createCleanup } from '../utils/dom.js';
 import { money, number, percent, date, dateShort, monthYear, timeAgo, pluralize } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
@@ -27,6 +27,7 @@ import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
 import { termLabel } from '../services/rentSchedule.js';
+import { sweepPage } from '../components/rowSweep.js';
 
 // What the signed-in member may change (their role; see services/access.js).
 const canEditProperty = () => repo.can('properties', 'manage');
@@ -320,8 +321,9 @@ function unitCount(units) {
   return `${pluralize(rooms, 'room')} · ${pluralize(beds.length, 'bed')}`;
 }
 
+// attrs: data attributes built here from record ids (never user text), so not escaped.
 const addTile = (attrs, label, text = 'Add unit') => html`
-  <button class="unit-tile unit-tile--add" type="button" ${attrs} aria-label="${label}">
+  <button class="unit-tile unit-tile--add" type="button" ${raw(attrs)} aria-label="${label}">
     ${icon('plus', 16)}<span class="unit-tile__meta">${text}</span>
   </button>`;
 
@@ -1020,9 +1022,7 @@ export default async function propertyDetailPage(ctx) {
         });
         panel.setAttribute('aria-labelledby', `tab-${id}`);
         rerender();
-        panel.classList.remove('tab-panel');
-        void panel.offsetWidth;
-        panel.classList.add('tab-panel');
+        sweepPage(panel);
         ctx.setQuery({ tab: id === 'overview' ? null : id, units: null, uq: null, activity: null });
       };
 

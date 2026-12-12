@@ -65,3 +65,53 @@ export function sweepSwap(oldCard, oldRect, newCard, host) {
   sweepOut(oldCard).then(() => oldCard.remove());
   sweepIn(newCard, { delay: 240 });
 }
+
+/* ---- Pages --------------------------------------------------------------- */
+
+/**
+ * The blocks a page is made of, in reading order: the header's lines, then
+ * each card. Layout wrappers (grids, flex rows of cards) are looked through,
+ * so their cards move one by one; a card moves as a whole.
+ */
+function pageBlocks(view) {
+  const out = [];
+  const visit = (el, depth) => {
+    if (el.hidden || !el.getClientRects().length) return;
+    if (el.matches('.page-head, .property-head')) {
+      for (const k of el.children) {
+        if (k.tagName === 'DIV' && k.children.length > 1) out.push(...[...k.children].filter((c) => c.getClientRects().length));
+        else if (k.getClientRects().length) out.push(k);
+      }
+      return;
+    }
+    const kids = [...el.children];
+    const wrapper = !el.matches('.card, [class*="card "], table, form, ul, ol') && depth < 2 && kids.length > 1
+      && /grid|flex/.test(getComputedStyle(el).display);
+    if (wrapper) { kids.forEach((k) => visit(k, depth + 1)); return; }
+    out.push(el);
+  };
+  [...view.children].forEach((el) => visit(el, 0));
+  // Only what is on screen moves; the rest is simply there when scrolled to.
+  const bottom = window.innerHeight * 1.1;
+  return out.filter((el) => el.getBoundingClientRect().top < bottom).slice(0, 28);
+}
+
+/**
+ * Arrive at a page: its blocks rise in from top to bottom, the wave's edge
+ * bending along a fresh bow each time (reading order leads; the bow shapes it).
+ */
+export function sweepPage(view, { duration = 520 } = {}) {
+  if (!view || reduced() || !view.animate) return;
+  const blocks = pageBlocks(view);
+  if (!blocks.length) return;
+  const n = blocks.length;
+  const bow = rowOffsets(n);
+  const spread = Math.min(380, 45 * n);
+  blocks.forEach((el, i) => {
+    const order = n > 1 ? i / (n - 1) : 0;
+    el.animate(
+      [{ opacity: 0, transform: 'translateY(18px)', filter: 'blur(3px)' }, { opacity: 1, transform: 'none', filter: 'none' }],
+      { duration, delay: (order * 0.65 + bow[i] * 0.35) * spread, easing: EASE_OUT, fill: 'backwards' },
+    );
+  });
+}

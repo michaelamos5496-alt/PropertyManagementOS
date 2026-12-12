@@ -38,6 +38,7 @@ import * as cloudAuth from './components/cloudAuth.js';
 import { openFeedback } from './components/feedback.js';
 import { createSyncBanner } from './components/syncBanner.js';
 import { createDemoStrip, fitHeroToStrip } from './components/demoStrip.js';
+import { sweepPage } from './components/rowSweep.js';
 import { ROLES } from './data/team.js';
 import { countUp } from './utils/countUp.js';
 
@@ -384,6 +385,7 @@ async function renderRoute({ route, params, query, path }, { preserveScroll = fa
   if (!samePage) {
     void view.offsetWidth; // restart the enter animation
     view.classList.add('is-entering');
+    sweepPage(view);
     if (!preserveScroll) window.scrollTo({ top: 0, behavior: 'instant' });
     view.focus({ preventScroll: true });
   }
