@@ -752,7 +752,7 @@ export async function suggestUnitLabels(propertyId, input = {}) {
   return clone(planLabels(property, { ...input, count }));
 }
 
-/** input: { buildingId, level, name?, units?, variantId? } or, without a variant, { unitType?, rent?, rentFrequency? } */
+/** input: { buildingId, level, name?, units?, variantId? } or, without a variant, { unitType?, rent?, rentFrequency?, bedSpaces? } */
 export async function createFloor(input) {
   await latency(200);
   const building = requireLive(byId(db.buildings, input.buildingId), 'Building');
@@ -766,7 +766,8 @@ export async function createFloor(input) {
   const rentFrequency = !pricesLocked() && RENT_FREQUENCIES[input.rentFrequency] ? input.rentFrequency : 'monthly';
 
   const floor = addFloorRecord(building, fields);
-  const made = !count ? 0 : addUnitsToFloor(floor, building, variant ? { count, ...unitSpecFromVariant(variant) } : { count, unitType, rent, rentFrequency });
+  const bedSpaces = variant ? null : bedSpacesOf(input); // rooms let by the bed
+  const made = !count ? 0 : addUnitsToFloor(floor, building, variant ? { count, ...unitSpecFromVariant(variant) } : { count, unitType, rent, rentFrequency, bedSpaces });
   logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Floor added', detail: `${building.name} · ${floor.name}${made ? ` · ${made} ${made === 1 ? 'unit' : 'units'}` : ''}` });
   commit({ type: 'floor:created', id: floor.id });
   return clone({ ...floor, unitsCreated: made });

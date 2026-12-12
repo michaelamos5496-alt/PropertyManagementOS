@@ -204,6 +204,7 @@ export function showHome({ signedIn = false } = {}) {
             <div class="home-hero__cta">${cta('pill--lg')}</div>
             <p class="home-hero__demo">Or <button type="button" data-choose="signin">${signedIn ? 'open your dashboard' : 'log in'}</button>. The demo needs no account and uses a made-up company.</p>
           </div>
+          <div class="home-device-stage">
           <figure class="home-device">
             <div class="home-device__lid">
               <div class="home-device__screen">
@@ -212,6 +213,7 @@ export function showHome({ signedIn = false } = {}) {
             </div>
             <div class="home-device__base" aria-hidden="true"></div>
           </figure>
+          </div>
         </section>
 
         <section class="home-tiles" id="home-benefits" aria-label="What FIE does">
@@ -331,9 +333,11 @@ export function showHome({ signedIn = false } = {}) {
     const motionOn = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (motionOn) {
       page.classList.add('home--motion');
+      // The 3D laptop (three.js) loads alongside; the flat one is the fallback.
+      const laptop3d = import('./laptop3d.js').then((m) => m.mountLaptop3d(page)).catch(() => false);
       waitForMotion().then((Motion) => {
         if (!page.isConnected) return;
-        if (Motion) animatePage(page, Motion);
+        if (Motion) animatePage(page, Motion, laptop3d);
         else page.classList.remove('home--motion');
       });
     }
@@ -378,7 +382,7 @@ function waitForMotion(limit = 2500) {
 const SPRING = { type: 'spring', stiffness: 120, damping: 22, mass: 1 };
 const EASE = [0.22, 1, 0.36, 1];
 
-function animatePage(page, { animate, scroll, stagger }) {
+function animatePage(page, { animate, scroll, stagger }, laptop3d = Promise.resolve(false)) {
   const $$ = (sel, el = page) => [...el.querySelectorAll(sel)];
   // Play each part once, when it comes into view or has been scrolled past
   // (a jump with the End key or a far link still shows everything).
@@ -404,12 +408,18 @@ function animatePage(page, { animate, scroll, stagger }) {
   rise($$('.home-line'), { delay: 0.08, y: 56, gap: 0.12 });
   rise($$('.home-hero__lede, .home-hero__cta, .home-hero__demo'), { delay: 0.45, y: 24, gap: 0.1, blur: false });
 
-  // The laptop rises, tilts upright and grows as you scroll to it.
+  // The 3D laptop opens as you scroll (js/components/laptop3d.js). Without
+  // it, the flat laptop rises, tilts upright and grows as you scroll to it.
   const device = page.querySelector('.home-device');
   if (device) {
-    animate(device, { opacity: [0, 1] }, { duration: 1, delay: 0.5, ease: EASE });
-    scroll(animate(device, { y: [120, 0], scale: [0.86, 1], rotateX: [22, 0] }, { ease: 'linear' }),
-      { container: page, target: device, offset: ['start end', 'center center'] });
+    laptop3d.then((on) => {
+      if (!page.isConnected) return;
+      animate(device, { opacity: [0, 1] }, { duration: 1, delay: on ? 0.2 : 0.5, ease: EASE });
+      if (!on) {
+        scroll(animate(device, { y: [120, 0], scale: [0.86, 1], rotateX: [22, 0] }, { ease: 'linear' }),
+          { container: page, target: device, offset: ['start end', 'center center'] });
+      }
+    });
   }
 
   // Tiles: the tile, then its picture.

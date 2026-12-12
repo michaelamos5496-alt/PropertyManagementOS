@@ -104,7 +104,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-foot__top nav a:hover { text-decoration: underline; }
 
 /* ---- Hero ------------------------------------------------------------- */
-.home-hero { padding: 88px 22px 0; overflow: hidden; text-align: center; }
+.home-hero { padding: 88px 22px 0; overflow-x: clip; text-align: center; }
 .home-hero__text { max-width: 900px; margin: 0 auto; }
 .home-hero__eyebrow { margin-bottom: 14px !important; color: var(--muted); font-size: 21px; font-weight: 600; letter-spacing: 0.004em; }
 .home-hero__title { font-size: clamp(44px, 7.4vw, 88px); font-weight: 700; line-height: 1.04; letter-spacing: -0.035em; }
@@ -297,6 +297,14 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-hero__title, .home-device { will-change: transform; }
 .home-hero { perspective: 1400px; }
 .home-device { transform-origin: 50% 100%; }
+/* The 3D laptop (js/components/laptop3d.js): a canvas over the flat laptop,
+   held in view while its lid opens; the flat one stays underneath, hidden. */
+.home-device__3d { position: absolute; z-index: 1; left: -12%; top: -8%; width: 124%; height: 118%; opacity: 0; transition: opacity 0.6s ease; pointer-events: none; }
+.home-device__3d.is-ready { opacity: 1; }
+.home--3d .home-device-stage::after { content: ""; display: block; height: 90vh; }
+.home--3d .home-device { position: sticky; top: max(64px, calc(50vh - min(1040px, 92vw) * 0.34)); }
+.home--3d .home-device__lid, .home--3d .home-device__base { visibility: hidden; }
+@media (max-width: 560px) { .home--3d .home-device-stage::after { height: 55vh; } }
 
 /* ---- Smaller screens -------------------------------------------------- */
 @media (max-width: 1000px) {
