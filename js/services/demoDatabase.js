@@ -219,8 +219,12 @@ export function commit(event) {
 /* Shared helpers for the service modules                                  */
 /* ---------------------------------------------------------------------- */
 
-/** Simulated latency, so loading and busy states are exercised honestly. */
-export const latency = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Services stay asynchronous (their callers await them, as they will a real
+ * API), but the data is already in memory, so they only yield a turn: no
+ * simulated network delay. The ms argument is kept for the call sites and ignored.
+ */
+export const latency = () => new Promise((resolve) => setTimeout(resolve, 0));
 export const clone = (value) => structuredClone(value);
 export const byId = (list, id) => list.find((item) => item.id === id) || null;
 export const isLive = (record) => record && !record.archivedAt;

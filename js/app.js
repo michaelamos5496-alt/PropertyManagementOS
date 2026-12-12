@@ -336,10 +336,12 @@ async function renderRoute({ route, params, query, path }, { preserveScroll = fa
   mobileNav.setPath(path);
   dock.setVisible(path === '/');
 
+  // The old page fades while the new one loads (in parallel, not one after the other).
+  let leaving = null;
   if (!samePage && view.childElementCount && !prefersReducedMotion()) {
     view.classList.remove('is-entering');
     view.classList.add('is-leaving');
-    await wait(140);
+    leaving = wait(90);
   }
 
   // Only show a skeleton when loading is noticeably slow.
@@ -371,6 +373,7 @@ async function renderRoute({ route, params, query, path }, { preserveScroll = fa
       page = errorPage(error);
     }
   }
+  await leaving;
   clearTimeout(skeletonTimer);
   if (token !== navToken) return; // superseded by a newer navigation
 

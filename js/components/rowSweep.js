@@ -100,17 +100,17 @@ function pageBlocks(view) {
  * Arrive at a page: its blocks rise in from top to bottom, the wave's edge
  * bending along a fresh bow each time (reading order leads; the bow shapes it).
  */
-export function sweepPage(view, { duration = 520 } = {}) {
+export function sweepPage(view, { duration = 380 } = {}) {
   if (!view || reduced() || !view.animate) return;
   const blocks = pageBlocks(view);
   if (!blocks.length) return;
   const n = blocks.length;
   const bow = rowOffsets(n);
-  const spread = Math.min(380, 45 * n);
+  const spread = Math.min(200, 30 * n);
   blocks.forEach((el, i) => {
     const order = n > 1 ? i / (n - 1) : 0;
     el.animate(
-      [{ opacity: 0, transform: 'translateY(18px)', filter: 'blur(3px)' }, { opacity: 1, transform: 'none', filter: 'none' }],
+      [{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }],
       { duration, delay: (order * 0.65 + bow[i] * 0.35) * spread, easing: EASE_OUT, fill: 'backwards' },
     );
   });

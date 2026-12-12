@@ -307,7 +307,7 @@
 .view.is-leaving {
   opacity: 0;
   transform: translateY(6px);
-  transition: opacity var(--dur-fast) var(--ease-in-out), transform var(--dur-fast) var(--ease-in-out);
+  transition: opacity 90ms var(--ease-in-out), transform 90ms var(--ease-in-out);
 }
 
 /* Arriving at a page: its blocks rise in a wave (js/components/rowSweep.js sweepPage);
