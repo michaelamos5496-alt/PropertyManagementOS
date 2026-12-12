@@ -16,7 +16,7 @@ import {
   avatar, badge, meter, emptyState, cardHead, statusBadge, priorityTag,
   UNIT_STATUS, LEASE_STATUS, CHARGE_STATUS, MAINTENANCE_STATUS, ACTIVITY_ICONS,
 } from '../components/ui.js';
-import { confirmDialog } from '../components/modal.js';
+import { confirmDialog, openModal } from '../components/modal.js';
 import { toast } from '../components/toast.js';
 import { openActionMenu } from '../components/actionMenu.js';
 import {
@@ -300,16 +300,48 @@ function roomTile(p, room, beds) {
     : beds.every((b) => b.status === 'maintenance') ? 'maintenance'
       : let_ ? 'partial' : 'vacant';
   const total = beds.reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
-  const first = beds.find((b) => b.status === 'vacant') || beds[0];
   return html`
-    <div class="unit-tile unit-tile--room unit-tile--${status}">
-      <a class="unit-tile__label" href="${unitHref(p, first)}">${room}</a>
+    <button class="unit-tile unit-tile--room unit-tile--${status}" type="button" data-room-open="${room}" aria-label="Room ${room}: ${beds.length} beds, ${let_} let. Open the room">
+      <span class="unit-tile__label">${room}</span>
       <span class="unit-tile__meta">${beds.length} beds · ${status === 'maintenance' ? 'under repair' : `${let_} let${vacant ? `, ${vacant} vacant` : ''}`}</span>
       <span class="unit-tile__meta num">${money(total, { whole: true })} / room</span>
       <span class="unit-tile__beds">
-        ${beds.map((b) => html`<a class="bed-chip bed-chip--${b.status}" href="${unitHref(p, b)}" title="Bed ${b.bed}: ${b.tenantName || UNIT_STATUS[b.status].label} · ${money(b.rent, { whole: true })}" aria-label="Bed ${b.bed} of room ${room}, ${b.tenantName || UNIT_STATUS[b.status].label}">${b.bed}</a>`)}
+        ${beds.map((b) => html`<span class="bed-chip bed-chip--${b.status}" title="Bed ${b.bed}: ${b.tenantName || UNIT_STATUS[b.status].label}" aria-hidden="true">${b.bed}</span>`)}
       </span>
-    </div>`;
+    </button>`;
+}
+
+/** A room let by the bed, opened: each bed with its tenant, rent and actions. */
+function openRoomPanel(p, room, { canLease = false, actions = null } = {}) {
+  const all = [...p.buildings.flatMap((b) => b.floors.flatMap((f) => f.units)), ...p.directUnits];
+  const beds = all.filter((u) => u.room === room).sort((a, b) => String(a.bed).localeCompare(String(b.bed)));
+  if (!beds.length) return;
+  const total = beds.reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
+  const let_ = beds.filter((b) => b.status === 'occupied').length;
+  const per = repo.catalog.perPeriod(beds[0].rentPer || 'month');
+  const dialog = openModal({
+    title: `Room ${room}`,
+    subtitle: `${beds[0].placement ? `${beds[0].placement} · ` : ''}${beds.length} beds · ${let_} let · ${money(total, { whole: true })} ${per} for the room`,
+    body: html`
+      <div class="list room-beds">
+        ${beds.map((b) => html`
+          <div class="list-row">
+            <span class="bed-chip bed-chip--${b.status}" aria-hidden="true">${b.bed}</span>
+            <span class="list-row__body">
+              <span class="list-row__title" style="display:block">Bed ${b.bed} · ${b.tenantName || UNIT_STATUS[b.status].label}</span>
+              <span class="list-row__sub num" style="display:block">${money(b.rent, { whole: true })} ${per} · ${b.label}</span>
+            </span>
+            ${canLease && b.status === 'vacant' ? html`<button class="btn btn--primary btn--sm" type="button" data-room-lease="${b.id}">${icon('plus', 14)} New lease</button>` : ''}
+            <a class="btn btn--secondary btn--sm" href="${unitHref(p, b)}" data-room-link>Open bed</a>
+          </div>`)}
+      </div>`,
+    footer: html`<button class="btn btn--ghost" type="button" data-modal-close>Close</button>`,
+  });
+  dialog.element.addEventListener('click', (event) => {
+    if (event.target.closest('[data-room-link]')) { dialog.close(); return; }
+    const lease = event.target.closest('[data-room-lease]');
+    if (lease && actions) { dialog.close(); actions.newLease({ propertyId: p.id, unitId: lease.dataset.roomLease }); }
+  });
 }
 
 /** "4 units" or, with rooms let by the bed, "1 room · 4 beds" */
@@ -1075,6 +1107,7 @@ export default async function propertyDetailPage(ctx) {
       cleanup.add(delegate(root, 'click', '[data-new-lease]', () => actions.newLease({ propertyId: p.id })));
       bindLeaseActions(root, cleanup, (id) => p.leases.find((l) => l.id === id), { rows: false });
       cleanup.add(delegate(root, 'click', '[data-unit-menu]', (event, el) => { event.stopPropagation(); unitMenu(el, el.dataset.unitMenu); }));
+      cleanup.add(delegate(root, 'click', '[data-room-open]', (_e, el) => openRoomPanel(p, el.dataset.roomOpen, { canLease: !p.archived && canEditLeases(), actions })));
       cleanup.add(delegate(root, 'click', '[data-add-unit-floor]', (_e, el) => openUnitForm({ property: p, preset: { buildingId: el.dataset.building, floorId: el.dataset.addUnitFloor } })));
       cleanup.add(delegate(root, 'click', '[data-add-unit-direct]', () => openUnitForm({ property: p })));
       cleanup.add(delegate(root, 'click', '[data-add-floor-building]', (_e, el) => openFloorForm({ property: p, buildingId: el.dataset.addFloorBuilding })));
