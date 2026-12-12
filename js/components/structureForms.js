@@ -310,12 +310,15 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
     variants.push({ id: u.variantId, name: `${unit.variantName} (archived)`, archived: true, rent: null });
   }
   const occupied = editing && (unit.status === 'occupied' || unit.leaseId);
+  // A hostel lets rooms by the bed: the room's size is its number of beds.
+  const hostel = Boolean(PROPERTY_TYPES[property.type]?.byBed);
+  if (hostel && !editing && u.bedSpaces == null) u.bedSpaces = 4;
   const amenities = [...new Set([...UNIT_AMENITIES, ...(u.amenities || [])])];
   const floorsOf = (bId) => buildings.find((b) => b.id === bId)?.floors || [];
   const floorOptions = (bId, sel) => floorsOf(bId).map((f) => html`<option value="${f.id}" ${f.id === sel ? 'selected' : ''}>${f.name}</option>`);
 
   const dialog = openModal({
-    title: editing ? `Edit unit ${unit.label}` : 'Add a room or unit',
+    title: editing ? `Edit ${unit.room ? 'bed' : 'unit'} ${unit.label}` : hostel ? 'Add a room' : 'Add a room or unit',
     subtitle: property.name,
     size: 'wide',
     className: 'modal--form',
@@ -341,12 +344,14 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
 
         ${section('Specifications', html`
           <div class="form-grid form-grid--3">
-            ${field({ name: 'bedrooms', label: 'Bedrooms', optional: true, hint: 'To let beds to different tenants, use “Beds let separately” below.', control: html`<input class="input num" name="bedrooms" type="number" min="0" max="20" value="${u.bedrooms ?? ''}" inputmode="numeric">` })}
+            ${hostel
+    ? (editing ? '' : field({ name: 'bedSpaces', label: 'Beds in this room', hint: 'Each bed is let on its own: its own tenant, lease and rent.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${u.bedSpaces ?? ''}" inputmode="numeric" required>` }))
+    : field({ name: 'bedrooms', label: 'Bedrooms', optional: true, hint: 'To let beds to different tenants, use “Beds let separately” below.', control: html`<input class="input num" name="bedrooms" type="number" min="0" max="20" value="${u.bedrooms ?? ''}" inputmode="numeric">` })}
             ${field({ name: 'bathrooms', label: 'Bathrooms', optional: true, control: html`<input class="input num" name="bathrooms" type="number" min="0" max="20" step="0.5" value="${u.bathrooms ?? ''}" inputmode="decimal">` })}
             ${field({ name: 'sizeSqm', label: 'Size (m²)', optional: true, control: html`<input class="input num" name="sizeSqm" type="number" min="1" step="0.1" value="${u.sizeSqm ?? ''}" inputmode="decimal">` })}
           </div>
-          ${editing ? (unit.room ? html`<p class="meta">Bed ${unit.bed} in room ${unit.room}, let on its own lease.</p>` : '') : html`<div class="form-grid">
-            ${field({ name: 'bedSpaces', label: PROPERTY_TYPES[property.type]?.byBed ? 'Beds in this room' : 'Beds let separately', optional: true, hint: 'For a room shared by several tenants (e.g. a hostel room with 4 beds): each bed gets its own tenant, lease and rent. The rent above is per bed. Leave blank to let the room whole.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${u.bedSpaces ?? ''}" inputmode="numeric" placeholder="–">` })}
+          ${editing ? (unit.room ? html`<p class="meta">Bed ${unit.bed} in room ${unit.room}, let on its own lease.</p>` : '') : hostel ? html`<p class="meta" data-beds-note aria-live="polite"></p>` : html`<div class="form-grid">
+            ${field({ name: 'bedSpaces', label: 'Beds let separately', optional: true, hint: 'For a room shared by several tenants (e.g. a hostel room with 4 beds): each bed gets its own tenant, lease and rent. The rent above is per bed. Leave blank to let the room whole.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${u.bedSpaces ?? ''}" inputmode="numeric" placeholder="–">` })}
           </div>
           <p class="meta" data-beds-note aria-live="polite"></p>`}
           <div class="form-grid">
@@ -452,7 +457,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
   const bedsNote = () => {
     const note = $('[data-beds-note]', form);
     if (!note) return;
-    const beds = Math.floor(Number(form.elements.bedSpaces.value) || 0);
+    const beds = Math.floor(Number(form.elements.bedSpaces?.value) || 0);
     const label = form.elements.label.value.trim() || 'the room';
     note.textContent = beds > 1 ? `Creates ${beds} beds: ${label}-A to ${label}-${'ABCDEFGHJKLMNPQRSTUV'[Math.min(beds, 20) - 1]}, each let on its own lease.` : '';
   };
@@ -555,14 +560,15 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
   const editing = Boolean(variant);
   const buildings = editing ? [] : await repo.listBuildingsForProperty(property.id);
   const defaultType = PROPERTY_TYPES[property.type]?.defaultUnit || 'apartment';
-  const v = variant || { unitType: defaultType, rentFrequency: 'monthly', furnishing: 'unfurnished', amenities: [], images: [] };
+  const hostel = Boolean(PROPERTY_TYPES[property.type]?.byBed);
+  const v = variant || { unitType: defaultType, rentFrequency: 'monthly', furnishing: 'unfurnished', amenities: [], images: [], ...(hostel ? { bedSpaces: 4 } : {}) };
   const amenities = [...new Set([...UNIT_AMENITIES, ...(v.amenities || [])])];
   const sym = currency().symbol;
   const vacant = variant?.vacantUnitIds?.length || 0;
 
   const dialog = openModal({
     title: editing ? `Edit ${variant.name}` : 'Add a variant',
-    subtitle: editing ? `${property.name} · ${variant.units} ${variant.units === 1 ? 'unit uses' : 'units use'} this variant` : `${property.name} · A kind of unit this property offers, e.g. “2-bedroom apartment”.`,
+    subtitle: editing ? `${property.name} · ${variant.units} ${variant.units === 1 ? 'unit uses' : 'units use'} this variant` : `${property.name} · ${hostel ? 'A kind of room this hostel offers, e.g. “4-in-a-room”.' : 'A kind of unit this property offers, e.g. “2-bedroom apartment”.'}`,
     size: 'wide',
     className: 'modal--form',
     body: html`
@@ -574,12 +580,14 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
             ${field({ name: 'unitType', label: 'Category', control: html`<select class="input" name="unitType">${options(Object.entries(UNIT_TYPES).map(([k, t]) => [k, t.label]), v.unitType)}</select>` })}
           </div>
           <div class="form-grid form-grid--3">
-            ${field({ name: 'bedrooms', label: 'Bedrooms', optional: true, hint: '0 for a studio', control: html`<input class="input num" name="bedrooms" type="number" min="0" max="20" value="${v.bedrooms ?? ''}" inputmode="numeric">` })}
+            ${hostel
+    ? field({ name: 'bedSpaces', label: 'Beds per room', hint: 'Each bed is let on its own lease. The rent below is per bed.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${v.bedSpaces ?? ''}" inputmode="numeric" required>` })
+    : field({ name: 'bedrooms', label: 'Bedrooms', optional: true, hint: '0 for a studio', control: html`<input class="input num" name="bedrooms" type="number" min="0" max="20" value="${v.bedrooms ?? ''}" inputmode="numeric">` })}
             ${field({ name: 'bathrooms', label: 'Bathrooms', optional: true, hint: 'Halves allowed, e.g. 2.5', control: html`<input class="input num" name="bathrooms" type="number" min="0" max="20" step="0.5" value="${v.bathrooms ?? ''}" inputmode="decimal">` })}
             ${field({ name: 'sizeSqm', label: 'Size (m²)', optional: true, control: html`<input class="input num" name="sizeSqm" type="number" min="1" step="0.1" value="${v.sizeSqm ?? ''}" inputmode="decimal">` })}
           </div>
           <div class="form-grid">
-            ${field({ name: 'bedSpaces', label: PROPERTY_TYPES[property.type]?.byBed ? 'Beds per room' : 'Beds let separately', optional: true, hint: 'For rooms shared by several tenants (e.g. hostel rooms with 4 beds): each new room of this kind becomes that many beds, each with its own tenant, lease and rent. The rent below is then per bed. Rooms already created don’t change.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${v.bedSpaces ?? ''}" inputmode="numeric" placeholder="–">` })}
+${hostel ? '' : html`            ${field({ name: 'bedSpaces', label: 'Beds let separately', optional: true, hint: 'For rooms shared by several tenants (e.g. hostel rooms with 4 beds): each new room of this kind becomes that many beds, each with its own tenant, lease and rent. The rent below is then per bed. Rooms already created don’t change.', control: html`<input class="input num" name="bedSpaces" type="number" min="1" max="20" value="${v.bedSpaces ?? ''}" inputmode="numeric" placeholder="–">` })}`}
           </div>`)}
 
         ${section('Price', html`
@@ -603,7 +611,7 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
           ? (vacant ? html`<label class="check-row"><input type="checkbox" name="applyToVacant" value="1"><span>Also update its ${vacant} vacant ${vacant === 1 ? 'unit' : 'units'} with this specification and starting rent. Let units keep their lease terms.</span></label>` : '')
           : section('Create units now', html`
             <div class="form-grid form-grid--3">
-              ${field({ name: 'count', label: 'Number of units', optional: true, control: html`<input class="input num" name="count" type="number" min="0" max="200" value="0" inputmode="numeric">` })}
+              ${field({ name: 'count', label: hostel ? 'Number of rooms' : 'Number of units', optional: true, control: html`<input class="input num" name="count" type="number" min="0" max="200" value="0" inputmode="numeric">` })}
               ${placementFields(buildings)}
             </div>
             <p class="meta" data-label-preview aria-live="polite"></p>`, { lede: 'Optional. You can also add units from the variant later.' })}
@@ -666,13 +674,13 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
 export async function openVariantUnitsForm({ property, variant, onSaved }) {
   const buildings = await repo.listBuildingsForProperty(property.id);
   const dialog = openModal({
-    title: `Add units: ${variant.name}`,
+    title: `${variant.bedSpaces > 1 ? 'Add rooms' : 'Add units'}: ${variant.name}`,
     subtitle: `${property.name} · ${variantPrice(variant)}`,
     body: html`
       <form class="form" id="variant-units-form" novalidate>
         ${formErrorBanner()}
         <div class="form-grid form-grid--3">
-          ${field({ name: 'count', label: 'Number of units', control: html`<input class="input num" name="count" type="number" min="1" max="200" value="1" inputmode="numeric" autofocus>` })}
+          ${field({ name: 'count', label: variant.bedSpaces > 1 ? `Number of rooms (${variant.bedSpaces} beds each)` : 'Number of units', control: html`<input class="input num" name="count" type="number" min="1" max="200" value="1" inputmode="numeric" autofocus>` })}
           ${placementFields(buildings, { buildingId: buildings[0]?.id || '', floorId: buildings[0]?.floors[0]?.id || '' })}
         </div>
         <p class="meta" data-label-preview aria-live="polite"></p>

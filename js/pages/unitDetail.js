@@ -49,7 +49,8 @@ export default async function unitDetailPage(ctx) {
   let photo = 0;
 
   const specs = [
-    u.bedrooms !== null && !['room', 'selfContained'].includes(u.type) ? fact('bed', 'Bedrooms', u.bedrooms) : '',
+    u.room ? fact('bed', 'Bed', `Bed ${u.bed} in room ${u.room}`) : '',
+    u.bedrooms !== null && !u.room && !['room', 'selfContained'].includes(u.type) ? fact('bed', 'Bedrooms', u.bedrooms) : '',
     u.bathrooms !== null ? fact('home', 'Bathrooms', u.bathrooms) : '',
     u.sizeSqm ? fact('ruler', 'Floor area', `${u.sizeSqm} m²`) : '',
     fact('sparkle', 'Furnishing', u.furnishingLabel || 'Not recorded'),

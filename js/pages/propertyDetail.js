@@ -68,7 +68,7 @@ const ACTIVITY_FILTERS = [
 
 const unitHref = (p, u) => `#/properties/${p.id}/units/${u.id}`;
 const unitSpec = (u) => [
-  u.bedrooms && !['room', 'selfContained'].includes(u.type) ? `${u.bedrooms} bed` : '',
+  u.room ? `Bed ${u.bed}` : u.bedrooms && !['room', 'selfContained'].includes(u.type) ? `${u.bedrooms} bed` : '',
   u.sizeSqm ? `${u.sizeSqm} m²` : '',
 ].filter(Boolean).join(' · ');
 
@@ -405,7 +405,7 @@ function structureTab(p, { showArchived }) {
 const priceRangeText = (r) => `${money(r.min, { whole: true })}${r.max > r.min ? ` – ${money(r.max, { whole: true })}` : ''} a ${r.per}`;
 
 const variantSpecs = (v) => [
-  v.bedrooms === 0 ? 'Studio' : v.bedrooms ? `${v.bedrooms} bed` : '',
+  v.bedSpaces > 1 ? `${v.bedSpaces} beds per room` : v.bedrooms === 0 ? 'Studio' : v.bedrooms ? `${v.bedrooms} bed` : '',
   v.bathrooms != null ? `${v.bathrooms} bath` : '',
   v.sizeSqm ? `${v.sizeSqm} m²` : '',
 ].filter(Boolean).join(' · ');
@@ -430,12 +430,12 @@ function variantCard(p, v) {
         <p class="variant-card__price ${v.priced ? 'num' : 'subtle'}">${variantPrice(v)}</p>
         <div class="variant-card__units">
           ${v.units ? html`
-            <div class="row gap-3"><div class="grow">${meter(rate, { label: `${v.name} occupancy` })}</div><span class="num meta">${v.occupied}/${v.units} let</span></div>
-            <button class="link-btn meta" type="button" data-variant-filter="${v.name}">${pluralize(v.units, 'unit')} · ${v.vacant} vacant</button>`
+            <div class="row gap-3"><div class="grow">${meter(rate, { label: `${v.name} occupancy` })}</div><span class="num meta">${v.occupied}/${v.units} ${v.bedSpaces > 1 ? 'beds ' : ''}let</span></div>
+            <button class="link-btn meta" type="button" data-variant-filter="${v.name}">${v.bedSpaces > 1 ? `${pluralize(Math.round(v.units / v.bedSpaces), 'room')} · ${pluralize(v.units, 'bed')}` : pluralize(v.units, 'unit')} · ${v.vacant} vacant</button>`
           : html`<p class="meta">No units yet.</p>`}
         </div>
         ${v.amenities.length ? html`<div class="chip-row">${v.amenities.slice(0, 4).map((a) => html`<span class="chip">${a}</span>`)}${v.amenities.length > 4 ? html`<span class="chip chip--more">+${v.amenities.length - 4}</span>` : ''}</div>` : ''}
-        ${editable ? html`<button class="btn btn--secondary btn--sm variant-card__add" type="button" data-variant-units="${v.id}">${icon('plus', 14)} Create units</button>` : ''}
+        ${editable ? html`<button class="btn btn--secondary btn--sm variant-card__add" type="button" data-variant-units="${v.id}">${icon('plus', 14)} ${v.bedSpaces > 1 ? 'Add rooms' : 'Create units'}</button>` : ''}
       </div>
     </article>`;
 }

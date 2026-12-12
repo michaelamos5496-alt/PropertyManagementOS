@@ -104,7 +104,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-foot__top nav a:hover { text-decoration: underline; }
 
 /* ---- Hero ------------------------------------------------------------- */
-.home-hero { padding: 88px 22px 0; overflow-x: clip; text-align: center; }
+.home-hero { padding: 88px 22px 0; overflow: hidden; text-align: center; }
 .home-hero__text { max-width: 900px; margin: 0 auto; }
 .home-hero__eyebrow { margin-bottom: 14px !important; color: var(--muted); font-size: 21px; font-weight: 600; letter-spacing: 0.004em; }
 .home-hero__title { font-size: clamp(44px, 7.4vw, 88px); font-weight: 700; line-height: 1.04; letter-spacing: -0.035em; }
@@ -296,16 +296,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-line { display: block; }
 .home-hero__title, .home-device { will-change: transform; }
 .home-hero { perspective: 1400px; }
-.home-device { transform-origin: 50% 100%; perspective: 2400px; perspective-origin: 50% 96%; }
-/* The lid opens on its hinge (its bottom edge). The eye sits level with
-   the hinge, so a shut lid is a thin line on the base. */
-.home-device__lid { transform-origin: 50% 100%; transform-style: preserve-3d; }
-.home--motion .home-device__lid { transform: rotateX(-88deg); }
-/* While the lid opens the laptop is held in view: the stage is taller than
-   the laptop and the laptop sticks inside it. */
-.home--motion .home-device-stage::after { content: ""; display: block; height: 80vh; }
-.home--motion .home-device { position: sticky; top: max(64px, calc(50vh - min(1040px, 92vw) * 0.34)); }
-@media (max-width: 560px) { .home--motion .home-device-stage::after { height: 40vh; } }
+.home-device { transform-origin: 50% 100%; }
 
 /* ---- Smaller screens -------------------------------------------------- */
 @media (max-width: 1000px) {

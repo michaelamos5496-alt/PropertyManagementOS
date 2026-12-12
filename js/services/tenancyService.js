@@ -777,6 +777,7 @@ export async function listLettableUnits(orgId) {
           const upcoming = db.leases.find((l) => l.unitId === u.id && leaseStatus(l, now) === 'upcoming');
           return {
             id: u.id, label: u.label, type: u.type, status: u.status, rent: u.rent, rentFrequency: u.rentFrequency,
+            room: u.room || null, bed: u.bed || null,
             tenantName: u.tenantId ? byId(db.tenants, u.tenantId)?.name : null,
             freeFrom: u.leaseId ? addDays(leaseLastDay(byId(db.leases, u.leaseId)), 1) : null,
             upcomingTenant: upcoming ? byId(db.tenants, upcoming.tenantId)?.name : null,

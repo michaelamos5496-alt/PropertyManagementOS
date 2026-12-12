@@ -48,7 +48,7 @@ function defaultVariants(type) {
     townhouses: [row('3-bedroom townhouse', 'house', 3, 3.5, 4)],
     house: [row('Whole house', 'house', 4, 4, 1)],
     rooms: [row('Single room', 'room', 1, 0, 6), row('Self-contained room', 'selfContained', 1, 1, 2)],
-    hostel: [row('4-in-a-room', 'room', 1, 0, 8, 4), row('2-in-a-room', 'room', 1, 1, 4, 2)],
+    hostel: [row('4-in-a-room', 'room', null, 0, 8, 4), row('2-in-a-room', 'room', null, 1, 4, 2)],
     commercial: [row('Office suite', 'office', null, 1, 4), row('Shop', 'shop', null, 0, 2)],
     mixed: [row('Shop', 'shop', null, 0, 3), row('2-bedroom apartment', 'apartment', 2, 2, 6)],
   }[type] || [row('Standard unit', PROPERTY_TYPES[type]?.defaultUnit || 'apartment', null, null, 4)];
@@ -194,11 +194,13 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
       <div class="variant-row" data-variant-row="${i}">
         ${field({ name: `variants.${i}.name`, label: 'Variant', control: html`<input class="input" name="variants.${i}.name" value="${r.name}" maxlength="60" autocomplete="off" placeholder="e.g. 2-bedroom apartment" aria-label="Variant ${i + 1} name">` })}
         ${field({ name: `variants.${i}.unitType`, label: 'Category', control: html`<select class="input" name="variants.${i}.unitType">${options(Object.entries(UNIT_TYPES).map(([k, v]) => [k, v.label]), r.unitType)}</select>` })}
-        ${field({ name: `variants.${i}.bedrooms`, label: 'Bedrooms', control: html`<input class="input num" name="variants.${i}.bedrooms" type="number" min="0" max="20" value="${r.bedrooms}" inputmode="numeric" placeholder="–">` })}
+        ${byBed()
+    ? field({ name: `variants.${i}.bedSpaces`, label: 'Beds per room', control: html`<input class="input num" name="variants.${i}.bedSpaces" type="number" min="1" max="20" value="${r.bedSpaces}" inputmode="numeric" placeholder="4" title="Each bed is let on its own: its own tenant, lease and rent." aria-label="Variant ${i + 1}: beds per room">` })
+    : field({ name: `variants.${i}.bedrooms`, label: 'Bedrooms', control: html`<input class="input num" name="variants.${i}.bedrooms" type="number" min="0" max="20" value="${r.bedrooms}" inputmode="numeric" placeholder="–">` })}
         ${field({ name: `variants.${i}.bathrooms`, label: 'Baths', control: html`<input class="input num" name="variants.${i}.bathrooms" type="number" min="0" max="20" step="0.5" value="${r.bathrooms}" inputmode="decimal" placeholder="–">` })}
-        ${field({ name: `variants.${i}.bedSpaces`, label: byBed() ? 'Beds per room' : 'Let by bed', control: html`<input class="input num" name="variants.${i}.bedSpaces" type="number" min="1" max="20" value="${r.bedSpaces}" inputmode="numeric" placeholder="–" title="Beds in each room that are let separately, each with its own tenant and lease (e.g. a hostel room with 4 beds). Leave blank to let the room whole." aria-label="Variant ${i + 1}: beds let separately in each room">` })}
+        ${byBed() ? '' : field({ name: `variants.${i}.bedSpaces`, label: 'Let by bed', control: html`<input class="input num" name="variants.${i}.bedSpaces" type="number" min="1" max="20" value="${r.bedSpaces}" inputmode="numeric" placeholder="–" title="Beds in each room that are let separately, each with its own tenant and lease (e.g. a hostel room with 4 beds). Leave blank to let the room whole." aria-label="Variant ${i + 1}: beds let separately in each room">` })}
         ${field({ name: `variants.${i}.sizeSqm`, label: 'm²', control: html`<input class="input num" name="variants.${i}.sizeSqm" type="number" min="1" step="0.1" value="${r.sizeSqm}" inputmode="decimal" placeholder="–">` })}
-        ${field({ name: `variants.${i}.rent`, label: `Rent from (${sym})`, control: html`<input class="input num" name="variants.${i}.rent" type="number" min="0" step="50" value="${r.rent}" inputmode="decimal" placeholder="On request">` })}
+        ${field({ name: `variants.${i}.rent`, label: `${byBed() ? 'Rent per bed' : 'Rent from'} (${sym})`, control: html`<input class="input num" name="variants.${i}.rent" type="number" min="0" step="50" value="${r.rent}" inputmode="decimal" placeholder="On request">` })}
         ${field({ name: `variants.${i}.rentMax`, label: `Up to (${sym})`, control: html`<input class="input num" name="variants.${i}.rentMax" type="number" min="0" step="50" value="${r.rentMax}" inputmode="decimal" placeholder="–">` })}
         ${field({ name: `variants.${i}.count`, label: 'Units', control: html`<input class="input num" name="variants.${i}.count" type="number" min="0" max="200" value="${r.count}" inputmode="numeric">` })}
         <button class="icon-btn icon-btn--bare icon-btn--sm variant-row__remove" type="button" data-variant-remove="${i}" aria-label="Remove variant ${i + 1}" ${rows.length === 1 ? 'disabled' : ''}>${icon('close', 15)}</button>

@@ -204,7 +204,6 @@ export function showHome({ signedIn = false } = {}) {
             <div class="home-hero__cta">${cta('pill--lg')}</div>
             <p class="home-hero__demo">Or <button type="button" data-choose="signin">${signedIn ? 'open your dashboard' : 'log in'}</button>. The demo needs no account and uses a made-up company.</p>
           </div>
-          <div class="home-device-stage">
           <figure class="home-device">
             <div class="home-device__lid">
               <div class="home-device__screen">
@@ -213,7 +212,6 @@ export function showHome({ signedIn = false } = {}) {
             </div>
             <div class="home-device__base" aria-hidden="true"></div>
           </figure>
-          </div>
         </section>
 
         <section class="home-tiles" id="home-benefits" aria-label="What FIE does">
@@ -406,19 +404,12 @@ function animatePage(page, { animate, scroll, stagger }) {
   rise($$('.home-line'), { delay: 0.08, y: 56, gap: 0.12 });
   rise($$('.home-hero__lede, .home-hero__cta, .home-hero__demo'), { delay: 0.45, y: 24, gap: 0.1, blur: false });
 
-  // The laptop stays in view while its lid opens on the hinge, the screen
-  // lighting up as it comes upright (the stage around it gives the scroll
-  // room). Scrolling back closes it again.
+  // The laptop rises, tilts upright and grows as you scroll to it.
   const device = page.querySelector('.home-device');
-  const stage = page.querySelector('.home-device-stage');
-  if (device && stage) {
-    const lid = device.querySelector('.home-device__lid');
-    const screen = device.querySelector('.home-device__screen img');
-    const along = { container: page, target: stage, offset: ['start 0.15', 'end end'] };
+  if (device) {
     animate(device, { opacity: [0, 1] }, { duration: 1, delay: 0.5, ease: EASE });
-    scroll(animate(device, { scale: [0.88, 1] }, { ease: 'linear' }), along);
-    if (lid) scroll(animate(lid, { rotateX: [-88, 0] }, { ease: [0.42, 0, 0.3, 1] }), along);
-    if (screen) scroll(animate(screen, { opacity: [0.1, 1], filter: ['brightness(0.35)', 'brightness(1)'] }, { ease: 'easeIn' }), along);
+    scroll(animate(device, { y: [120, 0], scale: [0.86, 1], rotateX: [22, 0] }, { ease: 'linear' }),
+      { container: page, target: device, offset: ['start end', 'center center'] });
   }
 
   // Tiles: the tile, then its picture.

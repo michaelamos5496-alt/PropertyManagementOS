@@ -284,13 +284,25 @@ function bindAvailability(form, { unitId, excludeLeaseId = null, onFreeFrom }) {
   return run;
 }
 
+const unitState = (u) => (u.status === 'maintenance' ? 'under maintenance'
+  : u.status === 'occupied' ? `let to ${u.tenantName}, free ${date(u.freeFrom)}`
+    : u.upcomingTenant ? `booked by ${u.upcomingTenant}` : u.status === 'reserved' ? 'reserved' : 'vacant');
 const unitOption = (u) => {
   const type = UNIT_TYPES[u.type]?.label || u.type;
-  const state = u.status === 'maintenance' ? 'under maintenance'
-    : u.status === 'occupied' ? `let to ${u.tenantName}, free ${date(u.freeFrom)}`
-      : u.upcomingTenant ? `booked by ${u.upcomingTenant}` : u.status === 'reserved' ? 'reserved' : 'vacant';
-  return html`<option value="${u.id}" ${u.status === 'maintenance' ? 'disabled' : ''}>${u.label} · ${type} · ${state}</option>`;
+  return html`<option value="${u.id}" ${u.status === 'maintenance' ? 'disabled' : ''}>${u.label} · ${type} · ${unitState(u)}</option>`;
 };
+const isFree = (u) => u.status === 'vacant' && !u.upcomingTenant;
+/* Rooms let by the bed: choose the room, then the bed. A room's beds share
+   `room`; any other unit is a "room" of its own. */
+const roomKey = (u) => u.room || u.label;
+const bedOption = (u) => html`<option value="${u.id}" ${u.status === 'maintenance' ? 'disabled' : ''}>Bed ${u.bed} · ${unitState(u)}</option>`;
+function roomOption(key, units) {
+  const [u] = units;
+  if (!u.room) return html`<option value="${key}" ${u.status === 'maintenance' ? 'disabled' : ''}>${u.label} · ${UNIT_TYPES[u.type]?.label || u.type} · ${unitState(u)}</option>`;
+  const free = units.filter(isFree).length;
+  const shut = units.every((u) => u.status === 'maintenance');
+  return html`<option value="${key}" ${shut ? 'disabled' : ''}>Room ${key} · ${units.length} beds · ${shut ? 'under maintenance' : free ? `${free} free` : 'full'}</option>`;
+}
 
 /**
  * Sign a new lease. preset: { tenantId, propertyId, unitId } to pre-select.
@@ -329,7 +341,8 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
         ${section('Room or unit', html`
           <div class="form-grid">
             ${field({ name: 'propertyId', label: 'Property', control: html`<select class="input" name="propertyId">${options(properties.map((p) => [p.id, p.name]), propertyId)}</select>` })}
-            ${field({ name: 'unitId', label: 'Room / unit', control: html`<select class="input" name="unitId"></select>` })}
+            <div data-room-field hidden>${field({ name: 'room', label: 'Room', control: html`<select class="input" name="room"></select>` })}</div>
+            <div data-unit-field>${field({ name: 'unitId', label: 'Room / unit', control: html`<select class="input" name="unitId"></select>` })}</div>
           </div>`)}
 
         ${section('Term', html`
@@ -363,14 +376,43 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
       form.elements.deposit.value = monthly ? Math.round(monthly * 2) : '';
     }
   };
-  const fillUnits = (selected) => {
-    const p = properties.find((x) => x.id === propSel.value);
-    const list = p?.units || [];
-    const firstFree = list.find((u) => u.status === 'vacant' && !u.upcomingTenant) || list.find((u) => u.status !== 'maintenance');
-    unitSel.innerHTML = String(html`${list.map(unitOption)}`);
-    unitSel.value = selected && list.some((u) => u.id === selected) ? selected : firstFree?.id || '';
+  const roomSel = form.elements.room;
+  const roomField = $('[data-room-field]', form);
+  const unitField = $('[data-unit-field]', form);
+  const unitLabelEl = $('.field__label', unitField);
+  const currentList = () => properties.find((x) => x.id === propSel.value)?.units || [];
+  // The beds of the chosen room (or the one unit, when it isn't let by the bed).
+  const fillBeds = (selected) => {
+    const beds = currentList().filter((u) => roomKey(u) === roomSel.value);
+    const byBed = Boolean(beds[0]?.room);
+    unitSel.innerHTML = String(html`${beds.map(byBed ? bedOption : unitOption)}`);
+    const firstFree = beds.find(isFree) || beds.find((u) => u.status !== 'maintenance');
+    unitSel.value = selected && beds.some((u) => u.id === selected) ? selected : firstFree?.id || '';
+    unitField.hidden = !byBed;
+    if (unitLabelEl) unitLabelEl.textContent = byBed ? 'Bed' : 'Room / unit';
     fillMoney();
   };
+  const fillUnits = (selected) => {
+    const list = currentList();
+    const firstFree = list.find(isFree) || list.find((u) => u.status !== 'maintenance');
+    if (!list.some((u) => u.room)) {
+      roomField.hidden = true;
+      unitField.hidden = false;
+      if (unitLabelEl) unitLabelEl.textContent = 'Room / unit';
+      unitSel.innerHTML = String(html`${list.map(unitOption)}`);
+      unitSel.value = selected && list.some((u) => u.id === selected) ? selected : firstFree?.id || '';
+      fillMoney();
+      return;
+    }
+    const rooms = new Map();
+    for (const u of list) { if (!rooms.has(roomKey(u))) rooms.set(roomKey(u), []); rooms.get(roomKey(u)).push(u); }
+    roomSel.innerHTML = [...rooms].map(([key, units]) => String(roomOption(key, units))).join('');
+    const pick = list.find((u) => u.id === selected) || firstFree;
+    roomSel.value = pick ? roomKey(pick) : '';
+    roomField.hidden = false;
+    fillBeds(pick?.id);
+  };
+  roomSel.addEventListener('change', () => { fillBeds(); });
   propSel.addEventListener('change', () => { fillUnits(); });
   unitSel.addEventListener('change', fillMoney);
   fillUnits(preset.unitId);
@@ -406,7 +448,7 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!validate()) return;
-    const data = termData(readForm(form));
+    const { room: _room, ...data } = termData(readForm(form)); // the room only narrows the bed list
     save(form, submit, () => repo.createLease(orgId, data), {
       dialog, onSaved,
       success: (l) => ({ title: `Lease signed for ${l.tenantName}`, text: `Unit ${l.unitLabel} · ${l.propertyName} · ${l.startDate === ymd() ? 'starts today' : `${l.status === 'upcoming' ? 'starts' : 'started'} ${date(l.startDate)}`}` }),
