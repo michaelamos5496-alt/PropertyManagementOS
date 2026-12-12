@@ -213,6 +213,7 @@ a.unit-tile { color: inherit; text-decoration: none; }
 .unit-head { align-items: end; }
 .unit-head__crumb { color: inherit; text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.4); text-underline-offset: 3px; }
 .unit-head__pager { display: flex; gap: var(--space-2); }
+.unit-rent__of { font-size: 0.5em; color: var(--color-ink-3); letter-spacing: 0; }
 
 .unit-top { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr); gap: var(--space-4); align-items: stretch; }
 .unit-gallery { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }

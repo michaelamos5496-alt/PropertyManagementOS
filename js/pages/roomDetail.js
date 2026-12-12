@@ -68,6 +68,8 @@ export default async function roomDetailPage(ctx) {
       : let_ ? 'partial' : 'vacant';
   const total = beds.reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
   const even = beds.every((b) => Number(b.rent) === Number(first.rent));
+  // What the let beds bring in, against what the room brings in when full.
+  const earned = beds.filter((b) => b.status === 'occupied').reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
   const per = repo.catalog.perPeriod(first.rentPer);
   const owed = beds.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
 
@@ -149,9 +151,10 @@ export default async function roomDetailPage(ctx) {
     <section class="unit-top">
       ${gallery}
       <article class="card unit-rent">
-        <p class="eyebrow">Rent for the room</p>
-        <div class="unit-rent__amount figure num">${money(total, { whole: total % 1 === 0 })}</div>
-        <p class="meta">${per}${even ? ` · ${beds.length} beds × ${money(first.rent, { whole: true })} a bed` : ` · ${beds.length} beds with their own rents`}</p>
+        <p class="eyebrow">Rent from let beds</p>
+        <div class="unit-rent__amount figure num">${money(earned, { whole: earned % 1 === 0 })}<span class="unit-rent__of"> / ${money(total, { whole: total % 1 === 0 })}</span></div>
+        <p class="meta">${per} · ${even ? `${let_} of ${beds.length} beds let × ${money(first.rent, { whole: true })} a bed` : `${let_} of ${beds.length} beds let`}</p>
+        <p class="meta">${let_ === beds.length ? 'Every bed is let: the room brings in its full rent.' : `${money(total - earned, { whole: true })} more ${per} when ${beds.length - let_ === 1 ? 'the last bed is' : `the other ${beds.length - let_} beds are`} let.`}</p>
         <div class="unit-facts">
           ${fact('door', 'Category', first.typeLabel)}
           ${fact('users', 'Beds', html`${beds.map((b) => html`<a class="bed-chip bed-chip--${b.status}" href="${bedHref(b)}" title="Bed ${b.bed}: ${b.tenant?.name || UNIT_STATUS[b.status].label}">${b.bed}</a>`)} <span class="meta">${let_} let${vacantBeds.length ? `, ${vacantBeds.length} vacant` : ''}</span>`)}

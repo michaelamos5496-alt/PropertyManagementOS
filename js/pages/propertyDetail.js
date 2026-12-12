@@ -300,11 +300,12 @@ function roomTile(p, room, beds) {
     : beds.every((b) => b.status === 'maintenance') ? 'maintenance'
       : let_ ? 'partial' : 'vacant';
   const total = beds.reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
+  const earned = beds.filter((b) => b.status === 'occupied').reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
   return html`
     <a class="unit-tile unit-tile--room unit-tile--${status}" href="#/properties/${p.id}/rooms/${encodeURIComponent(room)}" aria-label="Room ${room}: ${beds.length} beds, ${let_} let. Open the room">
       <span class="unit-tile__label">${room}</span>
       <span class="unit-tile__meta">${beds.length} beds · ${status === 'maintenance' ? 'under repair' : `${let_} let${vacant ? `, ${vacant} vacant` : ''}`}</span>
-      <span class="unit-tile__meta num">${money(total, { whole: true })} / room</span>
+      <span class="unit-tile__meta num">${money(earned, { whole: true })} / ${money(total, { whole: true })}</span>
       <span class="unit-tile__beds">
         ${beds.map((b) => html`<span class="bed-chip bed-chip--${b.status}" title="Bed ${b.bed}: ${b.tenantName || UNIT_STATUS[b.status].label}" aria-hidden="true">${b.bed}</span>`)}
       </span>

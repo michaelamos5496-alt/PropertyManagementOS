@@ -392,7 +392,8 @@ async function renderRoute({ route, params, query, path }, { preserveScroll = fa
   const pageCleanup = page.mount?.(view) || null;
   // Figures count up when a page is arrived at (not when it refreshes in place).
   const stopCount = samePage ? null : countUp(view);
-  current.cleanup = () => { stopCount?.(); pageCleanup?.(); };
+  const stopFit = fitHeroToHead(view);
+  current.cleanup = () => { stopCount?.(); pageCleanup?.(); stopFit(); };
   topbar.refresh();
 }
 
@@ -729,6 +730,26 @@ async function boot() {
   await firstPage();
   window.__fieBooted = true;
   hideSplash();
+}
+
+/**
+ * The hero artwork grows to hold the page's header (title, tags, previous /
+ * next) when that header runs taller than the artwork, as it does on phones.
+ */
+function fitHeroToHead(root) {
+  const hero = document.querySelector('.hero-canvas');
+  const head = root.querySelector('.property-head, .page-head');
+  if (!hero || !head) { appEl.style.removeProperty('--hero-fit'); return () => {}; }
+  const fit = () => {
+    const pad = parseFloat(getComputedStyle(head).paddingBottom) || 0;
+    const need = head.getBoundingClientRect().bottom - hero.getBoundingClientRect().top - pad + 24;
+    appEl.style.setProperty('--hero-fit', `${Math.ceil(need)}px`);
+  };
+  fit();
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : null;
+  ro?.observe(head);
+  root.addEventListener('animationend', fit);
+  return () => { ro?.disconnect(); root.removeEventListener('animationend', fit); };
 }
 
 /** The visitor demo says what it is, and offers the way out and the way in. */
