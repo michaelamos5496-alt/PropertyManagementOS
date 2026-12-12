@@ -6,8 +6,9 @@
  * "Get started" resolve with 'signin' or 'request'; app.js then shows the
  * splash and opens the app, sign-in or the request form.
  *
- * Pictures (assets/images/home/) and the drawn cards in the hero use the
- * fictional demonstration company (Sankofa Homes), never a real client.
+ * The laptop picture (assets/images/home/) and the drawn pictures in the
+ * tiles use the fictional demonstration company (Sankofa Homes) and made-up
+ * names, never a real client.
  *
  * PLANS hold the price list. CONTACT below is a placeholder until the real
  * details are supplied: the contact
@@ -35,12 +36,6 @@ const CONTACT = { company: '', email: '', phone: '', whatsapp: '', location: '' 
 
 /* ---- Content -------------------------------------------------------- */
 
-const BENEFITS = [
-  ['checkCircle', 'Nothing slips through', 'Every rent date is scheduled for the whole lease, so you always know what is due, what is paid and who is behind.'],
-  ['phone', 'Works on any phone', 'No app to install. Your team opens FIE in the browser on a phone, tablet or computer and signs in with a PIN.'],
-  ['receipt', 'Receipts in seconds', 'Record cash, bank or Mobile Money and FIE issues the receipt and updates the balance straight away.'],
-  ['shield', 'Your data, your company', 'Each company has its own private workspace. People see only what their role allows, and every change is recorded.'],
-];
 
 const STEPS = [
   ['Request access', 'Tell us your company’s name and how many properties you manage. The FIE team reviews every request.'],
@@ -73,37 +68,85 @@ const FAQ = [
 
 const SHOT = { src: 'assets/images/home/overview.jpg', alt: 'The FIE overview: rent collected, occupancy, overdue rent and what needs attention today (demonstration company)' };
 
-/* ---- Drawn product cards for the hero (fictional demo data) ----------- */
+/* ---- Drawn product pictures for the tiles (fictional demo data) ------- */
 
-const ROOMS = [
-  ['A-101', 'let'], ['A-102', 'let'], ['A-103', 'vacant'], ['A-104', 'let'],
-  ['A-201', 'let'], ['A-202', 'bed'], ['A-203', 'let'], ['A-204', 'let'],
+const FLOORS = [
+  ['3', [['C-301', 'let'], ['C-302', 'let'], ['C-303', 'bed'], ['C-304', 'let'], ['C-305', 'vacant']]],
+  ['2', [['B-201', 'let'], ['B-202', 'let'], ['B-203', 'let'], ['B-204', 'vacant'], ['B-205', 'let']]],
+  ['1', [['A-101', 'let'], ['A-102', 'bed'], ['A-103', 'let'], ['A-104', 'let'], ['A-105', 'let']]],
 ];
-const heroArt = () => html`
-  <div class="home-art" aria-hidden="true">
-    <div class="home-art__card home-art__building">
-      <div class="home-art__head">
-        <span class="home-art__icon">${icon('building', 16)}</span>
-        <span><strong>Cantonments Court</strong><small>Block A · 2 floors shown</small></span>
-        <span class="home-art__pill">87% let</span>
-      </div>
-      <div class="home-art__rooms">
-        ${ROOMS.map(([label, state]) => html`<span class="home-art__room home-art__room--${state}"><b>${label}</b><small>${state === 'let' ? 'Let' : state === 'bed' ? '4 beds' : 'Vacant'}</small></span>`)}
-      </div>
-      <div class="home-art__bar"><span style="--w:76%"></span></div>
-      <p class="home-art__note">Rent collected this month <b>76%</b></p>
-    </div>
-    <div class="home-art__card home-art__receipt">
-      <div class="home-art__receipt-head">${icon('checkCircle', 16)} Payment recorded</div>
+const buildingArt = () => html`
+  <div class="tile-art tile-art--building" aria-hidden="true">
+    ${FLOORS.map(([n, rooms], i) => html`
+      <div class="tile-floor" style="--i:${i}">
+        <span class="tile-floor__n">Floor ${n}</span>
+        ${rooms.map(([label, state]) => html`<span class="tile-room tile-room--${state}"><b>${label}</b><small>${state === 'let' ? 'Let' : state === 'bed' ? '4 beds' : 'Vacant'}</small></span>`)}
+      </div>`)}
+  </div>`;
+
+const receiptArt = () => html`
+  <div class="tile-art tile-art--receipt" aria-hidden="true">
+    <div class="tile-receipt">
+      <p class="tile-receipt__ok">${icon('checkCircle', 18)} Payment recorded</p>
+      <p class="tile-receipt__amount">GH₵ 6,650.00</p>
       <dl>
-        <dt>Tenant</dt><dd>Ama Boateng · A-104</dd>
+        <dt>Tenant</dt><dd>Ama Boateng</dd>
+        <dt>Unit</dt><dd>A-104</dd>
         <dt>Paid by</dt><dd>Mobile Money</dd>
         <dt>For</dt><dd>Rent, January</dd>
       </dl>
-      <p class="home-art__amount">GH₵ 6,650.00</p>
-      <p class="home-art__receipt-foot">${icon('receipt', 14)} Receipt RCT-0142 issued</p>
+      <p class="tile-receipt__foot">${icon('receipt', 14)} Receipt RCT-0142</p>
     </div>
   </div>`;
+
+const PHONE_ROWS = [['Ama Boateng', 'A-104', 'Paid', 'ok'], ['Kwesi Mensah', 'B-202', 'Due today', 'due'], ['Efua Asante', 'C-303 · Bed 2', 'Paid', 'ok'], ['Yaw Owusu', 'B-205', '12 days late', 'late'], ['Akosua Darko', 'A-101', 'Paid', 'ok']];
+const phoneArt = () => html`
+  <div class="tile-art tile-art--phone" aria-hidden="true">
+    <div class="tile-phone">
+      <div class="tile-phone__screen">
+        <div class="tile-phone__top"><span>${brandLogo({ label: '' })}</span><i></i></div>
+        <p class="tile-phone__title">Rent this month</p>
+        <div class="tile-phone__ring"><svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="15.5" /><circle class="is-value" cx="18" cy="18" r="15.5" pathLength="100" /></svg><b>76%</b></div>
+        <ul>${PHONE_ROWS.map(([name, unit, status, tone]) => html`<li><span><b>${name}</b><small>${unit}</small></span><em class="is-${tone}">${status}</em></li>`)}</ul>
+      </div>
+    </div>
+  </div>`;
+
+const AGING = [['Due this week', 'GH₵ 18,400', 34, 'soon'], ['1–30 days', 'GH₵ 9,200', 58, 'late'], ['31–60 days', 'GH₵ 4,650', 30, 'later'], ['Over 60 days', 'GH₵ 2,100', 14, 'worst']];
+const arrearsArt = () => html`
+  <div class="tile-art tile-art--arrears" aria-hidden="true">
+    ${AGING.map(([label, amount, w, tone], i) => html`
+      <div class="tile-age" style="--w:${w}%; --i:${i}">
+        <span class="tile-age__label">${label}</span>
+        <span class="tile-age__bar"><i class="is-${tone}"></i></span>
+        <b>${amount}</b>
+      </div>`)}
+  </div>`;
+
+const BEDS = [['Bed 1', 'Efua A.', 'let'], ['Bed 2', 'Adwoa K.', 'let'], ['Bed 3', 'Vacant', 'vacant'], ['Bed 4', 'Abena O.', 'let']];
+const bedsArt = () => html`
+  <div class="tile-art tile-art--beds" aria-hidden="true">
+    <div class="tile-bedroom">
+      <p>Room C-303 <small>4 beds · 3 let</small></p>
+      <div>${BEDS.map(([bed, who, state]) => html`<span class="tile-bed tile-bed--${state}">${icon('bed', 18)}<b>${bed}</b><small>${who}</small></span>`)}</div>
+    </div>
+  </div>`;
+
+const TEAM = [['Owner', 'Everything, including billing and team'], ['Manager', 'Properties, tenants, rent and reports'], ['Staff', 'Record payments and repairs']];
+const teamArt = () => html`
+  <div class="tile-art tile-art--team" aria-hidden="true">
+    ${TEAM.map(([role, what], i) => html`<div class="tile-role" style="--i:${i}"><span class="tile-role__avatar">${role[0]}</span><span><b>${role}</b><small>${what}</small></span>${icon('lock', 15)}</div>`)}
+  </div>`;
+
+/** The big tiles: [id, tone, eyebrow, title, text, art, wide] */
+const TILES = [
+  ['buildings', 'dark', 'Buildings', 'Floor by floor.', 'Floors, rooms, flats and shops in their places. Same layout upstairs? Copy a floor in one click.', buildingArt, true],
+  ['receipts', 'light', 'Payments', 'Receipts in seconds.', 'Record cash, bank or Mobile Money. FIE issues the receipt and updates the balance at once.', receiptArt],
+  ['phone', 'light', 'Anywhere', 'Works on any phone.', 'Nothing to install. Your team opens FIE in the browser and signs in with a PIN.', phoneArt],
+  ['arrears', 'dark', 'Arrears', 'Know who’s behind.', 'Every rent date is scheduled for the whole lease, so overdue rent sorts itself by age.', arrearsArt],
+  ['beds', 'light', 'Hostels', 'Let rooms by the bed.', 'Each bed is its own unit, with its own tenant, lease and rent.', bedsArt],
+  ['team', 'light', 'Your team', 'The right access for everyone.', 'Owners, managers and staff each see only what their role allows. Every change is recorded.', teamArt, true],
+];
 
 /* ---- Page ------------------------------------------------------------- */
 
@@ -114,7 +157,7 @@ const contactRows = () => [
   CONTACT.location && html`<li>${icon('pin', 16)}<span>${CONTACT.location}</span></li>`,
 ].filter(Boolean);
 
-const NAV = [['benefits', 'Benefits'], ['how', 'How it works'], ['features', 'Features'], ['pricing', 'Pricing'], ['faq', 'FAQ']];
+const NAV = [['benefits', 'Overview'], ['features', 'Features'], ['how', 'How it works'], ['pricing', 'Pricing'], ['faq', 'FAQ']];
 
 let root = null;
 
@@ -129,6 +172,10 @@ export function showHome({ signedIn = false } = {}) {
     const enter = signedIn ? 'Open dashboard' : 'Log in';
     const contacts = contactRows();
     const themeIcon = () => icon(currentTheme() === 'dark' ? 'sun' : 'moon', 18);
+    const cta = (tone = '') => signedIn
+      ? html`<button class="pill pill--primary ${tone}" type="button" data-choose="signin">Open dashboard</button>`
+      : html`<button class="pill pill--primary ${tone}" type="button" data-choose="request">Get started</button>
+        <button class="pill pill--outline ${tone}" type="button" data-choose="signin">Log in</button>`;
     mount(root, html`
       <header class="home-nav">
         <div class="home-nav__inner">
@@ -139,42 +186,51 @@ export function showHome({ signedIn = false } = {}) {
           <div class="home-nav__actions">
             <button class="home-nav__icon" type="button" data-theme-toggle aria-label="Switch between light and dark">${themeIcon()}</button>
             <button class="home-nav__link" type="button" data-choose="signin">${enter}</button>
-            ${signedIn ? '' : html`<button class="hbtn hbtn--primary home-nav__cta" type="button" data-choose="request">Get started</button>`}
+            ${signedIn ? '' : html`<button class="pill pill--primary pill--sm home-nav__cta" type="button" data-choose="request">Get started</button>`}
           </div>
         </div>
       </header>
 
       <main>
         <section class="home-hero">
-          <div class="home-hero__glow" aria-hidden="true"></div>
-          <div class="home-wrap home-hero__grid">
-            <div class="home-hero__text">
-              <p class="home-badge">${icon('building', 15)} For property companies, landlords and hostels</p>
-              <h1 class="home-hero__title">Every property, tenant and payment in <span class="home-gradient">one calm place</span></h1>
-              <p class="home-hero__lede">Buildings and rooms, tenants and leases, rent, receipts, arrears and repairs: FIE keeps the whole lettings business up to date, so you always know what is due, what is paid and what needs doing.</p>
-              <div class="home-hero__cta">
-                ${signedIn
-                  ? html`<button class="hbtn hbtn--primary hbtn--lg" type="button" data-choose="signin">Open dashboard ${icon('arrowRight', 16)}</button>`
-                  : html`<button class="hbtn hbtn--primary hbtn--lg" type="button" data-choose="request">Get started ${icon('arrowRight', 16)}</button>
-                    <button class="hbtn hbtn--outline hbtn--lg" type="button" data-choose="signin">Log in</button>`}
-              </div>
-              <p class="home-hero__small">Cash, bank and Mobile Money payments recorded and receipted.</p>
-            </div>
-            ${heroArt()}
+          <div class="home-hero__text">
+            <p class="home-hero__eyebrow">FIE · Property Management</p>
+            <h1 class="home-hero__title">Every property.<br>Every tenant.<br><span class="home-gradient">One calm place.</span></h1>
+            <p class="home-hero__lede">Buildings, leases, rent, receipts, arrears and repairs, kept up to date for your whole team.</p>
+            <div class="home-hero__cta">${cta('pill--lg')}</div>
           </div>
+          <figure class="home-device">
+            <div class="home-device__lid">
+              <div class="home-device__screen">
+                <img src="${SHOT.src}" alt="${SHOT.alt}" decoding="async" fetchpriority="high">
+              </div>
+            </div>
+            <div class="home-device__base" aria-hidden="true"></div>
+          </figure>
         </section>
 
-        <section class="home-section" id="home-benefits" aria-labelledby="benefits-title">
+        <section class="home-tiles" id="home-benefits" aria-label="What FIE does">
+          ${TILES.map(([id, tone, eyebrow, title, text, art, wide]) => html`
+            <article class="tile tile--${tone} ${wide ? 'tile--wide' : ''}" id="tile-${id}">
+              <div class="tile__text">
+                <p class="tile__eyebrow">${eyebrow}</p>
+                <h2 class="tile__title">${title}</h2>
+                <p class="tile__sub">${text}</p>
+              </div>
+              ${art()}
+            </article>`)}
+        </section>
+
+        <section class="home-band home-band--dark" id="home-features" aria-labelledby="features-title">
           <div class="home-wrap">
             <header class="home-head">
-              <p class="home-eyebrow">Why FIE</p>
-              <h2 class="home-title" id="benefits-title">Built for the way property is let</h2>
-              <p class="home-sub">You don’t need spreadsheets, notebooks and a pile of receipt books. You need one place your whole team can trust.</p>
+              <h2 class="home-title" id="features-title">Everything a lettings business runs on.</h2>
+              <p class="home-sub">One place for the whole job, from the first viewing to the last receipt.</p>
             </header>
-            <div class="home-grid home-grid--4">
-              ${BENEFITS.map(([ic, title, text]) => html`
-                <article class="home-card">
-                  <span class="home-card__icon">${icon(ic, 20)}</span>
+            <div class="home-features">
+              ${FEATURES.map(([ic, title, text]) => html`
+                <article class="home-feature">
+                  <span class="home-feature__icon">${icon(ic, 22)}</span>
                   <h3>${title}</h3>
                   <p>${text}</p>
                 </article>`)}
@@ -182,17 +238,16 @@ export function showHome({ signedIn = false } = {}) {
           </div>
         </section>
 
-        <section class="home-section home-section--tint" id="home-how" aria-labelledby="how-title">
+        <section class="home-band home-band--grey" id="home-how" aria-labelledby="how-title">
           <div class="home-wrap">
             <header class="home-head">
-              <p class="home-eyebrow">How it works</p>
-              <h2 class="home-title" id="how-title">From your first building to your first receipt</h2>
-              <p class="home-sub">Four steps. No installation, no technical setup.</p>
+              <h2 class="home-title" id="how-title">Up and running in four steps.</h2>
+              <p class="home-sub">No installation. No technical setup.</p>
             </header>
             <ol class="home-steps">
               ${STEPS.map(([title, text], i) => html`
                 <li class="home-step">
-                  <span class="home-step__num">${String(i + 1).padStart(2, '0')}</span>
+                  <span class="home-step__num">${i + 1}</span>
                   <h3>${title}</h3>
                   <p>${text}</p>
                 </li>`)}
@@ -200,110 +255,77 @@ export function showHome({ signedIn = false } = {}) {
           </div>
         </section>
 
-        <section class="home-section" id="home-features" aria-labelledby="features-title">
+        <section class="home-band" id="home-pricing" aria-labelledby="pricing-title">
           <div class="home-wrap">
-            <header class="home-head">
-              <p class="home-eyebrow">Features</p>
-              <h2 class="home-title" id="features-title">Everything a lettings business runs on</h2>
-            </header>
-            <figure class="home-shot">
-              <div class="home-shot__bar" aria-hidden="true"><span></span><span></span><span></span></div>
-              <img src="${SHOT.src}" alt="${SHOT.alt}" loading="lazy" decoding="async">
-            </figure>
-            <div class="home-grid home-grid--3">
-              ${FEATURES.map(([ic, title, text]) => html`
-                <article class="home-feature">
-                  <span class="home-card__icon">${icon(ic, 18)}</span>
-                  <div><h3>${title}</h3><p>${text}</p></div>
-                </article>`)}
-            </div>
+            ${PLANS.map((p) => html`
+              <article class="home-plan">
+                <p class="home-plan__name">${p.name}</p>
+                <h2 class="home-plan__price" id="pricing-title"><span class="home-gradient">${p.price}</span></h2>
+                <p class="home-plan__alt">${p.alt ? `${p.alt} · ` : ''}${p.per}</p>
+                <p class="home-plan__for">${p.for}.</p>
+                <ul class="home-plan__list">${p.features.map((f) => html`<li>${icon('checkCircle', 20)}<span>${f}</span></li>`)}</ul>
+                <div class="home-plan__cta">
+                  <button class="pill pill--primary pill--lg" type="button" data-choose="request">Get started</button>
+                </div>
+              </article>`)}
           </div>
         </section>
 
-        <section class="home-section home-section--tint" id="home-pricing" aria-labelledby="pricing-title">
-          <div class="home-wrap">
-            <header class="home-head">
-              <p class="home-eyebrow">Pricing</p>
-              <h2 class="home-title" id="pricing-title">One price, everything included</h2>
-            </header>
-            <div class="home-grid ${PLANS.length > 1 ? 'home-grid--2' : 'home-grid--1'} home-plans">
-              ${PLANS.map((p, i) => html`
-                <article class="home-plan ${p.featured ? 'home-plan--featured' : ''}" style="--tier:${i + 1}">
-                  ${PLANS.length > 1 ? html`<p class="home-plan__tier">
-                    <span class="home-plan__bars" aria-hidden="true">${PLANS.map((_, j) => html`<i class="${j <= i ? 'is-on' : ''}"></i>`)}</span>
-                    Tier ${i + 1}
-                  </p>` : ''}
-                  <h3 class="home-plan__name">${p.name}</h3>
-                  <p class="home-plan__for">${p.for}</p>
-                  <p class="home-plan__price"><strong>${p.price}</strong>${p.alt ? html` <span class="home-plan__alt">/ ${p.alt}</span>` : ''}<span class="home-plan__per">${p.per}</span></p>
-                  ${p.includes ? html`<p class="home-plan__includes">Everything in ${p.includes}, plus:</p>` : html`<p class="home-plan__includes">Includes:</p>`}
-                  <ul>${p.features.map((f) => html`<li>${icon('check', 15)} ${f}</li>`)}</ul>
-                  <button class="hbtn ${p.featured ? 'hbtn--primary' : 'hbtn--outline'}" type="button" data-choose="request">Get started</button>
-                </article>`)}
-            </div>
-          </div>
-        </section>
-
-        <section class="home-section" id="home-faq" aria-labelledby="faq-title">
+        <section class="home-band home-band--grey" id="home-faq" aria-labelledby="faq-title">
           <div class="home-wrap home-faq-wrap">
             <header class="home-head">
-              <p class="home-eyebrow">FAQ</p>
-              <h2 class="home-title" id="faq-title">Questions, answered</h2>
+              <h2 class="home-title" id="faq-title">Questions? Answers.</h2>
             </header>
             <div class="home-faq">
               ${FAQ.map(([q, a]) => html`
                 <details class="home-faq__item">
-                  <summary>${q}<span aria-hidden="true">${icon('plus', 18)}</span></summary>
+                  <summary>${q}<span aria-hidden="true">${icon('plus', 20)}</span></summary>
                   <p>${a}</p>
                 </details>`)}
             </div>
           </div>
         </section>
 
-        <section class="home-section">
+        <section class="home-final">
           <div class="home-wrap">
-            <div class="home-cta">
-              <div>
-                <h2>Ready to run your properties from one place?</h2>
-                <p>${contacts.length ? 'Get started, or get in touch:' : 'Request access with your company’s details and the FIE team will get back to you.'}</p>
-                ${contacts.length ? html`<ul class="home-cta__contact">${contacts}</ul>` : ''}
-              </div>
-              <div class="home-cta__actions">
-                ${signedIn
-                  ? html`<button class="hbtn hbtn--white hbtn--lg" type="button" data-choose="signin">Open dashboard</button>`
-                  : html`<button class="hbtn hbtn--white hbtn--lg" type="button" data-choose="request">Get started</button>
-                    <button class="hbtn hbtn--ghost-light hbtn--lg" type="button" data-choose="signin">Log in</button>`}
-              </div>
-            </div>
+            <h2 class="home-final__title">Run your properties<br><span class="home-gradient">from one calm place.</span></h2>
+            <p class="home-final__sub">${contacts.length ? 'Get started, or get in touch.' : 'Request access with your company’s details and the FIE team will get back to you.'}</p>
+            ${contacts.length ? html`<ul class="home-final__contact">${contacts}</ul>` : ''}
+            <div class="home-final__cta">${cta('pill--lg pill--on-dark')}</div>
           </div>
         </section>
       </main>
 
       <footer class="home-foot">
-        <div class="home-wrap home-foot__inner">
-          <span class="home-foot__brand">${brandLogo({ label: '' })}</span>
-          <span>© ${new Date().getFullYear()} FIE${CONTACT.company ? ` · ${CONTACT.company}` : ''} · Property Management · A product of <a class="home-foot__maker" href="https://theimagedept.vercel.app" target="_blank" rel="noopener">TheImageDept</a></span>
-          <button class="home-nav__link" type="button" data-choose="signin">${enter}</button>
+        <div class="home-wrap">
+          <div class="home-foot__top">
+            <span class="home-foot__brand">${brandLogo({ label: '' })}</span>
+            <nav aria-label="Sections">${NAV.map(([id, label]) => html`<button type="button" data-scroll="${id}">${label}</button>`)}<button type="button" data-choose="signin">${enter}</button></nav>
+          </div>
+          <p class="home-foot__legal">© ${new Date().getFullYear()} FIE${CONTACT.company ? ` · ${CONTACT.company}` : ''} · Property Management · A product of <a class="home-foot__maker" href="https://theimagedept.vercel.app" target="_blank" rel="noopener">TheImageDept</a></p>
         </div>
       </footer>`);
     document.body.append(root);
-    requestAnimationFrame(() => root.classList.add('is-in'));
+    // `page`, not `root`: root is cleared as the website closes, while late
+    // events (a scroll still easing, a frame) can still arrive.
+    const page = root;
+    requestAnimationFrame(() => page.classList.add('is-in'));
 
     // Sections fade up as they scroll into view.
     const reveal = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
       entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('is-seen'); reveal.unobserve(e.target); } });
-    }, { root, threshold: 0.12 }) : null;
-    root.querySelectorAll('.home-head, .home-card, .home-step, .home-feature, .home-plan, .home-shot, .home-faq, .home-cta').forEach((el) => {
+    }, { root: page, threshold: 0.12 }) : null;
+    page.querySelectorAll('.home-hero__text, .home-device, .tile, .home-head, .home-step, .home-feature, .home-plan, .home-faq, .home-final .home-wrap').forEach((el) => {
       if (reveal) { el.classList.add('home-reveal'); reveal.observe(el); }
     });
 
     const sections = { benefits: '#home-benefits', how: '#home-how', features: '#home-features', pricing: '#home-pricing', faq: '#home-faq' };
-    root.addEventListener('click', (event) => {
+    page.addEventListener('click', (event) => {
       const scroll = event.target.closest('[data-scroll]');
       if (scroll) {
         const id = scroll.dataset.scroll;
-        if (id === 'top') root.scrollTo({ top: 0, behavior: 'smooth' });
-        else root.querySelector(sections[id])?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (id === 'top') page.scrollTo({ top: 0, behavior: 'smooth' });
+        else page.querySelector(sections[id])?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
       }
       const theme = event.target.closest('[data-theme-toggle]');
@@ -311,7 +333,7 @@ export function showHome({ signedIn = false } = {}) {
       const choose = event.target.closest('[data-choose]');
       if (choose) { reveal?.disconnect(); close(); resolve(choose.dataset.choose); }
     });
-    root.addEventListener('scroll', () => root.classList.toggle('is-scrolled', root.scrollTop > 8), { passive: true });
+    page.addEventListener('scroll', () => page.classList.toggle('is-scrolled', page.scrollTop > 8), { passive: true });
   });
 }
 
