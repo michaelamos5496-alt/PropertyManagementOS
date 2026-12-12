@@ -192,7 +192,7 @@
   top: var(--shell-gap);
   left: calc(var(--sidebar-current) + var(--shell-gap) * 2);
   right: var(--shell-gap);
-  height: var(--hero-h);
+  height: calc(var(--hero-h) + var(--demo-strip-h, 0px));
   border-radius: var(--radius-2xl);
   overflow: hidden;
   background-color: var(--hero-base);

@@ -37,7 +37,7 @@ import * as cloud from './services/cloudWorkspace.js';
 import * as cloudAuth from './components/cloudAuth.js';
 import { openFeedback } from './components/feedback.js';
 import { createSyncBanner } from './components/syncBanner.js';
-import { createDemoStrip } from './components/demoStrip.js';
+import { createDemoStrip, fitHeroToStrip } from './components/demoStrip.js';
 import { ROLES } from './data/team.js';
 import { countUp } from './utils/countUp.js';
 
@@ -46,6 +46,7 @@ const routes = [
   { path: '/properties', load: () => import('./pages/properties.js') },
   { path: '/properties/:id', load: () => import('./pages/propertyDetail.js') },
   { path: '/properties/:id/units/:unitId', load: () => import('./pages/unitDetail.js') },
+  { path: '/properties/:id/rooms/:room', load: () => import('./pages/roomDetail.js') },
   { path: '/tenants', load: () => import('./pages/tenants.js') },
   { path: '/tenants/:id', load: () => import('./pages/tenantDetail.js') },
   { path: '/leases', load: () => import('./pages/leases.js') },
@@ -741,6 +742,7 @@ function createVisitorDemoStrip(before) {
     <a class="btn btn--ghost btn--sm" href="/">Exit demo</a>
     <a class="btn btn--primary btn--sm" href="/">Get FIE</a>`);
   before.parentNode.insertBefore(el, before);
+  fitHeroToStrip(el);
 }
 
 /** Draw the first page (at most a few seconds' wait: a slow page then finishes in view). */

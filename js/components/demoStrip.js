@@ -24,5 +24,18 @@ export function createDemoStrip(before, { company, companies, canCreate, onCreat
   button.textContent = own ? `Open ${own.name}` : 'Set up your company';
   button.addEventListener('click', () => (own ? onSwitch(own.id) : onCreate()));
   before.parentNode.insertBefore(el, before);
+  fitHeroToStrip(el);
   return el;
+}
+
+/**
+ * The hero artwork grows by a demo strip's height (margin included), so page
+ * headers keep their tags and buttons on the artwork instead of below it.
+ */
+export function fitHeroToStrip(el) {
+  const app = el.closest('.app');
+  if (!app) return;
+  const fit = () => app.style.setProperty('--demo-strip-h', `${el.offsetHeight + (parseFloat(getComputedStyle(el).marginTop) || 0)}px`);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(el);
+  fit();
 }

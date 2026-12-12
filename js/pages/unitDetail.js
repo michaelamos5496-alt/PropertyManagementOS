@@ -41,6 +41,7 @@ export default async function unitDetailPage(ctx) {
 
   const p = u.property;
   const propertyHref = `#/properties/${p.id}`;
+  const roomHref = u.room ? `${propertyHref}/rooms/${encodeURIComponent(u.room)}` : '';
   const editable = !u.archived && !p.archived;
   // What the member's role lets them change here.
   const editUnit = editable && repo.can('properties', 'manage');
@@ -78,7 +79,7 @@ export default async function unitDetailPage(ctx) {
   const page = html`
     <section class="property-head unit-head">
       <div>
-        <p class="page-head__meta"><a class="unit-head__crumb" href="${propertyHref}">${p.name}</a> · ${u.placement}</p>
+        <p class="page-head__meta"><a class="unit-head__crumb" href="${propertyHref}">${p.name}</a> · ${u.placement}${u.room ? html` · <a class="unit-head__crumb" href="${roomHref}">Room ${u.room}</a>` : ''}</p>
         <h1 class="display page-head__title" style="max-width:none">Unit ${u.label}</h1>
         <p class="page-head__lede">${u.room ? `Bed ${u.bed} in room ${u.room} · ` : ''}${u.variantName || u.typeLabel}${u.sizeSqm ? ` · ${u.sizeSqm} m²` : ''}</p>
         <div class="property-head__tags">
@@ -109,7 +110,7 @@ export default async function unitDetailPage(ctx) {
         ${u.room ? html`<p class="meta">Room ${u.room}: ${u.roomRentEven ? `${u.roomBeds} beds × ${money(u.rent, { whole: true })} = ` : `${u.roomBeds} beds, `}<strong class="num">${money(u.roomRent, { whole: true })}</strong>${u.roomRentEven ? '' : ' in total'} ${repo.catalog.perPeriod(u.rentPer)}</p>` : ''}
         <div class="unit-facts">
           ${fact('door', 'Category', u.typeLabel)}
-          ${u.room ? fact('users', 'Shared room', `Bed ${u.bed} of room ${u.room}, let on its own lease`) : ''}
+          ${u.room ? fact('users', 'Shared room', html`Bed ${u.bed} of <a href="${roomHref}">room ${u.room}</a>, let on its own lease`) : ''}
           ${u.variantName ? fact('layers', 'Variant', html`<a href="${propertyHref}?tab=variants">${u.variantName}</a>`) : ''}
           ${fact('layers', 'Placement', html`<a href="${propertyHref}?tab=structure">${u.placement}</a>`)}
           ${specs}
@@ -218,7 +219,7 @@ export default async function unitDetailPage(ctx) {
   return {
     title: `Unit ${u.label} · ${p.name}`,
     hero: 'compact',
-    breadcrumbs: [{ label: 'Properties', href: '#/properties' }, { label: p.name, href: propertyHref }, { label: `Unit ${u.label}` }],
+    breadcrumbs: [{ label: 'Properties', href: '#/properties' }, { label: p.name, href: propertyHref }, ...(u.room ? [{ label: `Room ${u.room}`, href: roomHref }] : []), { label: u.room ? `Bed ${u.bed}` : `Unit ${u.label}` }],
     actions: editable ? [
       { id: 'more', label: 'More', icon: 'more' },
       { id: 'edit', label: 'Edit unit', icon: 'edit', variant: 'primary' },

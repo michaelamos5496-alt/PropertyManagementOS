@@ -1211,6 +1211,7 @@ textarea.input { height: auto; min-height: 88px; padding: var(--space-3); resize
 .demo-strip .btn { flex: none; }
 @media (max-width: 640px) {
   .demo-strip { flex-wrap: wrap; }
+  .demo-strip__text { flex: 1 1 calc(100% - 42px); }
   .demo-strip .btn { margin-left: 42px; }
 }
 
