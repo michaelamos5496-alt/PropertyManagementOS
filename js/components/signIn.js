@@ -18,6 +18,7 @@ import { html, mount } from '../utils/dom.js';
 import { icon } from './icons.js';
 import { avatar } from './ui.js';
 import { brandLogo } from './brand.js';
+import { sweepIn } from './rowSweep.js';
 import { DEMO_AUTH_KEY, isPublicDemo } from '../services/environment.js';
 
 const AUTH_KEY = DEMO_AUTH_KEY;
@@ -140,6 +141,7 @@ export function showSignIn(user, { check = () => user, accounts = [] } = {}) {
       </form>
       <p class="signin__foot">© ${new Date().getFullYear()} FIE · Demonstration build</p>
     </section>`);
+  sweepIn(root.querySelector('.signin__card'), { delay: 160 });
 
   const form = root.querySelector('form');
   const error = root.querySelector('.signin__error');

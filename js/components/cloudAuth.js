@@ -26,6 +26,7 @@ import * as sb from '../services/supabase.js';
 import { environment } from '../services/environment.js';
 import { publicAccess } from '../services/cloudWorkspace.js';
 import { brandLogo } from './brand.js';
+import { sweepIn, sweepSwap } from './rowSweep.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 let root = null;
@@ -33,6 +34,10 @@ let root = null;
 const ENV_LABEL = { development: 'Development', pilot: '', production: '', local: 'Local' };
 
 function shell(card) {
+  // Moving between screens: the old card's rows leave in a wave as the new one's arrive.
+  const oldCard = root?.querySelector('.signin__panel > .signin__card:not([data-sweep-ghost])') || null;
+  const oldRect = oldCard?.getBoundingClientRect();
+  const first = !root;
   if (!root) {
     root = document.createElement('div');
     root.className = 'signin';
@@ -52,6 +57,9 @@ function shell(card) {
       ${card}
       <p class="signin__foot">© ${new Date().getFullYear()} FIE${ENV_LABEL[environment.name] ? ` · ${ENV_LABEL[environment.name]}` : ''} · <a class="signin__link" href="/">About FIE</a> · A product of <a class="signin__link" href="https://theimagedept.vercel.app" target="_blank" rel="noopener">TheImageDept</a></p>
     </section>`);
+  const newCard = root.querySelector('.signin__panel > .signin__card');
+  if (first) sweepIn(newCard, { delay: 160 });
+  else sweepSwap(oldCard, oldRect, newCard, root);
   return root;
 }
 
