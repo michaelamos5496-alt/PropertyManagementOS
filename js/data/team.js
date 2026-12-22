@@ -17,6 +17,7 @@
 export const MODULES = [
   { id: 'overview', label: 'Overview' },
   { id: 'properties', label: 'Properties, rooms & units' },
+  { id: 'gender', label: 'Hostel gender (girls · boys · mixed)' },
   { id: 'tenants', label: 'Tenants' },
   { id: 'leases', label: 'Leases' },
   { id: 'maintenance', label: 'Maintenance' },
@@ -29,8 +30,8 @@ export const MODULES = [
 export const LEVELS = { none: 0, view: 1, manage: 2 };
 export const LEVEL_LABELS = { none: 'No access', view: 'View only', manage: 'View & change' };
 
-const FULL = { overview: 'view', properties: 'manage', tenants: 'manage', leases: 'manage', maintenance: 'manage', finance: 'manage', reports: 'view', team: 'manage' };
-const FACILITIES = { overview: 'view', properties: 'view', tenants: 'view', leases: 'none', maintenance: 'manage', finance: 'none', reports: 'none', team: 'none' };
+const FULL = { overview: 'view', properties: 'manage', gender: 'manage', tenants: 'manage', leases: 'manage', maintenance: 'manage', finance: 'manage', reports: 'view', team: 'manage' };
+const FACILITIES = { overview: 'view', properties: 'view', gender: 'view', tenants: 'view', leases: 'none', maintenance: 'manage', finance: 'none', reports: 'none', team: 'none' };
 
 /**
  * Roles, from the most to the least clearance. `scope` is the default
@@ -53,13 +54,13 @@ export const ROLES = {
     label: 'Accounts',
     blurb: 'Rent, payments, deposits, expenses and reports. Reads properties, tenants and leases.',
     scope: 'all',
-    access: { overview: 'view', properties: 'view', tenants: 'view', leases: 'view', maintenance: 'view', finance: 'manage', reports: 'view', team: 'none' },
+    access: { overview: 'view', properties: 'view', gender: 'view', tenants: 'view', leases: 'view', maintenance: 'view', finance: 'manage', reports: 'view', team: 'none' },
   },
   administration: {
     label: 'Administration',
     blurb: 'Tenants, leases and maintenance requests. Reads properties, rent and payments.',
     scope: 'all',
-    access: { overview: 'view', properties: 'view', tenants: 'manage', leases: 'manage', maintenance: 'manage', finance: 'view', reports: 'none', team: 'none' },
+    access: { overview: 'view', properties: 'view', gender: 'view', tenants: 'manage', leases: 'manage', maintenance: 'manage', finance: 'view', reports: 'none', team: 'none' },
   },
   facilities_lead: {
     label: 'Facilities supervisor',
@@ -114,8 +115,8 @@ export function useRoleOverrides(source) { roleOverrides = source; }
 
 /** Areas whose access can be changed per role (Team & access follows the level). */
 export const EDITABLE_MODULES = MODULES.filter((m) => m.id !== 'team');
-/** Overview and reports are read-only areas. */
-export const levelChoices = (module) => (module === 'overview' || module === 'reports' ? ['none', 'view'] : ['none', 'view', 'manage']);
+/** Overview and reports are read-only areas. Hostel gender is always visible with the rooms: only changing it is granted. */
+export const levelChoices = (module) => (module === 'overview' || module === 'reports' ? ['none', 'view'] : module === 'gender' ? ['view', 'manage'] : ['none', 'view', 'manage']);
 
 /** What a job role can do in this company: FIE's defaults, with the company's changes. */
 export function roleAccess(role) {

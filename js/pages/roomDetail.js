@@ -174,7 +174,7 @@ export default async function roomDetailPage(ctx) {
           ${fact('sparkle', 'Furnishing', first.furnishingLabel || 'Not recorded')}
           ${fin && owed ? fact('wallet', 'Owed', html`<span class="text-danger num">${money(owed)}</span>`) : ''}
         </div>
-        ${first.roomGender && editable && repo.can('properties', 'manage') ? html`
+        ${first.roomGender && editable && repo.can('gender', 'manage') ? html`
           <div class="gender-row" style="margin-top:16px">
             <span class="gender-row__label">${first.room ? `Room ${first.room} is for` : 'Room for'}</span>
             ${genderSwitch({ value: first.genderOwn ? first.gender : '', inherit: true, hostelGender: p.gender || 'mixed' })}

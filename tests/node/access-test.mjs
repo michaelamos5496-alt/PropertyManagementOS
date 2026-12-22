@@ -107,4 +107,34 @@ await repo.resetMemberAccess(belinda.id);
 t('reset: back to exactly the job role', !belinda.accessOverride);
 ama.authority = 'administrator'; ama.role = 'manager';
 
+// ---- Hostel gender is its own area
+s = await repo.getSession(ceo.email);
+const hostel = await repo.createProperty(org, {
+  type: 'hostel', name: 'Gender Test Hostel', address: '1 Campus Road', area: 'Ayeduase', city: 'Kumasi', region: 'Ashanti', owner: 'G29', manager: 'Ama Owusu', ownershipType: 'company', rentFrequency: 'monthly',
+  setup: { layout: 'building', buildingName: 'Block A', floors: 1 },
+  variants: [{ name: '2-in-a-room', unitType: 'room', bedrooms: 1, bathrooms: 1, bedSpaces: 2, rent: 0, rentFrequency: 'monthly', count: 0 }],
+  floorPlan: [[1]],
+});
+const roleList = await repo.listRoles();
+t('Hostel gender is listed in Team & access', roleList.modules.some((x) => x.id === 'gender'));
+t('defaults: managers change it, accounts and facilities only see it', repo.catalog && (await repo.listRoles()).roles.find((r) => r.id === 'manager').access.gender === 'manage'
+  && roleList.roles.find((r) => r.id === 'accounts').access.gender === 'view' && roleList.roles.find((r) => r.id === 'facility_officer').access.gender === 'view');
+t('gender can be seen or changed, not hidden', repo.roleLevelChoices('accounts', 'gender').join() === 'view,manage');
+if (hostel) {
+  const bed = db.units.find((u) => u.propertyId === hostel.id && u.room && !u.archivedAt);
+  await repo.setRoleAccess('manager', { gender: 'view' });
+  s = await repo.getSession('ama.owusu@example.com');
+  await rejects('a manager without gender access can’t change a room’s gender', () => repo.setRoomGender(bed.id, { gender: 'female' }), /hostel gender/);
+  await rejects('…nor a hostel’s', () => repo.setHostelGender(hostel.id, { gender: 'female' }), /hostel gender/);
+  const own = bed.gender || '';
+  await repo.updateUnit(bed.id, { ...bed, gender: own === 'female' ? 'male' : 'female' });
+  t('…and editing the room leaves its gender as it was', (bed.gender || '') === own, bed.gender);
+  s = await repo.getSession(ceo.email);
+  await repo.resetRoleAccess('manager');
+  s = await repo.getSession('ama.owusu@example.com');
+  await repo.setRoomGender(bed.id, { gender: 'female' });
+  t('with gender access back, the room changes', bed.gender === 'female');
+  s = await repo.getSession(ceo.email);
+} else t('a hostel exists in the demo team data', false);
+
 console.log(`\n${ok} ok, ${bad} failed`);

@@ -32,7 +32,7 @@ const {
 
 /** Hostels: who a room is for. '' follows the hostel's own setting. */
 const genderControl = (property, value, name = 'gender') => html`
-  <select class="input" name="${name}">
+  <select class="input" name="${name}" ${repo.genderLocked() ? 'disabled title="Your access doesn’t include changing hostel gender"' : ''}>
     <option value="" ${value ? '' : 'selected'}>Same as the hostel (${HOSTEL_GENDERS[property.gender]?.label || 'Mixed'})</option>
     ${Object.entries(HOSTEL_GENDERS).map(([k, v]) => html`<option value="${k}" ${k === value ? 'selected' : ''}>${v.label}</option>`)}
   </select>`;

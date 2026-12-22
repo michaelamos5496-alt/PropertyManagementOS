@@ -401,7 +401,7 @@ function structureTab(p, { showArchived, gender = 'all' }) {
     ${hostel ? html`
       <div class="toolbar structure-toolbar">
         <div class="gender-row"><span class="gender-row__label">Show</span>${genderFilter(gender, roomGenderCounts(p.units))}</div>
-        <div class="gender-row ml-auto"><span class="gender-row__label">Hostel for</span>${genderSwitch({ value: p.gender || 'mixed', label: 'Hostel for', disabled: !editable })}</div>
+        <div class="gender-row ml-auto"><span class="gender-row__label">Hostel for</span>${genderSwitch({ value: p.gender || 'mixed', label: 'Hostel for', disabled: p.archived || !repo.can('gender', 'manage') })}</div>
       </div>` : ''}`;
 
   if (!p.buildings.length && !p.directUnits.length) {

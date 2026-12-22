@@ -119,7 +119,7 @@ export default async function unitDetailPage(ctx) {
           ${fact('layers', 'Placement', html`<a href="${propertyHref}?tab=structure">${u.placement}</a>`)}
           ${specs}
         </div>
-        ${u.roomGender && editUnit ? html`
+        ${u.roomGender && editable && repo.can('gender', 'manage') ? html`
           <div class="gender-row" style="margin-top:16px">
             <span class="gender-row__label">${u.room ? `Room ${u.room} is for` : 'Room for'}</span>
             ${genderSwitch({ value: u.genderOwn ? u.gender : '', inherit: true, hostelGender: p.gender || 'mixed' })}

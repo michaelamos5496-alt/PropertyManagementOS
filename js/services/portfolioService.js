@@ -19,7 +19,7 @@
 
 import { db, byId, isLive, latency, clone, newId, commit, logActivity } from './demoDatabase.js';
 import { ValidationError } from './errors.js';
-import { actorName, visible, actor } from './access.js';
+import { actorName, visible, actor, can } from './access.js';
 import { isCloud } from './environment.js';
 import { authorityOf } from '../data/team.js';
 import {
@@ -320,7 +320,7 @@ function propertyFields(input, orgId, existing = null) {
     manager,
     image: cleanImage(input.image, 'image') || existing?.image || DEFAULT_PROPERTY_PHOTO[input.type],
     // Hostels: who it is for (girls, boys or mixed); its rooms follow unless set on their own.
-    gender: PROPERTY_TYPES[input.type].byBed ? (HOSTEL_GENDERS[input.gender] ? input.gender : existing?.gender || 'mixed') : null,
+    gender: PROPERTY_TYPES[input.type].byBed ? (HOSTEL_GENDERS[input.gender] && !genderLocked() ? input.gender : existing?.gender || 'mixed') : null,
   };
 }
 
@@ -928,7 +928,7 @@ export async function copyFloor(floorId, input) {
       spec: {
         type: u.type, bedrooms: u.bedrooms, bathrooms: u.bathrooms, sizeSqm: u.sizeSqm,
         rent: pricesLocked() ? variant?.rent ?? 0 : u.rent, rentFrequency: pricesLocked() ? variant?.rentFrequency || 'monthly' : u.rentFrequency,
-        furnishing: u.furnishing, amenities: [...(u.amenities || [])], images: [...(u.images || [])], variantId: variant && isLive(variant) ? variant.id : null, gender: u.gender || '',
+        furnishing: u.furnishing, amenities: [...(u.amenities || [])], images: [...(u.images || [])], variantId: variant && isLive(variant) ? variant.id : null, gender: genderLocked() ? '' : u.gender || '',
       },
     });
   }
@@ -1026,7 +1026,7 @@ function addUnitRecord(property, input) {
     variantId: input.variantId || null,
     room: input.room || null,
     bed: input.bed || null,
-    gender: HOSTEL_GENDERS[input.gender] ? input.gender : '',
+    gender: HOSTEL_GENDERS[input.gender] && !genderLocked() ? input.gender : '',
     leaseId: null,
     createdAt: new Date().toISOString(),
     archivedAt: null,
@@ -1108,7 +1108,7 @@ function unitFields(property, input, existing = null) {
 
 /** A hostel room's own gender ('' = as the hostel). Left out of the input: unchanged. */
 function unitGender(input, existing = null) {
-  if (!Object.hasOwn(input, 'gender')) return existing?.gender || '';
+  if (!Object.hasOwn(input, 'gender') || genderLocked()) return existing?.gender || '';
   return HOSTEL_GENDERS[input.gender] ? input.gender : '';
 }
 
@@ -1319,6 +1319,8 @@ const MAX_RENT = 10_000_000;
  * server enforces the same (price_problem() in migration 0009).
  */
 export const pricesLocked = () => isCloud && authorityOf(actor()) !== 'ceo';
+/** Hostel gender: changed only by people whose access includes it (Team & access → Hostel gender). */
+export const genderLocked = () => !can('gender', 'manage');
 
 /** Beds let separately in each room (2–20), or null for a room let whole. */
 function bedSpacesOf(input) {

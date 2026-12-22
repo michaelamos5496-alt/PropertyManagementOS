@@ -120,6 +120,7 @@ const ERRORS = {
   company_name_taken: 'A company with this name is already on FIE. Use its full registered name.',
   setup_by_ceo: 'Your company’s CEO hasn’t opened FIE yet. Once they have, you can sign in.',
   section_not_allowed: 'Your role can’t change this part of FIE, so the change wasn’t saved.',
+  gender_not_allowed: 'Your access doesn’t include changing who hostel rooms are for, so the change wasn’t saved.',
   outside_clearance: 'That change touches a property outside your clearance, so it wasn’t saved.',
   audit_locked: 'Audit entries can’t be changed or removed.',
   invalid_authority: 'Choose what this person can manage.',
@@ -245,7 +246,7 @@ export function canWriteSection(section, role = state.role, authority = state.au
   const rank = AUTHORITIES[authority]?.rank ?? 0;
   switch (section) {
     case 'settings': return rank >= 3;
-    case 'structure': return Math.max(level('properties'), level('maintenance'), level('leases')) >= 2;
+    case 'structure': return Math.max(level('properties'), level('gender'), level('maintenance'), level('leases')) >= 2;
     case 'tenancy': return Math.max(level('tenants'), level('leases')) >= 2;
     case 'finance': return Math.max(level('finance'), level('leases')) >= 2;
     case 'maintenance': return level('maintenance') >= 2;
@@ -332,7 +333,7 @@ function changedSections() {
   return { sections, versions, texts };
 }
 
-const REFUSED = new Set(['section_not_allowed', 'outside_clearance', 'audit_locked', 'invalid_workspace', 'roles_not_allowed', 'own_role', 'level_too_high', 'invalid_permissions', 'own_access', 'access_not_allowed', 'authority_too_high']);
+const REFUSED = new Set(['section_not_allowed', 'gender_not_allowed', 'outside_clearance', 'audit_locked', 'invalid_workspace', 'roles_not_allowed', 'own_role', 'level_too_high', 'invalid_permissions', 'own_access', 'access_not_allowed', 'authority_too_high']);
 
 /** Save now (also used before signing out or switching company). */
 export async function flush() {

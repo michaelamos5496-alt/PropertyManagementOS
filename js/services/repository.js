@@ -158,8 +158,8 @@ export const createUnit = audited('properties', 'unit.created', portfolio.create
 export const updateUnit = audited('properties', 'unit.updated', portfolio.updateUnit);
 export const splitIntoBeds = audited('properties', 'unit.split', portfolio.splitIntoBeds);
 export const updateRoom = audited('properties', 'unit.updated', portfolio.updateRoom);
-export const setRoomGender = audited('properties', 'unit.updated', portfolio.setRoomGender);
-export const setHostelGender = audited('properties', 'property.updated', portfolio.setHostelGender);
+export const setRoomGender = audited('gender', 'unit.gender_changed', portfolio.setRoomGender);
+export const setHostelGender = audited('gender', 'property.gender_changed', portfolio.setHostelGender);
 export const archiveUnit = audited('properties', 'unit.archived', portfolio.archiveUnit);
 export const restoreUnit = audited('properties', 'unit.restored', portfolio.restoreUnit);
 export const createVariant = audited('properties', 'variant.created', portfolio.createVariant);
@@ -330,7 +330,8 @@ async function setRoleAccessNow(roleId, access, { reset = false } = {}) {
   const next = {};
   if (!reset) {
     for (const m of EDITABLE_MODULES) {
-      const level = access?.[m.id];
+      // An area left out (e.g. by an older screen) keeps the level it has now.
+      const level = access?.[m.id] ?? roleAccess(roleId)[m.id] ?? 'none';
       if (!roleLevelChoices(roleId, m.id).includes(level)) throw new ValidationError(`Choose a level for ${m.label}.`);
       next[m.id] = level;
     }
@@ -391,7 +392,7 @@ async function setMemberAccessNow(memberId, access, { reset = false } = {}) {
   const override = {};
   if (!reset) {
     for (const mod of EDITABLE_MODULES) {
-      const level = access?.[mod.id];
+      const level = access?.[mod.id] ?? accessOf(m)[mod.id] ?? 'none';
       if (!memberLevelChoices(memberId, mod.id).includes(level) && level !== accessOf(m)[mod.id]) throw new ValidationError(`Choose a level for ${mod.label}.`);
       if (level !== (role[mod.id] || 'none')) override[mod.id] = level; // keep only the differences
     }
