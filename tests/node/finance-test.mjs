@@ -52,6 +52,9 @@ assert(e2?.field === 'transactionRef', 'duplicate transaction reference refused'
   const sameTenantLease = db.leases.find((l) => l.tenantId === firstMomo.tenantId);
   let eSame = null; try { await repo.recordPayment(org, { tenantId: firstMomo.tenantId, leaseId: sameTenantLease.id, amount: '10', paidOn: today, method: 'mobile_money', transactionRef: otherRef, allocations: [], acceptCredit: true }); } catch (e) { eSame = e; }
   assert(eSame?.field === 'transactionRef', 'a MoMo ID is refused twice for the same tenant');
+  const reused = await repo.recordPayment(org, { tenantId: firstMomo.tenantId, leaseId: sameTenantLease.id, amount: '10', paidOn: today, method: 'mobile_money', transactionRef: otherRef, allocations: [], acceptCredit: true, confirmReuse: true });
+  assert(reused?.id && db.payments.find((x) => x.id === reused.id).referenceReuseConfirmed === true, 'with the box ticked, the same tenant can reuse a reference, and the payment notes it was confirmed');
+  await repo.reversePayment(reused.id, { reason: 'Test of a confirmed reused reference' });
   const third = db.leases.find((l) => l.organisationId === org && l.tenantId !== tenant.id && l.tenantId !== firstMomo.tenantId && !db.payments.some((x) => x.tenantId === l.tenantId && x.transactionRef === otherRef));
   const chkShared = await repo.checkPaymentReference(org, otherRef, third.tenantId);
   assert(!chkShared.duplicate && chkShared.shared?.id === firstMomo.id, 'the form notes a MoMo ID shared with another tenant, without refusing it');

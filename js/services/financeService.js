@@ -556,8 +556,11 @@ export async function recordPayment(orgId, input) {
   if (REFERENCE_REQUIRED.has(method) && transactionRef.length < 3) {
     fail(method === 'mobile_money' ? 'Enter the Mobile Money transaction ID.' : method === 'cheque' ? 'Enter the cheque number.' : 'Enter the transaction reference.', 'transactionRef');
   }
+  // Staff may confirm a reference is reused on purpose (one transfer paid the
+  // deposit and the rent, say); the payment records that they confirmed it.
   const inUse = referenceInUse(orgId, transactionRef, { tenantId: input.tenantId });
-  if (inUse) fail(inUse, 'transactionRef');
+  const reuseConfirmed = Boolean(inUse && input.confirmReuse);
+  if (inUse && !reuseConfirmed) fail(inUse, 'transactionRef');
   let momoNetwork = '';
   let senderNumber = '';
   if (method === 'mobile_money') {
@@ -609,6 +612,7 @@ export async function recordPayment(orgId, input) {
     momoNetwork,
     senderNumber,
     transactionRef,
+    ...(reuseConfirmed ? { referenceReuseConfirmed: true } : {}),
     purpose: excess > 0 && !lines.length ? 'advance' : 'rent',
     notes: text(input.notes, 500),
     attachment,
@@ -898,7 +902,7 @@ export async function recordDepositTransaction(depositId, input) {
   if (method && REFERENCE_REQUIRED.has(method) && transactionRef.length < 3) fail('Enter the transaction reference.', 'transactionRef');
   if (method) {
     const inUse = referenceInUse(deposit.organisationId, transactionRef, { outgoing: type === 'refund', tenantId: deposit.tenantId });
-    if (inUse) fail(inUse, 'transactionRef');
+    if (inUse && !input.confirmReuse) fail(inUse, 'transactionRef');
   }
 
   const txn = {

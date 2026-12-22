@@ -101,7 +101,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
     context: null,
     leaseId,
     alloc: new Map(), // chargeId → amount text
-    pay: { amount: '', paidOn: ymd(), method: 'mobile_money', transactionRef: '', momoNetwork: 'mtn', senderNumber: '', notes: '', attachment: null, acceptCredit: false },
+    pay: { amount: '', paidOn: ymd(), method: 'mobile_money', transactionRef: '', momoNetwork: 'mtn', senderNumber: '', notes: '', attachment: null, acceptCredit: false, confirmReuse: false },
     dupWarning: '',
     sharedNote: '',
     error: '',
@@ -280,7 +280,11 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
           ${attachmentField()}
           ${field({ name: 'notes', label: 'Notes', optional: true, full: true, control: html`<textarea class="input" name="notes" maxlength="500" placeholder="Paid at the office, part of an agreed instalment plan…">${p.notes}</textarea>` })}
         </div>
-        ${state.dupWarning ? html`<div class="notice notice--danger">${icon('alert', 16)}<span>${state.dupWarning}</span></div>` : ''}
+        ${state.dupWarning ? html`<div class="notice notice--danger">${icon('alert', 16)}<span>${state.dupWarning}</span></div>
+          <label class="notice notice--info credit-confirm">
+            <input type="checkbox" name="confirmReuse" ${p.confirmReuse ? 'checked' : ''}>
+            <span><strong>I've checked: this is not the same payment recorded twice.</strong> For example, one transfer paid both the deposit and the rent. The payment will note that you confirmed it.</span>
+          </label>` : ''}
         ${!state.dupWarning && state.sharedNote ? html`<div class="notice">${icon('info', 16)}<span>${state.sharedNote}</span></div>` : ''}
         ${amt && excess < 0 ? html`
           <div class="notice notice--warning" data-field="allocations">${icon('alert', 16)}<span>The amount received is ${fmtMinor(-excess)} less than you applied to charges.
@@ -351,6 +355,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
       amount: d.amount || '', paidOn: d.paidOn || '', method: d.method || 'cash', transactionRef: d.transactionRef || '',
       momoNetwork: d.momoNetwork || state.pay.momoNetwork, senderNumber: d.senderNumber || '', notes: d.notes || '',
       acceptCredit: Boolean(form.elements.acceptCredit?.checked),
+      confirmReuse: Boolean(form.elements.confirmReuse?.checked),
     });
     const att = attachmentOf(form.elements.attachment);
     if (att) state.pay.attachment = att;
@@ -493,6 +498,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
             notes: p.notes, attachment: p.attachment,
             allocations: [...state.alloc].map(([chargeId, amount]) => ({ chargeId, amount })),
             acceptCredit: p.acceptCredit,
+            confirmReuse: Boolean(state.dupWarning && p.confirmReuse),
           });
           dialog.close();
           toast({ tone: 'success', title: 'Payment recorded', text: `${money(payment.amount)} from ${payment.tenantName} · receipt ${payment.receiptNumber}` });
@@ -808,6 +814,7 @@ export function openDepositTxnForm({ deposit, type = 'receipt', onSaved }) {
           ${field({ name: 'date', label: 'Date', control: html`<input class="input num" type="date" name="date" value="${ymd()}" max="${ymd()}">` })}
           ${needsMethod ? field({ name: 'method', label: 'Method', control: html`<select class="input" name="method">${options(Object.entries(PAYMENT_METHODS).map(([k, v]) => [k, v.label]), 'bank_transfer')}</select>` }) : ''}
           ${needsMethod ? field({ name: 'transactionRef', label: 'Reference', optional: true, hint: 'Required for bank, Mobile Money, cheque and card.', control: html`<input class="input" name="transactionRef" maxlength="60">` }) : ''}
+          ${needsMethod ? html`<label class="check-row" style="grid-column:1/-1"><input type="checkbox" name="confirmReuse" value="1"><span>This reference is already on another of ${deposit.tenantName}'s payments (one transfer paid the deposit and the rent). I've checked it is not recorded twice.</span></label>` : ''}
           ${type === 'deduction' ? field({ name: 'reasonPick', label: 'Reason', control: html`<select class="input" name="reasonPick"><option value="">Choose…</option>${options(DEPOSIT_DEDUCTION_REASONS.map((r) => [r, r]), '')}</select>` }) : ''}
           ${field({ name: 'reason', label: type === 'deduction' ? 'Details' : 'Reason', optional: type === 'receipt' || type === 'refund' || type === 'deduction', full: true, control: html`<input class="input" name="reason" maxlength="200" placeholder="${type === 'deduction' ? 'Broken louvre blades in bedroom 2 (invoice attached)' : ''}">` })}
           ${field({ name: 'notes', label: 'Notes', optional: true, full: true, control: html`<textarea class="input" name="notes" maxlength="400"></textarea>` })}
