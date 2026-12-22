@@ -2,6 +2,11 @@ const P = process.argv[2];
 const repo = await import(P + '/js/services/repository.js');
 const { db } = await import(P + '/js/services/demoDatabase.js');
 const { redact } = await import(P + '/js/services/audit.js');
+
+// Tenants need contact and ID details: test tenants get made-up ones unless a test sets them.
+let __idSeq = 0;
+const withId = (o = {}) => (o && typeof o === 'object' && !Array.isArray(o) ? { email: `t${Date.now().toString(36)}${(__idSeq += 1)}@example.com`, postalAddress: 'P.O. Box 1, Accra', idType: 'passport', idNumber: `P${100000 + __idSeq}`, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== '' || !['email', 'postalAddress', 'idType', 'idNumber'].includes(k))) } : o);
+
 let ok = 0, bad = 0;
 const t = (name, cond, extra = '') => { if (cond) { ok++; console.log('ok  ', name); } else { bad++; console.log('FAIL', name, extra); } };
 const rejects = async (name, fn, kind = 'PermissionError') => { try { await fn(); t(name, false, 'did not throw'); } catch (e) { t(name, e.name === kind, e.name + ': ' + e.message); } };
@@ -25,9 +30,9 @@ t('property edit audited', has(last(), 'property.updated') && last().entityId ==
 t('edit keeps field names only', Array.isArray(last().changes?.fields) && !JSON.stringify(last().changes).includes(prop.address || '§§'));
 
 // Tenants: ID numbers never reach the log
-const ten = await repo.createTenant(org, { type: 'individual', name: 'Audit Test Person', phone: '0244000111', idType: 'ghana_card', idNumber: 'GHA-123456789-0' });
+const ten = await repo.createTenant(org, withId({ type: 'individual', name: 'Audit Test Person', phone: '0244000111', idType: 'ghana_card', idNumber: 'GHA-123456789-0' }));
 t('tenant create audited', has(last(), 'tenant.created') && last().entityId === ten.id);
-await repo.updateTenant(ten.id, { type: 'individual', name: 'Audit Test Person', phone: '0244000111', idType: 'ghana_card', idNumber: 'GHA-987654321-0' });
+await repo.updateTenant(ten.id, { type: 'individual', name: 'Audit Test Person', phone: '0244000111', email: ten.email, postalAddress: ten.postalAddress, idType: 'ghana_card', idNumber: 'GHA-987654321-0' });
 t('tenant edit audited', has(last(), 'tenant.updated'));
 t('no ID number anywhere in the log', !JSON.stringify(db.auditLog).includes('GHA-'));
 t('redact masks sensitive keys', JSON.stringify(redact({ idNumber: 'X', password: 'p', token: 't', nested: { ghanaCard: 'G' }, name: 'ok' })) === '{"idNumber":"[withheld]","password":"[withheld]","token":"[withheld]","nested":{"ghanaCard":"[withheld]"},"name":"ok"}');

@@ -1,6 +1,11 @@
 const P = process.argv[2];
 const repo = await import(P + '/js/services/repository.js');
 const { db } = await import(P + '/js/services/demoDatabase.js');
+
+// Tenants need contact and ID details: test tenants get made-up ones unless a test sets them.
+let __idSeq = 0;
+const withId = (o = {}) => (o && typeof o === 'object' && !Array.isArray(o) ? { email: `t${Date.now().toString(36)}${(__idSeq += 1)}@example.com`, postalAddress: 'P.O. Box 1, Accra', idType: 'passport', idNumber: `P${100000 + __idSeq}`, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== '' || !['email', 'postalAddress', 'idType', 'idNumber'].includes(k))) } : o);
+
 let ok = 0, bad = 0;
 const t = (name, cond, extra = '') => { if (cond) { ok++; console.log('ok  ', name); } else { bad++; console.log('FAIL', name, extra); } };
 const rejects = async (name, fn, re) => { try { await fn(); t(name, false, 'did not throw'); } catch (e) { t(name, e.name === 'PermissionError' && (!re || re.test(e.message)), e.name + ': ' + e.message); } };
@@ -31,7 +36,7 @@ const other = allProps.find((p) => !s.user.propertyIds.includes(p.id));
 t('cannot open other property', !repo.canSeeRecord('property', other.id) && repo.canSeeRecord('property', props[0].id));
 await rejects('cannot record payments', () => repo.recordPayment(org, {}), /can’t change rent/);
 await rejects('cannot edit property', () => repo.updateProperty(props[0].id, {}));
-await rejects('cannot create tenant', () => repo.createTenant(org, {}));
+await rejects('cannot create tenant', () => repo.createTenant(org, withId({})));
 await rejects('cannot log issue at another property', () => repo.createMaintenanceRequest(org, { propertyId: other.id, title: 'x' }), /outside your clearance/);
 const before = db.maintenance.length;
 await repo.createMaintenanceRequest(org, { propertyId: props[0].id, title: 'Leaking tap in the gatehouse', category: 'plumbing', priority: 'medium' });
@@ -145,25 +150,25 @@ if (hostel) {
   await repo.setRoomGender(bed.id, { gender: '' });
   const today = new Date().toISOString().slice(0, 10);
   const end = `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`;
-  const efua = await repo.createTenant(org, { type: 'individual', name: 'Efua Gender', phone: '0245550101', gender: 'female' });
+  const efua = await repo.createTenant(org, withId({ type: 'individual', name: 'Efua Gender', phone: '0245550101', gender: 'female' }));
   t('a tenant’s gender is saved', db2.tenants.find((x) => x.id === efua.id).gender === 'female');
   await repo.createLease(org, { tenantId: efua.id, unitId: beds[0].id, startDate: today, endDate: end, rent: 500, rentFrequency: 'monthly' });
   t('with a woman living in it, the room is for girls (from its tenants)', await roomOf() === 'female' && (await repo.getUnit(beds[1].id)).genderFromTenants, await repo.getUnit(beds[0].id));
-  const kojo = await repo.createTenant(org, { type: 'individual', name: 'Kojo Gender', phone: '0245550102', gender: 'male' });
+  const kojo = await repo.createTenant(org, withId({ type: 'individual', name: 'Kojo Gender', phone: '0245550102', gender: 'male' }));
   await repo.createLease(org, { tenantId: kojo.id, unitId: beds[1].id, startDate: today, endDate: end, rent: 500, rentFrequency: 'monthly' });
   t('a woman and a man in one room: mixed', await roomOf() === 'mixed', await roomOf());
   await repo.setRoomGender(bed.id, { gender: 'female' });
   t('a gender chosen by hand wins over the tenants', await roomOf() === 'female' && !(await repo.getUnit(beds[0].id)).genderFromTenants, await roomOf());
   await repo.setRoomGender(bed.id, { gender: '' });
   t('…and back on automatic it follows them again', await roomOf() === 'mixed', await roomOf());
-  const anon = await repo.createTenant(org, { type: 'individual', name: 'No Gender', phone: '0245550103' });
+  const anon = await repo.createTenant(org, withId({ type: 'individual', name: 'No Gender', phone: '0245550103' }));
   t('gender is optional', db2.tenants.find((x) => x.id === anon.id).gender === '');
   // Worked out from the name when not set by hand; a choice by hand always wins.
   const { genderFromName } = await import(P + '/js/data/firstNames.js');
   const names = [['Akosua Mensah', 'female'], ['Kwame Boateng', 'male'], ['Mrs. Owusu', 'female'], ['Alhaji Seidu Issah', 'male'], ['Grace Ama Asante', 'female'], ['Michael Kofi Amos', 'male'], ['Nana Yeboah', ''], ['Selorm Agbeko', ''], ['Esi Kwame Tetteh', ''], ['Zainab', 'female']];
   const wrongName = names.find(([n, g]) => genderFromName(n) !== g);
   t('gender from the name: day names, English and Muslim names, titles; unclear names left out', !wrongName, wrongName);
-  const abena = await repo.createTenant(org, { type: 'individual', name: 'Abena Gender', phone: '0245550104' });
+  const abena = await repo.createTenant(org, withId({ type: 'individual', name: 'Abena Gender', phone: '0245550104' }));
   t('a tenant left on “from the name” stores nothing, but shows Female', db2.tenants.find((x) => x.id === abena.id).gender === '' && (await repo.getTenant(abena.id)).genderInUse === 'female' && (await repo.getTenant(abena.id)).genderFromName);
   const kofiRoomBeds = beds.slice(2);
   if (kofiRoomBeds.length) {
@@ -175,4 +180,24 @@ if (hostel) {
   t('“don’t record” stops FIE guessing from the name', (await repo.getTenant(abena.id)).genderInUse === '');
 } else t('a hostel exists in the demo team data', false);
 
+// Contact and ID are required for a new tenant; an older tenant missing them can still be edited, but nothing on file can be cleared.
+{
+  const orgR = db.organisations[0].id;
+  let refused = '';
+  try { await repo.createTenant(orgR, { type: 'individual', name: 'Bare Tenant', phone: '0245550190' }); } catch (e) { refused = e.message; }
+  t('a new tenant needs an email (and address and ID)', /email/.test(refused), refused);
+  refused = '';
+  try { await repo.createTenant(orgR, { type: 'individual', name: 'Bare Tenant', phone: '0245550190', email: 'bare@example.com', postalAddress: 'Box 1', idType: 'passport' }); } catch (e) { refused = e.message; }
+  t('…and the ID number with its type', /ID number/.test(refused), refused);
+  const old = db.tenants.find((x) => !x.archivedAt && x.type === 'individual');
+  Object.assign(old, { email: '', postalAddress: '', idType: '', idNumber: '' });
+  const viewed = await repo.getTenant(old.id);
+  t('an older tenant shows what’s still needed', viewed.missingDetails.join(',') === 'email,address,ID', viewed.missingDetails);
+  await repo.updateTenant(old.id, { ...viewed, occupation: 'Teacher' });
+  t('…and can still be edited before they are added', db.tenants.find((x) => x.id === old.id).occupation === 'Teacher');
+  await repo.updateTenant(old.id, { ...viewed, email: 'old.tenant@example.com' });
+  refused = '';
+  try { await repo.updateTenant(old.id, { ...(await repo.getTenant(old.id)), email: '' }); } catch (e) { refused = e.message; }
+  t('an email on file can’t be cleared', /email/.test(refused), refused);
+}
 console.log(`\n${ok} ok, ${bad} failed`);

@@ -102,6 +102,7 @@ export default async function tenantDetailPage(ctx) {
 
       <article class="card">
         ${cardHead('Profile', editable ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="edit">${icon('edit', 14)} Edit</button>` : '')}
+        ${t.missingDetails?.length && !t.archived ? html`<div class="notice notice--warning" style="margin-bottom:12px">${icon('alert', 16)}<span>Still needed: ${t.missingDetails.join(', ')}. Contact and ID details are required for every tenant.${editable ? ' Use Edit to add them.' : ''}</span></div>` : ''}
         <h3 class="eyebrow" style="margin-bottom:8px">Contact</h3>
         ${kv([
           company ? ['Contact person', t.contactName] : null,

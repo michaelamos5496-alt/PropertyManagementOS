@@ -32,9 +32,10 @@ export const IMPORT_COLUMNS = [
   ['rentPer', 'Rent per', `How often rent is paid: ${Object.values(RENT_FREQUENCIES).map((f) => f.label).join(', ')}. Empty means Monthly.`, ['frequency', 'rent frequency', 'payment frequency', 'per', 'billing']],
   ['tenant', 'Tenant name', 'The tenant’s full name, or a company’s name.', ['tenant', 'name', 'full name', 'occupant', 'tenant full name']],
   ['phone', 'Tenant phone', 'Needed with a tenant: 024 412 3456 or +233 24 412 3456. A tenant already in FIE is matched by phone.', ['phone', 'phone number', 'mobile', 'mobile number', 'contact', 'telephone', 'tel']],
-  ['email', 'Tenant email', 'Optional.', ['email', 'e-mail', 'email address']],
-  ['idType', 'ID type', `Optional. One of: ${Object.values(TENANT_ID_TYPES).join(', ')}. Empty with a GHA- number means Ghana Card.`, ['id type', 'identification type', 'type of id', 'id kind', 'document type']],
-  ['idNumber', 'ID number', 'Optional, with its type. A Ghana Card looks like GHA-123456789-0.', ['id number', 'id no', 'ghana card', 'ghana card number', 'national id', 'card number', 'identification number', 'passport number']],
+  ['email', 'Tenant email', 'Required with a new tenant.', ['email', 'e-mail', 'email address']],
+  ['address', 'Tenant address', 'Required with a new tenant: their postal or current address.', ['address', 'postal address', 'current address', 'residential address', 'home address', 'tenant address']],
+  ['idType', 'ID type', `Required with a new tenant. One of: ${Object.values(TENANT_ID_TYPES).join(', ')}. Empty with a GHA- number means Ghana Card.`, ['id type', 'identification type', 'type of id', 'id kind', 'document type']],
+  ['idNumber', 'ID number', 'Required with a new tenant. A Ghana Card looks like GHA-123456789-0.', ['id number', 'id no', 'ghana card', 'ghana card number', 'national id', 'card number', 'identification number', 'passport number']],
   ['start', 'Lease start', 'The day the lease started, like 01/09/2026. Needed for a lease.', ['start', 'start date', 'from', 'move in', 'move in date', 'lease start date']],
   ['end', 'Lease end', 'The day the lease ends.', ['end', 'end date', 'to', 'until', 'expiry', 'expiry date', 'lease end date']],
   ['leaseRent', 'Lease rent', 'The rent the tenant pays each period. Empty means the unit rent.', ['tenant rent', 'agreed rent', 'rent paid', 'lease amount']],
@@ -152,7 +153,7 @@ export function importTemplate(propertyId) {
     [''],
     ['Example'],
     IMPORT_COLUMNS.map(([, header]) => header),
-    byKeys({ building: 'Block A', floor: 'Ground floor', unit: 'A-101', category: 'Apartment', rent: '1500', rentPer: 'Monthly', tenant: 'Ama Boateng', phone: '024 412 3456', email: 'ama@example.com', idType: 'Ghana Card', idNumber: 'GHA-123456789-0', start: '01/09/2026', end: '31/08/2027', leaseRent: '1500', deposit: '3000', paidUpTo: '30/11/2026', gender: 'Female' }),
+    byKeys({ building: 'Block A', floor: 'Ground floor', unit: 'A-101', category: 'Apartment', rent: '1500', rentPer: 'Monthly', tenant: 'Ama Boateng', phone: '024 412 3456', email: 'ama@example.com', address: 'P.O. Box 1234, Accra', idType: 'Ghana Card', idNumber: 'GHA-123456789-0', start: '01/09/2026', end: '31/08/2027', leaseRent: '1500', deposit: '3000', paidUpTo: '30/11/2026', gender: 'Female' }),
   ];
   return [
     { name: 'Units and tenants', rows, header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15, 11, 13] },
@@ -244,7 +245,7 @@ const suggest = (row, fixes) => {
 };
 const use = (key, value, label) => (value ? { label: label || `Use “${value}”`, set: { [key]: String(value) } } : null);
 const NO_LEASE = { start: '', end: '', leaseRent: '', deposit: '', paidUpTo: '' };
-const NO_TENANT = { tenant: '', phone: '', email: '', idType: '', idNumber: '', gender: '', ...NO_LEASE };
+const NO_TENANT = { tenant: '', phone: '', email: '', address: '', idType: '', idNumber: '', gender: '', ...NO_LEASE };
 
 /** The choice closest to what was written (a typo, a short form, extra words). */
 function closestLabel(raw, labels) {
@@ -304,8 +305,9 @@ function ghanaCardFix(raw) {
 function tenantFixes(e, { get, phoneRaw }) {
   switch (e?.field) {
     case 'name': return [{ fallback: true, label: `Name them “Tenant ${phoneRaw}” for now`, set: { tenant: `Tenant ${phoneRaw}` } }];
-    case 'email': return [use('email', emailFix(get('email'))), { fallback: true, label: 'Leave the email out', set: { email: '' } }];
-    case 'idNumber': case 'idType': return [use('idNumber', ghanaCardFix(get('idNumber'))), { fallback: true, label: 'Leave the ID out', set: { idType: '', idNumber: '' } }];
+    case 'email': return [use('email', emailFix(get('email')))];
+    case 'idType': return [{ fallback: true, label: 'Record it as “Other ID”', set: { idType: 'Other ID' } }];
+    case 'idNumber': return [use('idNumber', ghanaCardFix(get('idNumber')))];
     case 'phone': return [use('phone', phoneFix(phoneRaw))];
     default: return [];
   }
@@ -675,7 +677,7 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
         // Identification: the type named, or a Ghana Card when the number looks like one.
         const idNumber = get(cells, 'idNumber').toUpperCase().replace(/\s+/g, ' ').trim();
         const idTypeRaw = get(cells, 'idType');
-        const idType = parseIdType(idTypeRaw) || (idNumber && /^GHA/i.test(idNumber.replace(/\W/g, '')) ? 'ghana_card' : '') || (idNumber ? 'other' : '');
+        const idType = parseIdType(idTypeRaw) || (idNumber && /^GHA/i.test(idNumber.replace(/\W/g, '')) ? 'ghana_card' : '') || '';
         const ghanaCard = idType === 'ghana_card' ? idNumber.replace(/\s+/g, '') : '';
         const email = get(cells, 'email').toLowerCase();
         // Someone already in FIE with this email or Ghana Card, under another phone number.
@@ -729,7 +731,7 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
             if (gender === null) (fail(row, `“${genderRaw}” isn’t a gender FIE records. Use Female or Male, or leave it empty.`), suggest(row, [use('gender', { female: 'Female', male: 'Male' }[genderFromName(tenantName)], `${{ female: 'Female', male: 'Male' }[genderFromName(tenantName)]} (from the name)`), { fallback: true, label: 'Leave it empty', set: { gender: '' } }]));
             // An email another tenant already has can't be used twice: a different person is added without it.
             const keepEmail = !(lookalike && email && String(lookalike.email || '').toLowerCase() === email);
-            const input = { type: 'individual', name: tenantName, phone, email: keepEmail ? get(cells, 'email') : '', idType, idNumber: idType === 'ghana_card' ? ghanaCard : idNumber, gender: gender || '' };
+            const input = { type: 'individual', name: tenantName, phone, email: keepEmail ? get(cells, 'email') : '', postalAddress: get(cells, 'address'), idType, idNumber: idType === 'ghana_card' ? ghanaCard : idNumber, gender: gender || '' };
             if (!keepEmail) row.notes.push(`Added without the email ${email}: it belongs to ${lookalike.name}.`);
             try {
               checkTenantInput(orgId, input);

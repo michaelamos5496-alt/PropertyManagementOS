@@ -42,7 +42,7 @@ t('not found', code(await run('property.details', { propertyId: 'prop-nope' })) 
 
 // Prepare → confirm → write, tenant
 const before = { tenants: db.tenants.length, audit: db.auditLog.length };
-const draftIn = { name: 'Kwesi Ops Test', phone: '0244111222', idType: 'ghana_card', idNumber: 'GHA-111222333-4' };
+const draftIn = { name: 'Kwesi Ops Test', phone: '0244111222', email: 'kwesi.ops@example.com', postalAddress: 'P.O. Box 2, Accra', idType: 'ghana_card', idNumber: 'GHA-111222333-4' };
 const tp = await run('tenant.prepare', draftIn);
 t('tenant.prepare ok', tp.ok, tp.error);
 t('draft hides ID number', tp.ok && tp.data.draft.idNumber === '[withheld]');

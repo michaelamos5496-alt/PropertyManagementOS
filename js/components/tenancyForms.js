@@ -76,15 +76,15 @@ export function openTenantForm({ orgId, tenant = null, onSaved }) {
           <div class="form-grid">
             ${field({ name: 'phone', label: 'Phone', control: html`<input class="input num" name="phone" type="tel" value="${t.phone || ''}" placeholder="024 412 3456" autocomplete="off" inputmode="tel">` })}
             ${field({ name: 'altPhone', label: 'Other phone', optional: true, control: html`<input class="input num" name="altPhone" type="tel" value="${t.altPhone || ''}" autocomplete="off" inputmode="tel">` })}
-            ${field({ name: 'email', label: 'Email', optional: true, control: html`<input class="input" name="email" type="email" value="${t.email || ''}" autocomplete="off">` })}
-            ${field({ name: 'postalAddress', label: 'Postal / current address', optional: true, control: html`<input class="input" name="postalAddress" value="${t.postalAddress || ''}" maxlength="160" autocomplete="off" placeholder="e.g. P.O. Box 1234, Accra">` })}
+            ${field({ name: 'email', label: 'Email', control: html`<input class="input" name="email" type="email" value="${t.email || ''}" autocomplete="off">` })}
+            ${field({ name: 'postalAddress', label: 'Postal / current address', control: html`<input class="input" name="postalAddress" value="${t.postalAddress || ''}" maxlength="160" autocomplete="off" placeholder="e.g. P.O. Box 1234, Accra">` })}
           </div>`)}
 
         ${section('Identification', html`
           <div class="form-grid">
             <div data-when="individual">${field({ name: 'gender', label: 'Gender', optional: true, hint: 'Left on “From the name”, FIE works it out from the first names. Choose Female or Male to set it yourself.', control: html`<select class="input" name="gender"><option value="" data-gender-auto>From the name</option>${options([['female', 'Female'], ['male', 'Male'], ['unknown', 'Don’t record']], t.gender || '')}</select>` })}</div>
-            ${field({ name: 'idType', label: 'ID type', optional: true, control: html`<select class="input" name="idType"><option value="">Not recorded</option>${options(Object.entries(TENANT_ID_TYPES), t.idType)}</select>` })}
-            ${field({ name: 'idNumber', label: 'ID number', optional: true, hint: 'As written on the ID. A Ghana Card looks like GHA-123456789-0.', control: html`<input class="input input--caps num" name="idNumber" value="${t.idNumber || ''}" maxlength="40" autocomplete="off">` })}
+            ${field({ name: 'idType', label: 'ID type', control: html`<select class="input" name="idType"><option value="">Choose the ID type</option>${options(Object.entries(TENANT_ID_TYPES), t.idType)}</select>` })}
+            ${field({ name: 'idNumber', label: 'ID number', hint: 'As written on the ID. A Ghana Card looks like GHA-123456789-0.', control: html`<input class="input input--caps num" name="idNumber" value="${t.idNumber || ''}" maxlength="40" autocomplete="off">` })}
             ${field({ name: 'occupation', label: html`<span data-when="individual">Occupation</span><span data-when="company">Business sector</span>`, optional: true, control: html`<input class="input" name="occupation" value="${t.occupation || ''}" maxlength="80" autocomplete="off">` })}
             <div data-when="individual">${field({ name: 'employer', label: 'Employer', optional: true, control: html`<input class="input" name="employer" value="${t.employer || ''}" maxlength="80" autocomplete="off">` })}</div>
             <div data-when="individual">${field({ name: 'nationality', label: 'Nationality', optional: true, control: html`<input class="input" name="nationality" value="${t.nationality || ''}" maxlength="40" autocomplete="off">` })}</div>
@@ -130,9 +130,11 @@ export function openTenantForm({ orgId, tenant = null, onSaved }) {
     contactName: (v, f) => (f.elements.type.value !== 'company' || v.trim().length >= 2 ? '' : 'Name a contact person at the company.'),
     phone: phoneRule('Phone', { optional: false }),
     altPhone: phoneRule('Other phone'),
-    email: rules.email,
+    email: (v) => (!v.trim() ? 'Enter the email address.' : rules.email(v)),
+    postalAddress: (v) => (v.trim() ? '' : 'Enter the address.'),
+    idType: (v) => (v ? '' : 'Choose the type of identification.'),
     emergencyPhone: phoneRule('Emergency phone'),
-    idNumber: (v, f) => (f.elements.idType.value === 'ghana_card' && v && !/^GHA-\d{9}-\d$/i.test(v.trim()) ? 'Ghana Card numbers look like GHA-123456789-0.' : ''),
+    idNumber: (v, f) => (!v.trim() ? 'Enter the ID number.' : f.elements.idType.value === 'ghana_card' && !/^GHA-\d{9}-\d$/i.test(v.trim()) ? 'Ghana Card numbers look like GHA-123456789-0.' : ''),
   });
 
   form.addEventListener('submit', (event) => {

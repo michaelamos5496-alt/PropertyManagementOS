@@ -2,13 +2,18 @@ const root = process.argv[2];
 const repo = await import(root + '/js/services/repository.js');
 const { db } = await import(root + '/js/services/demoDatabase.js');
 const { ymd, addDays } = await import(root + '/js/utils/dates.js');
+
+// Tenants need contact and ID details: test tenants get made-up ones unless a test sets them.
+let __idSeq = 0;
+const withId = (o = {}) => (o && typeof o === 'object' && !Array.isArray(o) ? { email: `t${Date.now().toString(36)}${(__idSeq += 1)}@example.com`, postalAddress: 'P.O. Box 1, Accra', idType: 'passport', idNumber: `P${100000 + __idSeq}`, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== '' || !['email', 'postalAddress', 'idType', 'idNumber'].includes(k))) } : o);
+
 const assert = (cond, msg) => { if (!cond) { console.log('FAIL', msg); process.exitCode = 1; } else console.log('ok  ', msg); };
 const org = 'org-g29';
 const today = ymd();
 
 // Fresh tenant + vacant unit
 const unit = db.units.find((u) => u.organisationId === org && u.status === 'vacant' && !u.archivedAt && !db.leases.some((l) => l.unitId === u.id && l.endDate >= today));
-const tenant = await repo.createTenant(org, { type: 'individual', name: 'Kofi Test Mensah', phone: '0244000111', email: '' });
+const tenant = await repo.createTenant(org, withId({ type: 'individual', name: 'Kofi Test Mensah', phone: '0244000111', email: '' }));
 // Test 1: lease activation generates schedule; repeat doesn't duplicate
 const start = ymd(new Date(new Date().getFullYear(), new Date().getMonth() - 2, 1));
 const lease = await repo.createLease(org, { tenantId: tenant.id, unitId: unit.id, startDate: start, termMonths: 12, rent: 3000, rentFrequency: 'monthly', deposit: 6000, paymentDay: 1 });

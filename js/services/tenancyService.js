@@ -198,6 +198,7 @@ export function describeTenant(tenant, now = new Date()) {
     status,
     archived: Boolean(tenant.archivedAt),
     typeLabel: TENANT_TYPES[tenant.type] || tenant.type,
+    missingDetails: [['email', 'email'], ['postalAddress', 'address'], ['idNumber', 'ID']].filter(([k]) => !tenant[k]).map(([, label]) => label),
     genderInUse: tenantGender(tenant),
     genderFromName: tenant.type === 'individual' && !['female', 'male', 'unknown'].includes(tenant.gender) && Boolean(tenantGender(tenant)),
     idTypeLabel: TENANT_ID_TYPES[tenant.idType] || '',
@@ -279,6 +280,16 @@ function tenantFields(input, orgId, existing = null) {
   if (idNumber && !idType) fail('Choose the type of identification.', 'idType');
   if (idType === 'ghana_card' && idNumber && !GHANA_CARD.test(idNumber)) fail('Ghana Card numbers look like GHA-123456789-0.', 'idNumber');
 
+  // Contact and identification are required (the other phone is optional). A tenant
+  // added before this rule may lack some: they're asked for on the tenant's page, and
+  // a detail already on file can't be taken away.
+  const postalAddress = text(input.postalAddress, 160);
+  const need = (key, value) => !value && (!existing || Boolean(existing[key]));
+  if (need('email', email)) fail(type === 'company' ? 'Enter the company’s email address.' : 'Enter the tenant’s email address.', 'email');
+  if (need('postalAddress', postalAddress)) fail(type === 'company' ? 'Enter the company’s address.' : 'Enter the tenant’s address.', 'postalAddress');
+  if (need('idType', idType)) fail(type === 'company' ? 'Choose the type of identification (for a company, usually its business registration).' : 'Choose the type of identification.', 'idType');
+  if (need('idNumber', idNumber)) fail('Enter the ID number.', 'idNumber');
+
   const emergencyPhone = cleanPhone(input.emergencyPhone);
   if (emergencyPhone && !PHONE.test(emergencyPhone)) fail('Enter a valid phone number for the emergency contact.', 'emergencyPhone');
 
@@ -298,7 +309,7 @@ function tenantFields(input, orgId, existing = null) {
     occupation: text(input.occupation, 80),
     employer: text(input.employer, 80),
     nationality: type === 'company' ? '' : text(input.nationality, 40),
-    postalAddress: text(input.postalAddress, 160),
+    postalAddress,
     emergencyName: text(input.emergencyName, 80),
     emergencyPhone,
     emergencyRelation: text(input.emergencyRelation, 40),

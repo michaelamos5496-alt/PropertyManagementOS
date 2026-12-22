@@ -3,6 +3,11 @@ const repo = await import(root + '/js/services/repository.js');
 const { db } = await import(root + '/js/services/demoDatabase.js');
 const { ymd, addDays, addMonths } = await import(root + '/js/utils/dates.js');
 const { leaseStatus } = await import(root + '/js/services/metrics.js');
+
+// Tenants need contact and ID details: test tenants get made-up ones unless a test sets them.
+let __idSeq = 0;
+const withId = (o = {}) => (o && typeof o === 'object' && !Array.isArray(o) ? { email: `t${Date.now().toString(36)}${(__idSeq += 1)}@example.com`, postalAddress: 'P.O. Box 1, Accra', idType: 'passport', idNumber: `P${100000 + __idSeq}`, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== '' || !['email', 'postalAddress', 'idType', 'idNumber'].includes(k))) } : o);
+
 const assert = (c, m) => { if (!c) { console.log('FAIL', m); process.exitCode = 1; } else console.log('ok  ', m); };
 const today = ymd();
 const unitOf = (l) => db.units.find((u) => u.id === l.unitId);
@@ -48,7 +53,7 @@ if (E) {
 } else console.log('skip expired (none free)');
 
 // upcoming: reschedule to today, then cancel and reinstate
-const tenant = await repo.createTenant(db.organisations[0].id, { type: 'individual', name: 'Status Test Person', phone: '0244999111', email: '' });
+const tenant = await repo.createTenant(db.organisations[0].id, withId({ type: 'individual', name: 'Status Test Person', phone: '0244999111', email: '' }));
 const free = db.units.find((u) => u.organisationId === db.organisations[0].id && u.status === 'vacant' && !u.archivedAt && !db.leases.some((l) => l.unitId === u.id && l.endDate >= today && leaseStatus(l) !== 'cancelled'));
 let up = await repo.createLease(db.organisations[0].id, { tenantId: tenant.id, unitId: free.id, startDate: addDays(today, 20), termMonths: 12, rent: 1000, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 });
 assert(up.status === 'upcoming', 'upcoming lease');

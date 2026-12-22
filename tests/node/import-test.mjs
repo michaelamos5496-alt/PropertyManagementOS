@@ -16,6 +16,11 @@ const { setActorByEmail } = await import(P + '/js/services/access.js');
 const { readSpreadsheet, writeXlsx, parseCSV } = await import(P + '/js/utils/xlsx.js');
 const { importTemplate, planImport, parseDate, parseAmount, IMPORT_COLUMNS } = await import(P + '/js/services/importService.js');
 
+// Tenants need contact and ID details: test tenants get made-up ones unless a test sets them.
+let __idSeq = 0;
+const withId = (o = {}) => (o && typeof o === 'object' && !Array.isArray(o) ? { email: `t${Date.now().toString(36)}${(__idSeq += 1)}@example.com`, postalAddress: 'P.O. Box 1, Accra', idType: 'passport', idNumber: `P${100000 + __idSeq}`, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== '' || !['email', 'postalAddress', 'idType', 'idNumber'].includes(k))) } : o);
+
+
 const t = (name, cond, extra = '') => console.log(cond ? 'ok  ' : 'FAIL', name, cond ? '' : (typeof extra === 'string' ? extra : JSON.stringify(extra)));
 
 const company = { id: '6a1e0e9e-2222-4c1d-9a5e-0000000000c3', name: 'Import Test Lettings', city: 'Accra', currency: 'GHS' };
@@ -74,7 +79,7 @@ const prop = await repo.createProperty(org, { ...base, name: 'Osu Court', setup:
 const units = db.units.filter((u) => u.propertyId === prop.id);
 const apt = units.find((u) => u.type === 'apartment');
 const bed = units.find((u) => u.bed === 'A');
-const existingTenant = await repo.createTenant(org, { name: 'Yaw Owusu', phone: '0244000001' });
+const existingTenant = await repo.createTenant(org, withId({ name: 'Yaw Owusu', phone: '0244000001' }));
 
 const template = importTemplate(prop.id);
 t('the template lists every unit in the property, beds included', template[0].rows.length === units.length + 1 && template[0].rows.some((r) => r[2] === bed.label) && template[0].rows[1][0] === 'Block A');
@@ -88,7 +93,9 @@ const start = addMonths(today, -5).slice(0, 8) + '01';
 const end = addDays(addMonths(start, 12), -1);
 const paid = addDays(addMonths(start, 4), -1); // four months paid
 const H = IMPORT_COLUMNS.map(([, h]) => h);
-const row = (o) => IMPORT_COLUMNS.map(([key]) => o[key] ?? '');
+// A row with a tenant gets made-up contact and ID details unless the test sets them.
+const withDetails = (o) => (o.tenant ? { email: `${String(o.phone || o.tenant).replace(/\W/g, '').toLowerCase()}@example.com`, address: 'P.O. Box 1, Accra', idType: 'Passport', idNumber: `P${String(o.phone || '').replace(/\D/g, '').slice(-7) || '1234567'}`, ...o } : o);
+const row = (o) => IMPORT_COLUMNS.map(([key]) => withDetails(o)[key] ?? '');
 const rows = [
   [], // a blank row above the headings is ignored
   H,
@@ -138,7 +145,7 @@ for (const r of plan.rows.filter((x) => !x.problems.length && !x.skip)) {
     unitId = (await repo.createUnit(prop.id, { label: r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', buildingId, floorId })).id;
   }
   let tenantId = r.tenant?.id || made.get(r.tenant?.phone);
-  if (r.tenant && !tenantId) { tenantId = (await repo.createTenant(org, r.tenant.input)).id; made.set(r.tenant.phone, tenantId); }
+  if (r.tenant && !tenantId) { tenantId = (await repo.createTenant(org, withId(r.tenant.input))).id; made.set(r.tenant.phone, tenantId); }
   if (r.lease) await repo.createLease(org, { tenantId, unitId, ...r.lease.input });
 }
 const z1 = db.units.find((u) => u.label === 'Z-1');
@@ -245,7 +252,7 @@ for (const r of hp.rows.filter((x) => !x.problems.length && !x.skip)) {
     if (r.unit.bedSpaces) { const beds = Object.fromEntries(u.bedIds.map((b) => [b.bed, b.id])); madeRooms.set(r.unit.room.toLowerCase(), beds); unitId = beds[r.unit.bed]; }
   }
   let tenantId = madeT.get(r.tenant?.phone);
-  if (r.tenant && !tenantId) { tenantId = (await repo.createTenant(org, r.tenant.input)).id; madeT.set(r.tenant.phone, tenantId); }
+  if (r.tenant && !tenantId) { tenantId = (await repo.createTenant(org, withId(r.tenant.input))).id; madeT.set(r.tenant.phone, tenantId); }
   if (r.lease) await repo.createLease(org, { tenantId, unitId, ...r.lease.input });
 }
 const h201 = db.units.filter((u) => u.propertyId === hostelP.id && u.room === 'H-201' && !u.archivedAt);
@@ -306,7 +313,7 @@ const odd = planImport(varP.id, [H,
 ], { today });
 const oddFix = odd.rows[0].problemFixes.flat().map((f) => f.label);
 t('more fixes: a badly typed email, swapped lease dates', oddFix.includes('Use “kofi@gmail.com”') && oddFix.some((l) => /^Swap the dates/.test(l)), [odd.rows[0].problems, oddFix]);
-const card = planImport(varP.id, [H, row({ unit: 'N-03', category: 'Room', rent: '900', tenant: 'Esi Card', phone: '0244123472', idNumber: 'GHA 123456789 0' })], { today });
+const card = planImport(varP.id, [H, row({ unit: 'N-03', category: 'Room', rent: '900', tenant: 'Esi Card', phone: '0244123472', idType: '', idNumber: 'GHA 123456789 0' })], { today });
 t('…and a Ghana Card typed with spaces', card.rows[0].problemFixes.flat().some((f) => f.label === 'Use “GHA-123456789-0”'), card.rows[0].problemFixes);
 t('every problem has at least one way round it', odd.rows.every((r) => r.problems.every((_p, i) => r.problemFixes[i].length)), odd.rows.map((r) => r.problemFixes));
 // ---- 11. Any kind of ID, not just the Ghana Card
@@ -314,9 +321,12 @@ const { parseIdType } = await import(P + '/js/services/importService.js');
 t('ID types read any common way', parseIdType('Voters ID') === 'voter_id' && parseIdType('passport') === 'passport' && parseIdType('NHIS') === 'nhis' && parseIdType("Driver's license") === 'drivers_licence' && parseIdType('') === '' && parseIdType('library card') === null);
 const ids = planImport(varP.id, [H,
   row({ unit: 'P-01', category: 'Room', rent: '900', tenant: 'Pass Port', phone: '0244123480', idType: 'Passport', idNumber: 'G1234567' }),
-  row({ unit: 'P-02', category: 'Room', rent: '900', tenant: 'Card Only', phone: '0244123481', idNumber: 'GHA-123456789-1' }),
+  row({ unit: 'P-02', category: 'Room', rent: '900', tenant: 'Card Only', phone: '0244123481', idType: '', idNumber: 'GHA-123456789-1' }),
   row({ unit: 'P-03', category: 'Room', rent: '900', tenant: 'Odd Id', phone: '0244123482', idType: 'Pasport', idNumber: 'X1' }),
 ], { today });
 t('a passport is recorded as a passport', ids.rows[0].tenant?.input.idType === 'passport' && ids.rows[0].tenant.input.idNumber === 'G1234567', ids.rows[0]);
 t('a GHA- number with no type is a Ghana Card', ids.rows[1].tenant?.input.idType === 'ghana_card', ids.rows[1]);
 t('a misspelt ID type is fixed to the closest', ids.rows[2].problemFixes?.flat().some((f) => f.label === 'Use “Passport”'), ids.rows[2]);
+// ---- 12. A new tenant needs contact and ID details
+const bare = planImport(varP.id, [H, IMPORT_COLUMNS.map(([key]) => ({ unit: 'Q-09', category: 'Room', rent: '900', tenant: 'No Details', phone: '0244123490' })[key] ?? '')], { today });
+t('a new tenant without email, address or ID is a problem, with a way round it', bare.rows[0].problems.length === 1 && /email/.test(bare.rows[0].problems[0]) && bare.rows[0].problemFixes[0].some((f) => f.label === 'Import the unit without the tenant'), bare.rows[0]);

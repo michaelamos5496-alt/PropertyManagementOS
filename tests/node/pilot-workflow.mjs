@@ -22,6 +22,11 @@ const { emptyWorkspace, demoWorkspace } = await import(P + '/js/data/workspace.j
 const { ymd, addDays, addMonths } = await import(P + '/js/utils/dates.js');
 const { setActorByEmail } = await import(P + '/js/services/access.js');
 
+// Tenants need contact and ID details: test tenants get made-up ones unless a test sets them.
+let __idSeq = 0;
+const withId = (o = {}) => (o && typeof o === 'object' && !Array.isArray(o) ? { email: `t${Date.now().toString(36)}${(__idSeq += 1)}@example.com`, postalAddress: 'P.O. Box 1, Accra', idType: 'passport', idNumber: `P${100000 + __idSeq}`, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== '' || !['email', 'postalAddress', 'idType', 'idNumber'].includes(k))) } : o);
+
+
 let ok = 0, bad = 0;
 const t = (name, cond, extra = '') => { if (cond) { ok++; console.log('ok  ', name); } else { bad++; console.log('FAIL', name, typeof extra === 'string' ? extra : JSON.stringify(extra)); } };
 const throws = async (name, fn, re) => { try { await fn(); t(name, false, 'did not refuse'); } catch (e) { t(name, !re || re.test(e.message), e.message); } };
@@ -68,7 +73,7 @@ t('standalone unit sits directly under the property', !hu.buildingId && hu.prope
 t('managed-for-owner arrangement kept', dbm.db.properties.find((p) => p.id === house.id).managementFeePct === 10);
 
 // ---- Tenant and lease
-const tenant = await repo.createTenant(org, { type: 'individual', name: 'Kojo Asante', phone: '0244123456', email: 'kojo@example.com' });
+const tenant = await repo.createTenant(org, withId({ type: 'individual', name: 'Kojo Asante', phone: '0244123456', email: 'kojo@example.com' }));
 const today = ymd();
 const start = ymd(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1));
 const lease = await repo.createLease(org, { tenantId: tenant.id, unitId: u1.id, startDate: start, termMonths: 12, rent: 2500, rentFrequency: 'monthly', deposit: 5000, paymentDay: 1 });

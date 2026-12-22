@@ -11,6 +11,11 @@ const { emptyWorkspace } = await import(P + '/js/data/workspace.js');
 const { ymd } = await import(P + '/js/utils/dates.js');
 const { setActorByEmail } = await import(P + '/js/services/access.js');
 
+// Tenants need contact and ID details: test tenants get made-up ones unless a test sets them.
+let __idSeq = 0;
+const withId = (o = {}) => (o && typeof o === 'object' && !Array.isArray(o) ? { email: `t${Date.now().toString(36)}${(__idSeq += 1)}@example.com`, postalAddress: 'P.O. Box 1, Accra', idType: 'passport', idNumber: `P${100000 + __idSeq}`, ...Object.fromEntries(Object.entries(o).filter(([k, v]) => v !== '' || !['email', 'postalAddress', 'idType', 'idNumber'].includes(k))) } : o);
+
+
 const t = (name, cond, extra = '') => console.log(cond ? 'ok  ' : 'FAIL', name, cond ? '' : (typeof extra === 'string' ? extra : JSON.stringify(extra)));
 const throws = async (name, fn, re, field) => {
   try { await fn(); t(name, false, 'did not refuse'); } catch (e) { t(name, (!re || re.test(e.message)) && (!field || e.field === field), `${e.message} (${e.field})`); }
@@ -87,12 +92,12 @@ t('the next room name continues from rooms, not beds', nextRoom.labels[0] === 'R
 const today = ymd();
 const leases = [];
 for (const [i, bed] of r50beds.entries()) {
-  const tenant = await repo.createTenant(org, { type: 'individual', name: `Student ${'ABCD'[i]} Mensah`, phone: `024400010${i}` });
+  const tenant = await repo.createTenant(org, withId({ type: 'individual', name: `Student ${'ABCD'[i]} Mensah`, phone: `024400010${i}` }));
   leases.push(await repo.createLease(org, { tenantId: tenant.id, unitId: bed.id, startDate: today, termMonths: 9, rent: 350, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 }));
 }
 t('room R-50 takes 4 leases at the same time, one per bed', leases.length === 4 && new Set(leases.map((l) => l.unitId)).size === 4);
 t('…and all 4 beds are occupied by different tenants', r50beds.every((u) => u.status === 'occupied') && new Set(r50beds.map((u) => u.tenantId)).size === 4);
-const extra = await repo.createTenant(org, { type: 'individual', name: 'Late Comer', phone: '0244000199' });
+const extra = await repo.createTenant(org, withId({ type: 'individual', name: 'Late Comer', phone: '0244000199' }));
 await throws('a fifth tenant can’t take a bed that is already let', () => repo.createLease(org, { tenantId: extra.id, unitId: r50beds[0].id, startDate: today, termMonths: 6, rent: 350, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 }), /let to|booked/);
 const charges = db.charges.filter((c) => leases.some((l) => l.id === c.leaseId));
 t('each bed’s lease has its own rent schedule', new Set(charges.map((c) => c.leaseId)).size === 4, charges.length);
@@ -101,9 +106,9 @@ t('occupancy counts beds', summary.occupied === 4, summary);
 
 // ---- 6. An existing room, already let, split into beds later
 const old = await repo.createUnit(prop.id, { label: 'R-70', type: 'room', rent: 1200, rentFrequency: 'monthly', status: 'vacant', bedrooms: 4 });
-const first = await repo.createTenant(org, { type: 'individual', name: 'First Tenant', phone: '0244000201' });
+const first = await repo.createTenant(org, withId({ type: 'individual', name: 'First Tenant', phone: '0244000201' }));
 const firstLease = await repo.createLease(org, { tenantId: first.id, unitId: old.id, startDate: today, termMonths: 12, rent: 1200, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 });
-const second = await repo.createTenant(org, { type: 'individual', name: 'Second Tenant', phone: '0244000202' });
+const second = await repo.createTenant(org, withId({ type: 'individual', name: 'Second Tenant', phone: '0244000202' }));
 await throws('before splitting, a second tenant can’t lease the same room', () => repo.createLease(org, { tenantId: second.id, unitId: old.id, startDate: today, termMonths: 12, rent: 300, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 }), /let to|booked/);
 const split = await repo.splitIntoBeds(old.id, { beds: 4 });
 const r70 = db.units.filter((u) => u.room === 'R-70').sort((a, b) => a.label.localeCompare(b.label));
@@ -141,7 +146,7 @@ const annexFloors = db.floors.filter((f) => f.buildingId === b2.id && !f.archive
 t('raising the floors adds one above the top, with its rooms', grown.floorsAdded === 1 && annexFloors.length === 3 && annexFloors[2].level === 1 + annexFloors[1].level && unitsOn(annexFloors[2].id).length === 8, unitsOn(annexFloors[2].id).map((u) => u.label));
 t('…and a higher number adds rooms of that kind to the floor', unitsOn(annexFloors[0].id).filter((u) => u.variantId === vApt.id).length === 2 && grown.unitsCreated === 9, grown);
 const letApt = unitsOn(annexFloors[1].id).find((u) => u.variantId === vApt.id);
-const annexTenant = await repo.createTenant(org, { type: 'individual', name: 'Annex Tenant', phone: '0244000299' });
+const annexTenant = await repo.createTenant(org, withId({ type: 'individual', name: 'Annex Tenant', phone: '0244000299' }));
 await repo.createLease(org, { tenantId: annexTenant.id, unitId: letApt.id, startDate: today, termMonths: 12, rent: 1500, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 });
 await throws('a let room is never taken away by the plan', () => repo.updateBuilding(b2.id, { name: 'Annex', floors: 3, floorPlan: [{ [vApt.id]: 2, [vRoom.id]: 2 }, { [vApt.id]: 0 }, { [vRoom.id]: 2 }] }), /can be taken away/, 'floorPlan');
 await throws('…nor its floor', () => repo.updateBuilding(b2.id, { name: 'Annex', floors: 1, floorPlan: [{ [vApt.id]: 2, [vRoom.id]: 2 }] }), /can’t be taken away/, 'floors');
@@ -183,7 +188,7 @@ t('a bed taken off the market by hand stays off', handBed.status === 'maintenanc
 const sepA = await repo.createUnit(prop.id, { label: 'Q-01', type: 'room', rent: 300, rentFrequency: 'monthly', status: 'vacant' });
 const sepB = await repo.createUnit(prop.id, { label: 'Q-01-2', type: 'room', rent: 300, rentFrequency: 'monthly', status: 'vacant' });
 const sepC = await repo.createUnit(prop.id, { label: 'Q-01-3', type: 'room', rent: 300, rentFrequency: 'monthly', status: 'vacant' });
-const sepTenant = await repo.createTenant(org, { type: 'individual', name: 'Sharer Two', phone: '0244000388' });
+const sepTenant = await repo.createTenant(org, withId({ type: 'individual', name: 'Sharer Two', phone: '0244000388' }));
 const sepLease = await repo.createLease(org, { tenantId: sepTenant.id, unitId: sepB.id, startDate: today, termMonths: 12, rent: 300, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 });
 const cand = await repo.roomCandidates(sepA.id);
 t('the room name suggested from Q-01-2 style labels is Q-01, with those units ticked', cand.room === 'Q-01' && cand.units.filter((u) => u.suggested).map((u) => u.label).join(',') === 'Q-01,Q-01-2,Q-01-3', cand);
