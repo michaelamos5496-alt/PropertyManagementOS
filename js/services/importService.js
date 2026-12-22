@@ -1,0 +1,331 @@
+/**
+ * Importing a property's units, tenants and leases from a spreadsheet.
+ *
+ * importTemplate(propertyId) builds the Excel template (one row per existing
+ * unit, so a landlord can just fill in who lives where). planImport reads
+ * the rows of a filled-in sheet and checks every one against the same rules
+ * the forms use, without saving anything: what each row will create, what it
+ * matches, how much rent will already be due, and any problems. The import
+ * dialog (js/components/importDialog.js) shows the plan and then saves the
+ * ready rows through the repository, so permissions and the audit log apply
+ * as they do for the forms.
+ */
+
+import { db, byId, isLive } from './demoDatabase.js';
+import { liveBuildingsOf, liveFloorsOf, liveUnitsOf, ofOrgAll, placementOf } from './relations.js';
+import { checkTenantInput, checkLeaseTerms, TENANCY_RULES } from './tenancyService.js';
+import { pricesLocked } from './portfolioService.js';
+import { rentPeriods } from './rentSchedule.js';
+import { can } from './access.js';
+import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES } from '../data/catalog.js';
+import { ymd, addDays, isDay } from '../utils/dates.js';
+import { sumMinor, fromMinor } from '../utils/money.js';
+
+/** The template's columns: [key, header, what to put, other headings people use]. */
+export const IMPORT_COLUMNS = [
+  ['building', 'Building', 'Optional. The name of a building already set up in FIE.', ['block']],
+  ['floor', 'Floor', 'Optional, with a building. The floor’s name (Ground floor) or number (0, 1, 2).', ['level', 'floor name']],
+  ['unit', 'Unit or room', 'Required. The unit’s name or number. For a bed, the bed’s name, like H-101-A.', ['unit', 'room', 'unit name', 'unit number', 'room number', 'room no', 'unit no', 'flat', 'house number', 'bed', 'unit room']],
+  ['category', 'Category', `For new units. One of: ${Object.values(UNIT_TYPES).map((t) => t.label).join(', ')}.`, ['type', 'unit type', 'room type']],
+  ['rent', 'Unit rent', 'For new units: the asking rent. Leave empty to use the lease rent.', ['rent', 'asking rent', 'price', 'rent amount']],
+  ['rentPer', 'Rent per', `How often rent is paid: ${Object.values(RENT_FREQUENCIES).map((f) => f.label).join(', ')}. Empty means Monthly.`, ['frequency', 'rent frequency', 'payment frequency', 'per', 'billing']],
+  ['tenant', 'Tenant name', 'The tenant’s full name, or a company’s name.', ['tenant', 'name', 'full name', 'occupant', 'tenant full name']],
+  ['phone', 'Tenant phone', 'Needed with a tenant: 024 412 3456 or +233 24 412 3456. A tenant already in FIE is matched by phone.', ['phone', 'phone number', 'mobile', 'mobile number', 'contact', 'telephone', 'tel']],
+  ['email', 'Tenant email', 'Optional.', ['email', 'e-mail', 'email address']],
+  ['ghanaCard', 'Ghana Card number', 'Optional. Like GHA-123456789-0.', ['ghana card', 'id number', 'national id', 'card number']],
+  ['start', 'Lease start', 'The day the lease started, like 01/09/2026. Needed for a lease.', ['start', 'start date', 'from', 'move in', 'move in date', 'lease start date']],
+  ['end', 'Lease end', 'The day the lease ends.', ['end', 'end date', 'to', 'until', 'expiry', 'expiry date', 'lease end date']],
+  ['leaseRent', 'Lease rent', 'The rent the tenant pays each period. Empty means the unit rent.', ['tenant rent', 'agreed rent', 'rent paid', 'lease amount']],
+  ['deposit', 'Deposit', 'Optional. The deposit agreed in the lease.', ['security deposit', 'deposit amount']],
+  ['paidUpTo', 'Rent paid up to', 'Optional. The last day the tenant has already paid for. FIE tracks rent from the day after; empty means from the lease start.', ['paid up to', 'paid until', 'paid to', 'rent paid until']],
+];
+
+const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Which column holds what: { key: index }. Matches the template's headings and common alternatives. */
+function headerMap(row) {
+  const map = {};
+  row.forEach((cell, i) => {
+    const n = norm(cell);
+    if (!n) return;
+    const col = IMPORT_COLUMNS.find(([key, header, _h, aliases]) => !(key in map) && (norm(header) === n || aliases.some((a) => norm(a) === n)));
+    if (col) map[col[0]] = i;
+  });
+  return map;
+}
+
+/* ---- Reading cell values ------------------------------------------------ */
+
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+const pad = (n) => String(n).padStart(2, '0');
+const fullYear = (y) => (y < 100 ? 2000 + y : y);
+const dayOf = (y, m, d) => { const v = `${fullYear(y)}-${pad(m)}-${pad(d)}`; return isDay(v) ? v : null; };
+
+/** A date written any common way (day first, as in Ghana), or Excel's day number. null if not a date. */
+export function parseDate(value) {
+  const v = String(value || '').trim();
+  if (!v) return '';
+  if (/^\d+(\.\d+)?$/.test(v)) {
+    const n = Math.floor(Number(v));
+    if (n > 20000 && n < 80000) return ymd(new Date(Date.UTC(1899, 11, 30) + n * 86400000).toISOString().slice(0, 10));
+    return null;
+  }
+  let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(v);
+  if (m) return dayOf(+m[1], +m[2], +m[3]);
+  m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/.exec(v);
+  if (m) return dayOf(+m[3], +m[2], +m[1]);
+  const month = (s) => MONTHS[s.slice(0, 4).toLowerCase()] ?? MONTHS[s.slice(0, 3).toLowerCase()];
+  m = /^(\d{1,2})(?:st|nd|rd|th)?[\s-]+([a-z]{3,9})\.?,?[\s-]+(\d{2,4})$/i.exec(v);
+  if (m && month(m[2])) return dayOf(+m[3], month(m[2]), +m[1]);
+  m = /^([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{2,4})$/i.exec(v);
+  if (m && month(m[1])) return dayOf(+m[3], month(m[1]), +m[2]);
+  return null;
+}
+
+/** "GH₵ 1,500.00", "1500", "₵1 500" → 1500. '' when empty, null when not a number. */
+export function parseAmount(value) {
+  const v = String(value || '').replace(/gh[s₵¢c]?|ghc|usd|\$|₵|¢|cedis?/gi, '').replace(/[\s,]/g, '');
+  if (!v) return '';
+  return /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : null;
+}
+
+function parseCategory(value) {
+  const n = norm(value);
+  if (!n) return '';
+  const aliases = { selfcontained: 'selfContained', selfcon: 'selfContained', chamberandhall: 'chamberHall', chamberhall: 'chamberHall', flat: 'apartment', store: 'shop', bedroom: 'room' };
+  if (aliases[n]) return aliases[n];
+  const hit = Object.entries(UNIT_TYPES).find(([key, t]) => norm(key) === n || norm(t.label) === n || norm(t.plural) === n);
+  return hit ? hit[0] : null;
+}
+
+function parseFrequency(value) {
+  const n = norm(value);
+  if (!n) return '';
+  const aliases = { month: 'monthly', permonth: 'monthly', quarter: 'quarterly', '6months': 'biannual', sixmonths: 'biannual', halfyearly: 'biannual', biannually: 'biannual', year: 'annual', yearly: 'annual', annually: 'annual', peryear: 'annual', academicyear: 'academic', academic: 'academic', day: 'daily', perday: 'daily', shortstay: 'daily' };
+  if (aliases[n]) return aliases[n];
+  const hit = Object.entries(RENT_FREQUENCIES).find(([key, f]) => norm(key) === n || norm(f.label) === n || norm(f.per) === n);
+  return hit ? hit[0] : null;
+}
+
+/* ---- The template ------------------------------------------------------- */
+
+const floorName = (floor) => floor?.name || '';
+
+/** The template's sheets: one row per unit already in the property, and the instructions. */
+export function importTemplate(propertyId) {
+  const property = byId(db.properties, propertyId);
+  const units = property ? liveUnitsOf(property.id) : [];
+  const order = new Map(liveBuildingsOf(propertyId).map((b, i) => [b.id, i]));
+  units.sort((a, b) => (order.get(a.buildingId) ?? -1) - (order.get(b.buildingId) ?? -1)
+    || (byId(db.floors, a.floorId)?.level ?? 0) - (byId(db.floors, b.floorId)?.level ?? 0)
+    || a.label.localeCompare(b.label, undefined, { numeric: true }));
+  const rows = [IMPORT_COLUMNS.map(([, header]) => header)];
+  for (const u of units) {
+    rows.push([byId(db.buildings, u.buildingId)?.name || '', floorName(byId(db.floors, u.floorId)), u.label, UNIT_TYPES[u.type]?.label || '', '', '', '', '', '', '', '', '', '', '', '']);
+  }
+  const help = [
+    ['How to fill in the import sheet'],
+    [''],
+    ['One row per unit, room or bed. Units already in FIE are listed for you: fill in who lives there.'],
+    ['Add a row for a unit that isn’t in FIE yet, and FIE creates it. A tenant already in FIE is matched by phone number.'],
+    ['Leave a row’s tenant columns empty to only add the unit. Rows with nothing to change are skipped.'],
+    ['Nothing is saved until you have checked the preview in FIE and chosen Import.'],
+    [''],
+    ['Column', 'What to put'],
+    ...IMPORT_COLUMNS.map(([, header, what]) => [header, what]),
+    [''],
+    ['Example'],
+    IMPORT_COLUMNS.map(([, header]) => header),
+    ['Block A', 'Ground floor', 'A-101', 'Apartment', '1500', 'Monthly', 'Ama Boateng', '024 412 3456', 'ama@example.com', '', '01/09/2026', '31/08/2027', '1500', '3000', '30/11/2026'],
+  ];
+  return [
+    { name: 'Units and tenants', rows, header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15] },
+    { name: 'How to fill it in', rows: help, widths: [22, 110] },
+  ];
+}
+
+/* ---- Planning ------------------------------------------------------------ */
+
+const fail = (row, message) => row.problems.push(message);
+const errorText = (e) => e?.message || String(e);
+
+/**
+ * What importing these rows would do. rows: arrays of text, the first with
+ * the headings (blank rows above it are ignored). Saves nothing.
+ * Returns { columns: [keys found], missing: [headers], rows: [...], counts }.
+ */
+export function planImport(propertyId, sheetRows, { today = ymd() } = {}) {
+  const property = byId(db.properties, propertyId);
+  if (!property || !isLive(property)) throw new Error('Property not found.');
+  const orgId = property.organisationId;
+  const currency = byId(db.organisations, orgId)?.currency || 'GHS';
+  const headerAt = sheetRows.findIndex((r) => 'unit' in headerMap(r));
+  if (headerAt < 0) {
+    return { error: 'No “Unit or room” column was found. Use FIE’s template, or give your sheet a heading row with at least a “Unit or room” column.', rows: [], counts: {} };
+  }
+  const map = headerMap(sheetRows[headerAt]);
+  const get = (cells, key) => (key in map ? String(cells[map[key]] ?? '').trim() : '');
+
+  const units = liveUnitsOf(property.id);
+  const unitByLabel = new Map(units.map((u) => [u.label.toLowerCase(), u]));
+  const roomNames = new Set(units.map((u) => u.room?.toLowerCase()).filter(Boolean));
+  const buildings = liveBuildingsOf(property.id);
+  const tenants = ofOrgAll(db.tenants, orgId);
+  const { cleanPhone, conflictOn } = TENANCY_RULES;
+  const defaultType = PROPERTY_TYPES[property.type]?.defaultUnit || 'apartment';
+  const canUnits = can('properties', 'manage');
+  const canTenants = can('tenants', 'manage');
+  const canLeases = can('leases', 'manage');
+  const locked = pricesLocked();
+
+  const newLabels = new Map(); // label → line that creates it
+  const fileTenants = new Map(); // phone → { line, name }
+  const fileLeases = []; // { label, start, end, line }
+  const out = [];
+
+  sheetRows.slice(headerAt + 1).forEach((cells, i) => {
+    const line = headerAt + i + 2; // the spreadsheet's own row number
+    if (!cells.some((c) => String(c || '').trim())) return;
+    const row = { line, unit: null, tenant: null, lease: null, problems: [], notes: [] };
+    out.push(row);
+    const label = get(cells, 'unit');
+    const tenantName = get(cells, 'tenant');
+    const phoneRaw = get(cells, 'phone');
+    const start = get(cells, 'start');
+    if (!label) { fail(row, 'The unit or room is missing.'); return; }
+    if (label.length > 24) { fail(row, `“${label}” is longer than 24 characters.`); return; }
+
+    // The unit: one already in FIE, or a new one.
+    const rentPer = parseFrequency(get(cells, 'rentPer'));
+    if (rentPer === null) fail(row, `“${get(cells, 'rentPer')}” isn’t a rent period FIE knows. Use Monthly, Quarterly, Every 6 months, Yearly or Academic year.`);
+    const existing = unitByLabel.get(label.toLowerCase());
+    if (existing) {
+      row.unit = { action: 'existing', id: existing.id, label: existing.label, placement: placementOf(existing).placement };
+    } else if (roomNames.has(label.toLowerCase())) {
+      fail(row, `${label} is let by the bed. Put the bed instead, like ${label}-A.`);
+      return;
+    } else if (newLabels.has(label.toLowerCase())) {
+      fail(row, `${label} is already created by row ${newLabels.get(label.toLowerCase())}. Put each new unit on one row.`);
+      return;
+    } else {
+      const unit = { action: 'new', label, buildingId: null, floorId: null, placement: 'Directly under the property' };
+      const bName = get(cells, 'building');
+      const fName = get(cells, 'floor');
+      if (bName) {
+        const b = buildings.find((x) => norm(x.name) === norm(bName) || norm(x.code) === norm(bName));
+        if (!b) fail(row, `There’s no building called “${bName}” in this property. Add it in Structure first, or leave Building empty.`);
+        else {
+          const floors = liveFloorsOf(b.id);
+          const f = floors.find((x) => norm(x.name) === norm(fName) || String(x.level) === fName.trim()) || (!fName && floors.length === 1 ? floors[0] : null);
+          if (!f) fail(row, fName ? `${b.name} has no floor called “${fName}”.` : `Say which floor of ${b.name} ${label} is on.`);
+          else Object.assign(unit, { buildingId: b.id, floorId: f.id, placement: `${b.name} · ${f.name}` });
+        }
+      } else if (fName) fail(row, 'A floor needs its building too.');
+      const category = parseCategory(get(cells, 'category'));
+      if (category === null) fail(row, `“${get(cells, 'category')}” isn’t a category FIE knows. Use one of: ${Object.values(UNIT_TYPES).map((t) => t.label).join(', ')}.`);
+      unit.type = category || defaultType;
+      if (!category) row.notes.push(`Category not given: added as ${UNIT_TYPES[unit.type].label}.`);
+      const rent = parseAmount(get(cells, 'rent'));
+      if (rent === null || (rent !== '' && rent < 0)) fail(row, `The unit rent “${get(cells, 'rent')}” isn’t an amount.`);
+      const leaseRent = parseAmount(get(cells, 'leaseRent'));
+      unit.rent = locked ? 0 : (rent || (leaseRent > 0 ? leaseRent : 0));
+      unit.rentFrequency = rentPer || PROPERTY_TYPES[property.type]?.defaultRentFrequency || 'monthly';
+      if (locked && rent) row.notes.push('Only the CEO sets unit prices: the new unit’s rent is left at 0.');
+      if (!canUnits) fail(row, 'Your role can’t add units.');
+      row.unit = unit;
+      newLabels.set(label.toLowerCase(), line);
+    }
+
+    // The tenant: matched by phone, or new.
+    const hasTenant = tenantName || phoneRaw || get(cells, 'email') || get(cells, 'ghanaCard');
+    if (hasTenant) {
+      const phone = cleanPhone(phoneRaw);
+      if (!phone) fail(row, 'The tenant’s phone number is missing.');
+      else if (!TENANCY_RULES.phone.test(phone)) fail(row, `“${phoneRaw}” isn’t a phone number FIE can use. Write it like 024 412 3456 or +233 24 412 3456.`);
+      else {
+        const known = tenants.find((t) => cleanPhone(t.phone) === phone);
+        const earlier = fileTenants.get(phone);
+        if (known) {
+          if (known.archivedAt) fail(row, `${known.name} (${phoneRaw}) is archived in FIE. Restore them first.`);
+          row.tenant = { action: 'existing', id: known.id, name: known.name, phone };
+          if (tenantName && norm(tenantName) !== norm(known.name)) row.notes.push(`${phoneRaw} belongs to ${known.name} in FIE, so this row uses ${known.name}.`);
+        } else if (earlier) {
+          row.tenant = { action: 'same', name: earlier.name, phone, line: earlier.line, input: earlier.input };
+          if (tenantName && norm(tenantName) !== norm(earlier.name)) fail(row, `${phoneRaw} is used for ${earlier.name} on row ${earlier.line}. One phone number, one tenant.`);
+        } else {
+          const ghanaCard = get(cells, 'ghanaCard').toUpperCase().replace(/\s+/g, '');
+          const input = { type: 'individual', name: tenantName, phone, email: get(cells, 'email'), idType: ghanaCard ? 'ghana_card' : '', idNumber: ghanaCard };
+          try {
+            checkTenantInput(orgId, input);
+            row.tenant = { action: 'new', name: tenantName, phone, input };
+            fileTenants.set(phone, { line, name: tenantName, input });
+          } catch (e) { fail(row, errorText(e)); }
+          if (!canTenants) fail(row, 'Your role can’t add tenants.');
+        }
+      }
+    }
+
+    // The lease.
+    const end = get(cells, 'end');
+    if (start || end) {
+      if (!hasTenant) fail(row, 'A lease needs a tenant: fill in the tenant’s name and phone.');
+      const startDate = parseDate(start);
+      const endDate = parseDate(end);
+      const paidRaw = get(cells, 'paidUpTo');
+      const paidUpTo = parseDate(paidRaw);
+      if (!start) fail(row, 'The lease start date is missing.');
+      else if (!startDate) fail(row, `“${start}” isn’t a date. Write it like 01/09/2026.`);
+      if (!end) fail(row, 'The lease end date is missing.');
+      else if (!endDate) fail(row, `“${end}” isn’t a date. Write it like 31/08/2027.`);
+      if (paidRaw && !paidUpTo) fail(row, `“${paidRaw}” isn’t a date.`);
+      const leaseRent = parseAmount(get(cells, 'leaseRent'));
+      const unitRent = existing ? existing.rent : row.unit?.rent;
+      const rent = leaseRent || unitRent || 0;
+      if (leaseRent === null) fail(row, `The lease rent “${get(cells, 'leaseRent')}” isn’t an amount.`);
+      const deposit = parseAmount(get(cells, 'deposit'));
+      if (deposit === null) fail(row, `The deposit “${get(cells, 'deposit')}” isn’t an amount.`);
+      const rentFrequency = rentPer || (existing ? existing.rentFrequency : row.unit?.rentFrequency) || 'monthly';
+      if (startDate && endDate && (!paidRaw || paidUpTo)) {
+        try {
+          const terms = checkLeaseTerms({ startDate, endDate, rent, rentFrequency, deposit: deposit || 0, paidUpTo: paidUpTo || '' });
+          if (existing?.status === 'maintenance') fail(row, `${existing.label} is under maintenance. Change its availability first.`);
+          const clash = existing && conflictOn(existing.id, terms.startDate, terms.endDate);
+          if (clash) fail(row, `${existing.label} already has a lease for ${byId(db.tenants, clash.tenantId)?.name || 'another tenant'} over these dates.`);
+          const twin = fileLeases.find((l) => l.label === label.toLowerCase() && l.start <= terms.endDate && terms.startDate <= l.end);
+          if (twin) fail(row, `Row ${twin.line} already lets ${label} over these dates.`);
+          fileLeases.push({ label: label.toLowerCase(), start: terms.startDate, end: terms.endDate, line });
+          const due = rentPeriods({ ...terms, createdAt: `${today}T00:00:00Z`, billingFrom: terms.billingFrom }, { currency }).filter((p) => p.dueDate <= today);
+          row.lease = {
+            input: { startDate: terms.startDate, endDate: terms.endDate, rent: terms.rent, rentFrequency: terms.rentFrequency, deposit: terms.deposit, paidUpTo: paidUpTo || '' },
+            dueNow: { count: due.length, amount: fromMinor(sumMinor(due, (p) => p.amountMinor), currency) },
+            ended: terms.endDate < today,
+          };
+          if (terms.endDate < today) row.notes.push('This lease has already ended; it’s added as history.');
+          if (terms.deposit > 0) row.notes.push('The deposit is recorded as agreed. If you already hold it, record it as received on the Deposits page.');
+        } catch (e) { fail(row, errorText(e)); }
+      }
+      if (!canLeases) fail(row, 'Your role can’t sign leases.');
+    }
+    if (!row.problems.length && row.unit?.action === 'existing' && !row.tenant && !row.lease) row.skip = true;
+  });
+
+  const ready = out.filter((r) => !r.problems.length && !r.skip);
+  return {
+    columns: Object.keys(map),
+    missing: IMPORT_COLUMNS.filter(([key]) => !(key in map) && ['unit', 'tenant', 'phone', 'start', 'end'].includes(key)).map(([, h]) => h),
+    rows: out,
+    counts: {
+      rows: out.length,
+      ready: ready.length,
+      problems: out.filter((r) => r.problems.length).length,
+      skipped: out.filter((r) => r.skip).length,
+      newUnits: ready.filter((r) => r.unit?.action === 'new').length,
+      newTenants: ready.filter((r) => r.tenant?.action === 'new').length,
+      leases: ready.filter((r) => r.lease).length,
+      dueNow: ready.reduce((n, r) => n + (r.lease?.dueNow.amount || 0), 0),
+    },
+    currency,
+    today,
+    lastDayBefore: addDays(today, -1),
+  };
+}

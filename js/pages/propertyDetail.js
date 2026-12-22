@@ -24,6 +24,7 @@ import {
   openVariantForm, openVariantUnitsForm, variantPrice,
 } from '../components/structureForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
+import { openImportDialog, canImport } from '../components/importDialog.js';
 import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
 import { termLabel } from '../services/rentSchedule.js';
@@ -570,7 +571,7 @@ function unitsTable(p, filter, q, gender = 'all') {
         })}
       </div>
       ${hostel ? genderFilter(gender, roomGenderCounts(p.units)) : ''}
-      ${p.archived || !canEditProperty() ? '' : html`<button class="btn btn--primary btn--sm ml-auto" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>`}
+      ${p.archived || !canEditProperty() ? '' : html`<span class="row gap-2 ml-auto">${canImport() ? html`<button class="btn btn--secondary btn--sm" type="button" data-action="import-excel">${icon('upload', 14)} Import from Excel</button>` : ''}<button class="btn btn--primary btn--sm" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button></span>`}
     </div>
     <div class="card card--flush">
       ${rows.length ? html`
@@ -910,6 +911,7 @@ export default async function propertyDetailPage(ctx) {
     'add-building': () => openBuildingForm({ property: p }),
     'add-floor': () => openFloorForm({ property: p }),
     'add-unit': () => openUnitForm({ property: p, onSaved: (u) => ctx.navigate(`#/properties/${p.id}/units/${u.id}`) }),
+    'import-excel': () => openImportDialog({ property: p, orgId }),
     'add-variant': () => openVariantForm({ property: p }),
     'add-document': () => openDocumentForm({ property: p }),
     'log-maintenance': () => actions.logMaintenance({ propertyId: p.id }),
@@ -1015,6 +1017,7 @@ export default async function propertyDetailPage(ctx) {
           { id: 'add-variant', label: 'Add a variant', icon: 'layers' },
           { id: 'add-floor', label: 'Add a floor', icon: 'stairs' },
           { id: 'add-document', label: 'Record a document', icon: 'file' },
+          ...(canImport() ? [{ id: 'import-excel', label: 'Import from Excel', icon: 'upload' }] : []),
           'divider',
           { id: 'new-lease', label: 'Sign a new lease', icon: 'lease' },
           { id: 'log-maintenance', label: 'Log a maintenance issue', icon: 'wrench' },

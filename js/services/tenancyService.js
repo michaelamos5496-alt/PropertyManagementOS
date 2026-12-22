@@ -368,6 +368,13 @@ export async function getLease(leaseId) {
   });
 }
 
+/** The rules a spreadsheet import checks before saving (the same ones the forms use). */
+export const TENANCY_RULES = {
+  phone: PHONE, email: EMAIL, ghanaCard: GHANA_CARD,
+  cleanPhone: (v) => cleanPhone(v),
+  conflictOn: (unitId, start, last) => conflictOn(unitId, start, last),
+};
+
 /** The lease (other than `excludeId`) whose dates overlap [start, last] on this unit, if any. */
 function conflictOn(unitId, start, last, excludeId = null) {
   return db.leases.find((l) => l.unitId === unitId && l.id !== excludeId
@@ -422,7 +429,7 @@ function moneyFields(input, { requireRent = true } = {}) {
   return { rent: Math.round(rent * 100) / 100, rentFrequency, deposit: Math.round(deposit * 100) / 100, paymentDay };
 }
 
-function newLeaseRecord({ tenant, unit, startDate, endDate, termMonths, money, notes, renewedFromId = null }) {
+function newLeaseRecord({ tenant, unit, startDate, endDate, termMonths, money, notes, renewedFromId = null, billingFrom = null }) {
   return {
     id: newId('lse'),
     reference: nextReference(unit.organisationId, 'LSE'),
@@ -434,8 +441,9 @@ function newLeaseRecord({ tenant, unit, startDate, endDate, termMonths, money, n
     endDate,
     termMonths,
     ...money,
-    // The ledger tracks this lease's rent from its first day.
-    billingFrom: startDate,
+    // The ledger tracks this lease's rent from its first day, or (a lease
+    // brought in from before FIE) from the day after rent was paid up to.
+    billingFrom: billingFrom || startDate,
     terminatedOn: null,
     terminationReason: '',
     terminationNotes: '',
@@ -479,13 +487,22 @@ function leaseDraftFields(orgId, input) {
   const money = moneyFields(input);
   const conflict = conflictOn(unit.id, startDate, term.endDate);
   if (conflict) fail(describeConflict(conflict), 'startDate');
-  return { tenant, unit, property, startDate, term, money, notes: text(input.notes, 1000) };
+  // Rent paid up to a date before FIE (an imported lease): FIE tracks rent from the day after.
+  let billingFrom = null;
+  const paidUpTo = text(input.paidUpTo, 10);
+  if (paidUpTo) {
+    if (!isDay(paidUpTo)) fail('Enter the date rent is paid up to.', 'paidUpTo');
+    if (paidUpTo < addDays(startDate, -1)) fail('Rent can’t be paid up to a date before the lease starts.', 'paidUpTo');
+    if (paidUpTo >= term.endDate) fail('Rent is paid for the whole lease. Record the lease as it is, or leave “paid up to” empty.', 'paidUpTo');
+    billingFrom = addDays(paidUpTo, 1);
+  }
+  return { tenant, unit, property, startDate, term, money, notes: text(input.notes, 1000), billingFrom };
 }
 
 export async function createLease(orgId, input) {
   await latency(240);
-  const { tenant, unit, startDate, term, money, notes } = leaseDraftFields(orgId, input);
-  const lease = newLeaseRecord({ tenant, unit, startDate, ...term, money, notes });
+  const { tenant, unit, startDate, term, money, notes, billingFrom } = leaseDraftFields(orgId, input);
+  const lease = newLeaseRecord({ tenant, unit, startDate, ...term, money, notes, billingFrom });
   db.leases.push(lease);
   // Signing activates the lease: its full rent schedule and its deposit record.
   const schedule = ensureLeaseSchedule(lease);
@@ -797,6 +814,24 @@ export async function listLettableUnits(orgId) {
  */
 export function checkTenantInput(orgId, input = {}) {
   return clone(tenantFields(input, orgId));
+}
+
+/**
+ * The dates and money of a lease on their own (no tenant or unit yet), for a
+ * spreadsheet import that creates them in the same go. Same rules as createLease.
+ */
+export function checkLeaseTerms(input = {}) {
+  const startDate = text(input.startDate, 10);
+  if (!isDay(startDate)) fail('Enter the lease start date.', 'startDate');
+  const term = termFields(input, { startDate });
+  const money = moneyFields(input);
+  const paidUpTo = text(input.paidUpTo, 10);
+  if (paidUpTo) {
+    if (!isDay(paidUpTo)) fail('Enter the date rent is paid up to.', 'paidUpTo');
+    if (paidUpTo < addDays(startDate, -1)) fail('Rent can’t be paid up to a date before the lease starts.', 'paidUpTo');
+    if (paidUpTo >= term.endDate) fail('Rent is paid for the whole lease: leave “paid up to” empty or check the dates.', 'paidUpTo');
+  }
+  return { startDate, ...term, ...money, billingFrom: paidUpTo ? addDays(paidUpTo, 1) : startDate };
 }
 
 export function checkLeaseInput(orgId, input = {}) {
