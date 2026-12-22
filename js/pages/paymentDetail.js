@@ -12,6 +12,7 @@ import { icon } from '../components/icons.js';
 import { cardHead } from '../components/ui.js';
 import { CHARGE_STATUS, PAYMENT_STATUS, statusOf, auditList, pageHead, notFoundPage, manualNotice } from '../components/financeViews.js';
 import { openReversePaymentForm, openApplyCreditForm } from '../components/financeForms.js';
+import { sendReceipt } from '../components/sendOnWhatsApp.js';
 
 export default async function paymentDetailPage(ctx) {
   const { params, orgId } = ctx;
@@ -92,12 +93,14 @@ export default async function paymentDetailPage(ctx) {
     breadcrumbs: [{ label: 'Finance', href: '#/finance' }, { label: 'Payments', href: '#/payments' }, { label: p.reference }],
     actions: [
       { id: 'receipt', label: p.reversed ? 'Void receipt' : 'Receipt', icon: 'receipt', variant: p.reversed ? '' : 'primary' },
+      ...(p.reversed ? [] : [{ id: 'whatsapp', label: 'WhatsApp receipt', icon: 'message' }]),
       ...(p.unapplied > 0 ? [{ id: 'credit', label: 'Apply credit', icon: 'coins' }] : []),
       ...(p.reversed ? [] : [{ id: 'reverse', label: 'Reverse', icon: 'reverse' }]),
     ],
     html: page,
     onAction(id) {
       if (id === 'receipt') ctx.navigate(`#/receipts/${p.id}`);
+      if (id === 'whatsapp') sendReceipt(p.id);
       if (id === 'reverse') openReversePaymentForm({ payment: p });
       if (id === 'credit') openApplyCreditForm({ tenantId: p.tenantId, tenantName: p.tenantName, credit: p.unapplied });
     },

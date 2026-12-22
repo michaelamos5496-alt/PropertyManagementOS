@@ -46,6 +46,19 @@ let e1 = null; try { await repo.recordPayment(org, { tenantId: tenant.id, leaseI
 assert(e1?.field === 'acceptCredit', 'unallocated amount refused without explicit credit');
 let e2 = null; try { await repo.recordPayment(org, { tenantId: tenant.id, leaseId: lease.id, amount: '10', paidOn: today, method: 'mobile_money', transactionRef: 'mm-t-0001', allocations: [], acceptCredit: true }); } catch (e) { e2 = e; }
 assert(e2?.field === 'transactionRef', 'duplicate transaction reference refused');
+{
+  const firstMomo = db.payments.find((x) => x.organisationId === org && x.transactionRef && x.status !== 'reversed' && x.tenantId !== tenant.id);
+  const otherRef = firstMomo.transactionRef;
+  const sameTenantLease = db.leases.find((l) => l.tenantId === firstMomo.tenantId);
+  let eSame = null; try { await repo.recordPayment(org, { tenantId: firstMomo.tenantId, leaseId: sameTenantLease.id, amount: '10', paidOn: today, method: 'mobile_money', transactionRef: otherRef, allocations: [], acceptCredit: true }); } catch (e) { eSame = e; }
+  assert(eSame?.field === 'transactionRef', 'a MoMo ID is refused twice for the same tenant');
+  const third = db.leases.find((l) => l.organisationId === org && l.tenantId !== tenant.id && l.tenantId !== firstMomo.tenantId && !db.payments.some((x) => x.tenantId === l.tenantId && x.transactionRef === otherRef));
+  const chkShared = await repo.checkPaymentReference(org, otherRef, third.tenantId);
+  assert(!chkShared.duplicate && chkShared.shared?.id === firstMomo.id, 'the form notes a MoMo ID shared with another tenant, without refusing it');
+  const shared = await repo.recordPayment(org, { tenantId: third.tenantId, leaseId: third.id, amount: '10', paidOn: today, method: 'mobile_money', transactionRef: otherRef, allocations: [], acceptCredit: true });
+  assert(shared?.id, 'the same MoMo ID can be recorded for a different tenant (one transfer, two tenants)');
+  await repo.reversePayment(shared.id, { reason: 'Test of a shared MoMo ID' });
+}
 let e3 = null; try { await repo.recordPayment(org, { tenantId: tenant.id, leaseId: lease.id, amount: '5000', paidOn: today, method: 'cash', allocations: [{ chargeId: charge.id, amount: '10' }] }); } catch (e) { e3 = e; }
 assert(e3?.field === 'allocations', 'allocation beyond balance refused');
 // multi-charge payment + credit

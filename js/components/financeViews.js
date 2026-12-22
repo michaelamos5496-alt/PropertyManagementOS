@@ -9,6 +9,7 @@ import { html, delegate } from '../utils/dom.js';
 import { money, date, percent, isoDate } from '../utils/format.js';
 import { PERIOD_PRESETS, periodText, resolvePeriod } from '../utils/periods.js';
 import { icon } from './icons.js';
+import { greetingName } from '../utils/whatsapp.js';
 import { badge, emptyState, CHARGE_STATUS } from './ui.js';
 
 export { CHARGE_STATUS };
@@ -284,3 +285,26 @@ export function letterhead(org, title, meta = '') {
 /** Note shown on every finance form and page that records money. */
 export const manualNotice = () => html`
   <div class="notice">${icon('shield', 16)}<span>Payments are recorded manually by staff from money already received. FIE does not collect or process payments, and nothing here contacts a bank or Mobile Money provider. Demonstration data is saved in this browser only.</span></div>`;
+
+/** A receipt as a WhatsApp message: amount, date, what it paid, receipt number, balance left. */
+export function receiptMessage(r) {
+  const settled = [...new Set((r.lines || []).map((l) => l.description))];
+  return [
+    `Hello ${greetingName(r.tenantName)}, thank you. ${r.organisation?.name || 'We'} ${r.organisation?.name ? 'has' : 'have'} received ${money(r.amount)} from you on ${date(r.paidOn)}`,
+    `${r.unitLabel && r.unitLabel !== '—' ? ` for unit ${r.unitLabel}` : ''}${settled.length ? ` (${settled.slice(0, 3).join(', ')}${settled.length > 3 ? '…' : ''})` : ''}.`,
+    ` Receipt ${r.receiptNumber}.`,
+    r.leaseBalance > 0 ? ` Balance still due on your lease: ${money(r.leaseBalance)}.` : ' Your lease is fully paid up to date.',
+  ].join('');
+}
+
+/** A deposit statement as a WhatsApp message. */
+export function depositMessage(d) {
+  return [
+    `Hello ${greetingName(d.tenantName)}, this is ${d.organisation?.name || 'your landlord'}.`,
+    ` Deposit statement ${d.reference}${d.unitLabel ? ` for unit ${d.unitLabel}` : ''}:`,
+    ` we hold ${money(d.held)} of your security deposit`,
+    d.expected ? ` (agreed ${money(d.expected)})` : '',
+    d.outstanding > 0 ? `, and ${money(d.outstanding)} is still to be paid.` : '.',
+    ' Thank you.',
+  ].join('');
+}

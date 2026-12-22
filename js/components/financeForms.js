@@ -103,6 +103,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
     alloc: new Map(), // chargeId → amount text
     pay: { amount: '', paidOn: ymd(), method: 'mobile_money', transactionRef: '', momoNetwork: 'mtn', senderNumber: '', notes: '', attachment: null, acceptCredit: false },
     dupWarning: '',
+    sharedNote: '',
     error: '',
     busy: false,
   };
@@ -280,6 +281,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
           ${field({ name: 'notes', label: 'Notes', optional: true, full: true, control: html`<textarea class="input" name="notes" maxlength="500" placeholder="Paid at the office, part of an agreed instalment plan…">${p.notes}</textarea>` })}
         </div>
         ${state.dupWarning ? html`<div class="notice notice--danger">${icon('alert', 16)}<span>${state.dupWarning}</span></div>` : ''}
+        ${!state.dupWarning && state.sharedNote ? html`<div class="notice">${icon('info', 16)}<span>${state.sharedNote}</span></div>` : ''}
         ${amt && excess < 0 ? html`
           <div class="notice notice--warning" data-field="allocations">${icon('alert', 16)}<span>The amount received is ${fmtMinor(-excess)} less than you applied to charges.
             <button class="btn btn--link" type="button" data-rebalance>Apply ${fmtMinor(amt)} oldest charge first</button></span></div>` : ''}
@@ -399,12 +401,13 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
     const ref = el.value.trim();
     state.pay.transactionRef = ref;
     if (ref.length < 3) { state.dupWarning = ''; return; }
-    const r = await repo.checkPaymentReference(orgId, ref);
-    const before = state.dupWarning;
+    const r = await repo.checkPaymentReference(orgId, ref, state.tenantId || null);
+    const before = [state.dupWarning, state.sharedNote];
     state.dupWarning = !r.duplicate ? '' : r.payment
       ? `Reference ${ref} is already recorded on payment ${r.payment.reference} (${r.payment.tenantName}, ${date(r.payment.paidOn)}, ${money(r.payment.amount)}). Check this transfer is not being recorded twice.`
       : r.message;
-    if (before !== state.dupWarning) { readPayForm(); render(); }
+    state.sharedNote = r.shared ? `This reference is also on ${r.shared.tenantName}'s payment ${r.shared.reference} (${date(r.shared.paidOn)}, ${money(r.shared.amount)}). That's fine if one transfer paid for both tenants.` : '';
+    if (before[0] !== state.dupWarning || before[1] !== state.sharedNote) { readPayForm(); render(); }
   });
   delegate(root, 'click', '[data-rebalance]', () => {
     readPayForm();

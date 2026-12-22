@@ -15,7 +15,7 @@ import { money, date } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { toast } from '../components/toast.js';
-import { letterhead, notFoundPage, contactLine } from '../components/financeViews.js';
+import { letterhead, notFoundPage, contactLine, receiptMessage } from '../components/financeViews.js';
 import { createPdf, loadJpeg, A4 } from '../utils/pdf.js';
 import { openWhatsApp, canShareFiles, sharePdf, greetingName } from '../utils/whatsapp.js';
 
@@ -185,13 +185,7 @@ export default async function receiptPage(ctx) {
   const failed = (e) => toast({ tone: 'danger', title: 'PDF could not be created', text: e.message });
 
   /** The receipt in a WhatsApp message: amount, date, what it paid, receipt number, balance left. */
-  const settled = [...new Set(r.lines.map((l) => l.description))];
-  const whatsappText = [
-    `Hello ${greetingName(r.tenantName)}, thank you. ${org.name} has received ${money(r.amount)} from you on ${date(r.paidOn)}`,
-    `${r.unitLabel && r.unitLabel !== '—' ? ` for unit ${r.unitLabel}` : ''}${settled.length ? ` (${settled.slice(0, 3).join(', ')}${settled.length > 3 ? '…' : ''})` : ''}.`,
-    ` Receipt ${r.receiptNumber}.`,
-    r.leaseBalance > 0 ? ` Balance still due on your lease: ${money(r.leaseBalance)}.` : ' Your lease is fully paid up to date.',
-  ].join('');
+  const whatsappText = receiptMessage(r);
 
   return {
     title: `Receipt ${r.receiptNumber}`,

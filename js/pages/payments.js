@@ -14,6 +14,7 @@ import {
   PAYMENT_STATUS, statusOf, selectFilter, searchFilter, bindFilters, queryNav, pageHead, kpi, manualNotice,
 } from '../components/financeViews.js';
 import { openReversePaymentForm } from '../components/financeForms.js';
+import { sendReceipt } from '../components/sendOnWhatsApp.js';
 
 const LIMIT = 250;
 const { PAYMENT_METHODS } = repo.catalog;
@@ -78,6 +79,7 @@ export default async function paymentsPage(ctx) {
                   <td>${statusOf(PAYMENT_STATUS, p.status)}</td>
                   <td><div class="row-actions">
                     <a class="icon-btn icon-btn--sm icon-btn--bare" href="#/receipts/${p.id}" aria-label="Receipt ${p.receiptNumber}" title="Receipt">${icon('receipt', 15)}</a>
+                    ${p.reversed ? '' : html`<button class="icon-btn icon-btn--sm icon-btn--bare" type="button" data-wa-receipt="${p.id}" aria-label="Send receipt ${p.receiptNumber} on WhatsApp" title="Send receipt on WhatsApp">${icon('message', 15)}</button>`}
                     ${p.reversed ? '' : html`<button class="icon-btn icon-btn--sm icon-btn--bare" type="button" data-reverse="${p.id}" aria-label="Reverse payment ${p.reference}" title="Reverse">${icon('reverse', 15)}</button>`}
                   </div></td>
                 </tr>`)}
@@ -101,6 +103,7 @@ export default async function paymentsPage(ctx) {
       cleanup.add(bindFilters(root, (patch) => nav.go(Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, (k === 'status' && v === 'all') || (k === 'sort' && v === 'date_desc') ? null : v])))));
       nav.restore(root);
       cleanup.add(delegate(root, 'click', '[data-clear]', () => nav.go({ q: null, from: null, to: null, property: null, tenant: null, method: null, status: null, sort: null })));
+      cleanup.add(delegate(root, 'click', '[data-wa-receipt]', (_e, el) => sendReceipt(el.dataset.waReceipt)));
       cleanup.add(delegate(root, 'click', '[data-reverse]', (_e, el) => {
         const p = list.find((x) => x.id === el.dataset.reverse);
         if (p) openReversePaymentForm({ payment: p });

@@ -27,7 +27,7 @@ const PLANS = [
   {
     name: 'FIE Licence', for: 'Everything FIE does, for landlords and property companies',
     price: 'GH₵ 15,000', alt: '', per: 'One payment · 3-year licence', featured: true,
-    features: ['Unlimited staff accounts', 'Price fixed for the 3 years', 'Rent tracking and reports', 'Receipt generation', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup'],
+    features: ['Unlimited staff accounts', 'Price fixed for the 3 years', 'Rent tracking and reports', 'Receipts and statements', 'WhatsApp receipts and reminders', 'Import from Excel', 'Your logo and company name', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup'],
   },
 ];
 
@@ -39,7 +39,7 @@ const MONTHLY = [
 
 /** How a company gets set up: [title, tag, text, paid] */
 const SETUP = [
-  ['Do it yourself', 'Free', 'Add your buildings floor by floor, copy a floor upwards, then add tenants and leases. A checklist shows you the next step.', false],
+  ['Do it yourself', 'Free', 'Import your units, tenants and leases from an Excel sheet, or add buildings floor by floor and copy a floor upwards. A checklist shows you the next step.', false],
   ['Guided setup', 'Free', 'The FIE team walks you through your first building, your tenants and your team, online or in person.', false],
   ['Done for you', 'Paid service', 'Send us your properties, tenants and leases in any form: a spreadsheet, a notebook or photos. We enter everything and train your staff. Priced by the size of your portfolio.', true],
 ];
@@ -52,21 +52,24 @@ const CONTACT = { company: '', email: '', phone: '', whatsapp: '', location: '' 
 
 const STEPS = [
   ['Request a demo', 'Tell us about your company. The FIE team gets in touch, shows you FIE and sets up your workspace.'],
-  ['Set up your buildings', 'Add each building floor by floor. Same rooms on every floor? Set one and copy it up.'],
-  ['Add tenants and leases', 'Register tenants and their leases. FIE schedules every rent date for the whole lease.'],
+  ['Set up your buildings', 'Add each building floor by floor, or import your rooms from Excel. Same rooms on every floor? Set one and copy it up.'],
+  ['Add tenants and leases', 'Register tenants and their leases, or bring them in from the same spreadsheet. FIE schedules every rent date for the whole lease.'],
   ['Record rent, FIE does the rest', 'Payments, receipts, balances, arrears and reports stay up to date on their own.'],
 ];
 
 const FEATURES = [
-  ['building', 'Buildings, floor by floor', 'Floors, rooms, flats and shops in their places. Copy a floor upwards in one click.'],
-  ['bed', 'Rooms let by the bed', 'Hostels and shared rooms: each bed is its own unit with its own tenant, lease and rent.'],
-  ['lease', 'Tenants and leases', 'Profiles, lease terms, renewals and move-outs, with every rent date scheduled.'],
-  ['wallet', 'Payments and receipts', 'Cash, bank and Mobile Money recorded and receipted, balances updated at once.'],
+  ['building', 'Buildings, floor by floor', 'Floors, rooms, flats and shops in their places. Copy a floor upwards in one click; edit a room type once and every room of that type follows.'],
+  ['bed', 'Hostels, by the bed', 'Each bed is its own unit with its own tenant, lease and rent. Rooms are colour-coded for girls, boys or mixed, worked out from who lives there.'],
+  ['upload', 'Import from Excel', 'Bring in units, tenants and leases from a spreadsheet. FIE tidies the data, creates missing blocks and room types, and suggests a fix for anything it can’t read.'],
+  ['lease', 'Tenants and leases', 'Contact and ID details for every tenant, any kind of ID. Lease terms, renewals and move-outs, with every rent date scheduled.'],
+  ['wallet', 'Payments and receipts', 'Cash, bank and Mobile Money recorded and receipted, balances updated at once. A transaction ID is never recorded twice for the same tenant.'],
+  ['message', 'WhatsApp, built in', 'Send receipts, statements and balance reminders on WhatsApp with the message already typed. No SMS account needed.'],
   ['alert', 'Arrears by age', 'Who is behind, by how much and for how long, so you know who to call first.'],
-  ['coins', 'Deposits and expenses', 'Deposits held and returned properly; each property’s costs next to its income.'],
+  ['coins', 'Deposits and expenses', 'Security deposits worked out from the percentage you set for each property, held and returned properly; each property’s costs next to its income.'],
+  ['image', 'Your brand, not ours', 'Your logo and company name on your workspace, your team’s sign-in page, receipts and statements.'],
   ['wrench', 'Maintenance', 'Log repairs, set priorities and follow them through to the fix.'],
-  ['chart', 'Reports and dashboards', 'Collection, occupancy and outstanding rent in clear, animated charts.'],
-  ['users', 'Your whole team', 'Owners, managers and staff, each with the access their role needs.'],
+  ['chart', 'Reports and dashboards', 'Collection, occupancy and outstanding rent in clear, animated charts, with tenant statements ready to print or send.'],
+  ['users', 'Your whole team', 'Owners, managers and staff, each with the access their role needs. Every change is recorded.'],
 ];
 
 const FAQ = [
@@ -78,6 +81,9 @@ const FAQ = [
   ['Is my company’s data private?', 'Yes. Each company has its own workspace that other companies cannot see, and within it people see only what their role allows. Every change is recorded with who made it and when.'],
   ['How do I get started?', 'Request a demo with your company’s details. The FIE team gets in touch to show you FIE; once your request is approved, you get an email to set your password and open your company’s workspace.'],
   ['Who sets everything up?', 'You choose: set it up yourself or with free guidance from the FIE team, or have the team enter all your properties, tenants and leases for you as a paid service.'],
+  ['Can I bring in my existing records?', 'Yes. Download FIE’s Excel template, or use your own sheet, and import your units, tenants and leases in one go, or create a whole new property from a spreadsheet. FIE previews everything before saving, tidies dates, phone numbers and amounts, and suggests a fix for anything it can’t read.'],
+  ['Can I send receipts on WhatsApp?', 'Yes. Receipts, tenant and deposit statements and balance reminders open in WhatsApp with the message already typed, from your own number. Nothing is sent until you press Send, and there is no SMS account to pay for.'],
+  ['Will FIE carry my company’s name?', 'Yes. Add your logo, company name and registration number in Settings. They appear in your workspace, on your team’s sign-in page and on every receipt and statement.'],
 ];
 
 // The laptop shows the dashboard in the website's current theme.
@@ -156,10 +162,10 @@ const teamArt = () => html`
 /** The big tiles: [id, tone, eyebrow, title, text, art, wide] */
 const TILES = [
   ['buildings', 'dark', 'Buildings', 'Floor by floor.', 'Floors, rooms, flats and shops in their places. Same layout upstairs? Copy a floor in one click.', buildingArt, true],
-  ['receipts', 'light', 'Payments', 'Receipts in seconds.', 'Record cash, bank or Mobile Money. FIE issues the receipt and updates the balance at once.', receiptArt],
+  ['receipts', 'light', 'Payments', 'Receipts in seconds.', 'Record cash, bank or Mobile Money. FIE issues the receipt with your logo, updates the balance, and you send it on WhatsApp in one tap.', receiptArt],
   ['phone', 'light', 'Anywhere', 'Works on any phone.', 'Nothing to install. Your team opens FIE in the browser and signs in with a PIN.', phoneArt],
   ['arrears', 'dark', 'Arrears', 'Know who’s behind.', 'Every rent date is scheduled for the whole lease, so overdue rent sorts itself by age.', arrearsArt],
-  ['beds', 'light', 'Hostels', 'Let rooms by the bed.', 'Each bed is its own unit, with its own tenant, lease and rent.', bedsArt],
+  ['beds', 'light', 'Hostels', 'Let rooms by the bed.', 'Each bed is its own unit, with its own tenant, lease and rent. Girls’, boys’ and mixed rooms are colour-coded.', bedsArt],
   ['team', 'light', 'Your team', 'The right access for everyone.', 'Owners, managers and staff each see only what their role allows. Every change is recorded.', teamArt, true],
 ];
 

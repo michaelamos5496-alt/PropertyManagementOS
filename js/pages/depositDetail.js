@@ -10,7 +10,8 @@ import { money, date } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { cardHead } from '../components/ui.js';
-import { DEPOSIT_STATUS, statusOf, auditList, letterhead, notFoundPage, pageHead } from '../components/financeViews.js';
+import { DEPOSIT_STATUS, statusOf, auditList, letterhead, notFoundPage, pageHead, depositMessage } from '../components/financeViews.js';
+import { openWhatsApp } from '../utils/whatsapp.js';
 import { openDepositTxnForm, openReverseDepositTxnForm } from '../components/financeForms.js';
 
 const SIGN = { receipt: 1, deduction: -1, refund: -1, forfeiture: -1 };
@@ -111,6 +112,7 @@ export default async function depositDetailPage(ctx) {
     breadcrumbs: [{ label: 'Finance', href: '#/finance' }, { label: 'Deposits', href: '#/deposits' }, { label: d.reference }],
     actions: [
       { id: 'print', label: 'Print statement', icon: 'print' },
+      { id: 'whatsapp', label: 'WhatsApp', icon: 'message' },
       ...(can.forfeiture ? [{ id: 'forfeiture', label: 'Forfeit', icon: 'alert' }] : []),
       ...(can.deduction ? [{ id: 'deduction', label: 'Deduction', icon: 'sliders' }] : []),
       ...(can.refund ? [{ id: 'refund', label: 'Refund', icon: 'reverse' }] : []),
@@ -119,6 +121,7 @@ export default async function depositDetailPage(ctx) {
     html: page,
     onAction(id) {
       if (id === 'print') window.print();
+      else if (id === 'whatsapp') openWhatsApp(d.tenantPhone, depositMessage(d));
       else if (can[id]) openDepositTxnForm({ deposit: d, type: id });
     },
     mount(root) {

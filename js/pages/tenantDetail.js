@@ -22,6 +22,7 @@ import { openTenantForm, openLeaseForm } from '../components/tenancyForms.js';
 import { PAYMENT_STATUS, DEPOSIT_STATUS, statusOf } from '../components/financeViews.js';
 import { openApplyCreditForm, openFollowUpForm } from '../components/financeForms.js';
 import { openWhatsApp, greetingName, waNumber, waLink } from '../utils/whatsapp.js';
+import { sendReceipt } from '../components/sendOnWhatsApp.js';
 
 const notFound = () => ({
   title: 'Tenant not found',
@@ -183,6 +184,7 @@ export default async function tenantDetailPage(ctx) {
       cleanup.add(delegate(root, 'click', '[data-record]', (_e, el) => ctx.actions.recordPayment(el.dataset.record ? el.dataset.record : { tenantId: t.id })));
       cleanup.add(delegate(root, 'click', '[data-tab]', (_e, el) => { ctx.setQuery({ tab: el.dataset.tab === 'profile' ? null : el.dataset.tab }); ctx.reload(); }));
       cleanup.add(delegate(root, 'click', '[data-apply-credit]', () => openApplyCreditForm({ tenantId: t.id, tenantName: t.name, credit: fin.totals.credit })));
+      cleanup.add(delegate(root, 'click', '[data-wa-receipt]', (_e, el) => sendReceipt(el.dataset.waReceipt)));
       cleanup.add(delegate(root, 'click', '[data-follow-up]', () => openFollowUpForm({ orgId, tenantId: t.id, tenantName: t.name })));
       cleanup.add(delegate(root, 'click', '[data-whatsapp-balance]', () => {
         if (!fin) return;
@@ -255,7 +257,7 @@ function financialTab(t, fin, editable) {
         ${fin.payments.length ? html`
           <div class="table-wrap table-wrap--flat">
             <table class="table table--compact">
-              <thead><tr><th scope="col">Received</th><th scope="col">Payment · receipt</th><th scope="col">Method</th><th scope="col" class="is-num">Amount</th><th scope="col">Status</th></tr></thead>
+              <thead><tr><th scope="col">Received</th><th scope="col">Payment · receipt</th><th scope="col">Method</th><th scope="col" class="is-num">Amount</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Send</span></th></tr></thead>
               <tbody>
                 ${fin.payments.slice(0, 20).map((p) => html`
                   <tr class="${p.reversed ? 'is-muted' : ''}">
@@ -264,6 +266,7 @@ function financialTab(t, fin, editable) {
                     <td>${p.method}${p.unapplied ? html`<span class="table__sub">${money(p.unapplied)} credit</span>` : ''}</td>
                     <td class="is-num num ${p.reversed ? 'text-muted-strike' : ''}">${money(p.amount)}</td>
                     <td>${statusOf(PAYMENT_STATUS, p.status)}</td>
+                    <td>${p.reversed ? '' : html`<button class="icon-btn icon-btn--sm icon-btn--bare" type="button" data-wa-receipt="${p.id}" aria-label="Send receipt ${p.receiptNumber} on WhatsApp" title="Send receipt on WhatsApp">${icon('message', 15)}</button>`}</td>
                   </tr>`)}
               </tbody>
             </table>

@@ -29,6 +29,19 @@ export function openWhatsApp(phone, text) {
   window.open(waLink(phone, text), '_blank', 'noopener');
 }
 
+/**
+ * Open WhatsApp with a message that is still being prepared (e.g. a receipt
+ * being loaded). The tab is opened straight away, inside the click, so the
+ * browser doesn't block it; it moves to WhatsApp when the message is ready.
+ */
+export function openWhatsAppWhenReady(ready) {
+  const tab = window.open('', '_blank');
+  return Promise.resolve(ready).then(({ phone, text }) => {
+    const link = waLink(phone, text);
+    if (tab) { tab.opener = null; tab.location.href = link; } else window.open(link, '_blank', 'noopener');
+  }, (e) => { tab?.close(); throw e; });
+}
+
 /** Can this device share a PDF file to another app? */
 export function canShareFiles() {
   try {
