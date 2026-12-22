@@ -79,6 +79,7 @@ const FAQ = [
   ['Which currency does FIE use?', 'Each company chooses its own currency when its workspace is set up, and all of its rent, payments and reports use it.'],
   ['Can I let a room by the bed?', 'Yes. A room can be split into beds, and each bed is let on its own lease to its own tenant, with its own rent.'],
   ['Is my company’s data private?', 'Yes. Each company has its own workspace that other companies cannot see, and within it people see only what their role allows. Every change is recorded with who made it and when.'],
+  ['Can I try FIE first?', 'Yes. Request a demo and, once the FIE team approves it, you get your own company free for 15 days. After that it locks until you buy FIE; everything you entered is kept, and buying opens it again exactly as you left it.'],
   ['How do I get started?', 'Request a demo with your company’s details. The FIE team gets in touch to show you FIE; once your request is approved, you get an email to set your password and open your company’s workspace.'],
   ['Who sets everything up?', 'You choose: set it up yourself or with free guidance from the FIE team, or have the team enter all your properties, tenants and leases for you as a paid service.'],
   ['Can I bring in my existing records?', 'Yes. Download FIE’s Excel template, or use your own sheet, and import your units, tenants and leases in one go, or create a whole new property from a spreadsheet. FIE previews everything before saving, tidies dates, phone numbers and amounts, and suggests a fix for anything it can’t read.'],
@@ -331,7 +332,8 @@ export function showHome({ signedIn = false, who = '' } = {}) {
                     <p class="home-monthly__note">Everything FIE does on every plan. More units? Ask the FIE team.</p>
                   </div>` : ''}
                 <div class="home-plan__cta">
-                  <button class="pill pill--primary pill--lg" type="button" data-choose="request">Request a demo</button>
+                  <button class="pill pill--primary pill--lg" type="button" data-choose="buy">Buy FIE</button>
+                  <button class="pill pill--lg" type="button" data-choose="request">Free 15-day trial</button>
                 </div>
               </article>`)}
           </div>

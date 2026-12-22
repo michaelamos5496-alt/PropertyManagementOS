@@ -642,8 +642,8 @@ async function bootCloud() {
     // Put the sign-in (or the request form) in place first, then fade the
     // splash, so the empty app never shows in between.
     const signedIn = () => (atConsole ? cloudAuth.signIn({ notice, console: true }) : cloudAuth.start({ notice }));
-    if (homeChoice === 'request') {
-      const requested = cloudAuth.register({ demo: true });
+    if (homeChoice === 'request' || homeChoice === 'buy') {
+      const requested = cloudAuth.register({ demo: homeChoice === 'request' });
       await hideSplash();
       await requested;
       user = await signedIn();
@@ -678,6 +678,15 @@ async function bootCloud() {
   if (!companyId) {
     window.__fieBooted = true;
     await hideSplash();
+    const ended = ctx.companies.find((c) => c.disabledReason === 'trial_ended' && c.memberStatus === 'active');
+    if (ended) {
+      return cloudAuth.blocked({
+        title: 'Your 15-day trial has ended',
+        text: `${ended.name}’s FIE trial is over, so it’s locked for now. Everything you entered is kept safe. ${ended.authority === 'ceo' ? 'Request full access with this same email and, once FIE approves it, your company opens again exactly as you left it.' : 'Ask your company’s CEO to request full access; once FIE approves it, everything opens again.'}`,
+        action: ended.authority === 'ceo' ? { label: 'Request full access', run: async () => { await cloudAuth.register({ demo: false }); location.reload(); } } : null,
+        onSignOut: cloudSignOut,
+      });
+    }
     if (ctx.companies.length) {
       return cloudAuth.blocked({
         title: 'Your access is paused',
@@ -726,6 +735,12 @@ async function bootCloud() {
   window.__fieBooted = true;
   hideSplash();
   if (cloudAuth.isSharedDevice()) installIdleSignOut();
+  // A trial company: how many of its 15 days are left.
+  const trial = ctx.companies.find((c) => c.id === companyId)?.trialUntil;
+  if (trial) {
+    const left = Math.max(0, Math.ceil((new Date(trial) - Date.now()) / 86400000));
+    toast({ tone: left <= 3 ? 'warning' : 'info', title: `FIE trial: ${left} ${left === 1 ? 'day' : 'days'} left`, text: 'After the trial the company locks until you buy FIE. Nothing you enter is lost. To buy, sign out and choose Request access with this email, or contact the FIE team.' });
+  }
 }
 
 /** On a shared device: sign out after 15 minutes without use. */

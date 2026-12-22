@@ -142,12 +142,13 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
     const r = await svc('svc_register', {
       p_company_name: form.companyName, p_city: form.city, p_currency: form.currency, p_ceo_name: form.ceoName,
       p_email: form.email, p_phone: form.phone, p_estimate: form.estimate, p_message: form.message,
+      p_kind: input.kind === 'demo' ? 'demo' : 'access',
     });
     if (!r.duplicate) {
       const to = env.FIE_OWNER_EMAIL ? [env.FIE_OWNER_EMAIL] : await svc('svc_owner_emails').catch(() => []);
       await sendEmail({
         to,
-        subject: `FIE: ${form.companyName} asked to join`,
+        subject: input.kind === 'demo' ? `FIE: ${form.companyName} asked for a 15-day trial` : `FIE: ${form.companyName} asked to buy FIE`,
         text: [
           `${form.ceoName} asked for an FIE workspace for ${form.companyName}${form.city ? ` (${form.city})` : ''}.`,
           '', `Email: ${form.email}`, form.phone ? `Phone: ${form.phone}` : '', form.estimate ? `Properties: ${form.estimate}` : '',
@@ -164,7 +165,12 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
     if (company.length < 2) return json(400, { error: 'invalid_request', field: 'company' });
     if (await limited('lookup', headers, 20, 600)) return json(429, { error: 'too_many_attempts' });
     const found = await svc('svc_lookup_company', { p_name: company });
-    if (!found) return json(404, { error: 'company_not_found' });
+    if (!found) {
+      // A trial that has ended says so, instead of "not found".
+      const closed = await svc('svc_company_closed', { p_name: company }).catch(() => null);
+      if (closed === 'trial_ended') return json(403, { error: 'trial_ended' });
+      return json(404, { error: 'company_not_found' });
+    }
     return json(200, found);
   }
 
@@ -345,6 +351,21 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
     return json(200, { link, email });
   }
 
+  /** For the Console: waiting requests whose email already has an FIE account, and its companies. */
+  async function requestAccounts(me) {
+    if (!(await svc('svc_is_admin', { p_user: me.id }))) return json(403, { error: 'no_access' });
+    const list = await call('/rest/v1/registration_requests?status=eq.pending&select=id,email');
+    const out = {};
+    for (const r of (list.ok && Array.isArray(list.data) ? list.data : [])) {
+      const userId = await svc('svc_user_by_email', { p_email: r.email });
+      if (!userId) continue;
+      const m = await call(`/rest/v1/company_members?user_id=eq.${userId}&select=status,companies(name)`);
+      const admin = await svc('svc_is_admin', { p_user: userId });
+      out[r.id] = { companies: (m.ok && Array.isArray(m.data) ? m.data : []).map((x) => x.companies?.name).filter(Boolean), developer: Boolean(admin) };
+    }
+    return json(200, { accounts: out });
+  }
+
   async function approve(input, me) {
     if (!(await svc('svc_is_admin', { p_user: me.id }))) return json(403, { error: 'no_access' });
     const requestId = String(input.requestId || '');
@@ -352,6 +373,16 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
     const request = await svc('svc_request', { p_request: requestId });
     if (!request) return json(404, { error: 'not_found' });
     if (request.status !== 'pending') return json(409, { error: 'already_decided' });
+    // A purchase that upgrades a trial: the company already exists, its CEO already has an account.
+    if (request.kind === 'access' && request.upgrade_company) {
+      const ceo = await svc('svc_user_by_email', { p_email: request.email });
+      try {
+        const companyId = await svc('svc_approve_request', { p_request: requestId, p_actor: me.id, p_ceo: ceo, p_company_name: null });
+        return json(200, { companyId, upgraded: true });
+      } catch (e) {
+        return json(e.code === 'server_error' ? 502 : 409, { error: e.code });
+      }
+    }
     const companyName = clean(input.companyName, 120) || request.company_name;
     if (await svc('svc_name_taken', { p_name: companyName })) return json(409, { error: 'company_name_taken', field: 'companyName' });
 
@@ -373,9 +404,16 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
       link = gen.data?.action_link || gen.data?.properties?.action_link || null;
       if (!userId) return json(502, { error: 'invite_failed' });
     }
+    // An email that already has an FIE account gets no invitation from
+    // Supabase; give the admin a link to set a new password, to send on.
+    const existingAccount = !emailed && !link;
+    if (existingAccount) {
+      const gen = await call('/auth/v1/admin/generate_link', { method: 'POST', body: { type: 'recovery', email: request.email, redirect_to: site ? `${site}/` : undefined } });
+      link = gen.data?.action_link || gen.data?.properties?.action_link || null;
+    }
     try {
       const companyId = await svc('svc_approve_request', { p_request: requestId, p_actor: me.id, p_ceo: userId, p_company_name: companyName });
-      return json(200, { companyId, emailed, existingAccount: !emailed && !link, link });
+      return json(200, { companyId, emailed, existingAccount, link });
     } catch (e) {
       return json(e.code === 'server_error' ? 502 : 409, { error: e.code });
     }
@@ -440,6 +478,7 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
         case 'reset-link': return await resetLink(input, me);
         case 'remove-member': return await removeMember(input, me);
         case 'approve': return await approve(input, me);
+        case 'request-accounts': return await requestAccounts(me);
         case 'reject': return await reject(input, me);
         case 'add-developer': return await addDeveloper(input, me);
         default: return json(400, { error: 'invalid_request' });

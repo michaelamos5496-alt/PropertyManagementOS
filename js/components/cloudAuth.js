@@ -539,8 +539,8 @@ export function register({ demo = false } = {}) {
         ${brandSmall()}
         <h2 class="signin__title">${demo ? 'Request a demo' : 'Request access'}</h2>
         <p class="signin__lede">${demo
-          ? 'Tell us about your company. The FIE team will get in touch to show you FIE and help you set it up. When your request is approved, you’ll get an email to set your password and open your company’s workspace.'
-          : 'Tell us about your company. The FIE team reviews every request; once it’s approved, you’ll get an email to set your password and open your company’s workspace.'}</p>
+          ? 'Try FIE free for 15 days with your own company. The FIE team will get in touch to show you FIE and help you set it up. When your request is approved, you’ll get a link to set your password and open your workspace. After 15 days the trial locks until you buy FIE; nothing you entered is lost.'
+          : 'Buy FIE for your company. The FIE team reviews every request and gets in touch about payment; once it’s approved, you’ll get a link to set your password and open your company’s workspace. Already on a trial? Use the same email and your trial company carries on with everything in it.'}</p>
         <label class="signin__field">
           <span>Company name</span>
           <input class="input" name="companyName" autocomplete="organization" maxlength="120" placeholder="e.g. Kwahu Lettings Ltd" required>
@@ -596,6 +596,7 @@ export function register({ demo = false } = {}) {
       await publicAccess.register({
         companyName: v('companyName'), city: v('city'), currency: v('currency'), ceoName: v('ceoName'), email: v('email').toLowerCase(),
         phone: v('phone'), estimate: v('estimate'), message: v('message'), website: form.elements.website.value,
+        kind: demo ? 'demo' : 'access',
       });
       await requestSent(v('email').toLowerCase());
       resolve();
@@ -784,16 +785,18 @@ export function onboarding({ email, canCreate, canCreateOwn = true, create, onSi
 }
 
 /** A dead end with an explanation and a way out (never resolves). */
-export function blocked({ title, text, onSignOut }) {
+export function blocked({ title, text, onSignOut, action = null }) {
   const r = shell(html`
     <div class="signin__card">
       ${brandSmall()}
       <h2 class="signin__title">${title}</h2>
       <p class="signin__lede">${text}</p>
-      <button class="btn btn--primary signin__submit" type="button" data-signout>Sign out</button>
+      ${action ? html`<button class="btn btn--primary signin__submit" type="button" data-blocked-action>${action.label}</button>` : ''}
+      <button class="btn ${action ? 'btn--secondary' : 'btn--primary'} signin__submit" type="button" data-signout>Sign out</button>
       <button class="btn btn--ghost signin__submit" type="button" data-retry>Try again</button>
     </div>`);
   r.querySelector('[data-signout]').addEventListener('click', () => onSignOut?.());
+  r.querySelector('[data-blocked-action]')?.addEventListener('click', () => action.run());
   r.querySelector('[data-retry]').addEventListener('click', () => location.reload());
   return new Promise(() => {});
 }

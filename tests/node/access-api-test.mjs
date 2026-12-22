@@ -250,6 +250,18 @@ r = await approveWith({});
 t('without FIE’s own email domain, approving gives a one-time link instead of an email that wouldn’t arrive', r.status === 200 && !r.body.emailed && /type=invite/.test(r.body.link || '') && !calls.some((c) => c.path.startsWith('/auth/v1/invite')));
 r = await approveWith({ FIE_AUTH_EMAILS: 'on' });
 t('with FIE_AUTH_EMAILS=on, the CEO is emailed', r.status === 200 && r.body.emailed && !r.body.link);
+{
+  const base = apFetch;
+  const existing = async (url, init) => {
+    const path = url.replace('https://fake.supabase.co', '');
+    if (path === '/rest/v1/rpc/svc_user_by_email') { calls.push({ path }); return reply(200, OTHER); }
+    if (path === '/auth/v1/admin/generate_link') { calls.push({ path, body: JSON.parse(init.body) }); return reply(200, { action_link: 'https://fake.supabase.co/auth/v1/verify?token=r&type=recovery' }); }
+    return base(url, init);
+  };
+  calls = [];
+  r = await createAccess({ SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: SERVICE, FIE_AUTH_EMAILS: 'on' }, existing)({ method: 'POST', headers: { authorization: 'Bearer good-token' }, body: { action: 'approve', requestId: REF } });
+  t('an email that already has an account still gets a link to send (a password link), and is flagged', r.status === 200 && r.body.existingAccount && /type=recovery/.test(r.body.link || '') && calls.some((c) => c.body?.type === 'recovery'));
+}
 
 // Email invitations for staff (api/invite.js)
 {

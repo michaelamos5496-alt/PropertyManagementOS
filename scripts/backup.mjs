@@ -10,6 +10,8 @@
  *       (git-ignored).
  *
  *   node scripts/backup.mjs import <file> <companyId>
+ *       <file> is an export from this script, or a company's file from the
+ *       FIE Console (Backups → Download a copy, or Export data).
  *       Puts that company's data from an export back INTO THE DATABASE AS A
  *       RESTORE POINT (reason "imported"). Nothing is overwritten: the pilot
  *       admin then restores it from the FIE Console (/admin) → Backups, which
@@ -66,11 +68,16 @@ if (command === 'export') {
   const data = JSON.parse(await readFile(resolve(file), 'utf8'));
   // Rebuild the whole workspace from its sections (exports after 0003), or
   // take it as it was saved (older exports).
-  const sections = (data.tables?.workspace_sections || []).filter((r) => r.company_id === companyId);
-  const row = data.tables?.workspaces?.find((w) => w.company_id === companyId);
-  const ws = sections.length
-    ? { version: row?.version ?? 0, data: Object.assign({}, ...sections.map((r) => r.data)) }
-    : row;
+  // A company file downloaded from the FIE Console holds one company's
+  // whole workspace.
+  const consoleFile = data.format === 'fie-company-export';
+  if (consoleFile && data.company?.id !== companyId) { console.error(`That file is ${data.company?.name || 'another company'}'s (${data.company?.id}), not ${companyId}. Stopped.`); process.exit(1); }
+  const sections = consoleFile ? [] : (data.tables?.workspace_sections || []).filter((r) => r.company_id === companyId);
+  const row = consoleFile ? null : data.tables?.workspaces?.find((w) => w.company_id === companyId);
+  const ws = consoleFile ? { version: data.version ?? 0, data: data.data }
+    : sections.length
+      ? { version: row?.version ?? 0, data: Object.assign({}, ...sections.map((r) => r.data)) }
+      : row;
   if (!ws?.data) { console.error(`No workspace for company ${companyId} in ${file}.`); process.exit(1); }
   const exists = await rest(`companies?select=id,name&id=eq.${companyId}`);
   if (!exists.length) { console.error(`Company ${companyId} does not exist in ${URL_}. Restore points can only be added to an existing company.`); process.exit(1); }

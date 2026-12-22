@@ -231,6 +231,8 @@ There are three layers:
    - It contains tenants' personal data. Store it encrypted, e.g. an encrypted disk or a password-protected archive, and delete old copies after the pilot.
    - Run it weekly, and before risky changes. Point `.env.local` at the pilot project's URL and key while you do.
 
+**One company's copy from the Console.** FIE Console → Companies → Backups → **Download a copy** saves that company's whole workspace as a file (recorded in its history). Keep it on your computer or a private drive. To put it back: `node scripts/backup.mjs import <that file> <companyId>`, then restore the new "Imported" point from the Console.
+
 Supabase's own daily database backups (paid plans) are a fourth layer for disasters.
 
 **To restore a company:**

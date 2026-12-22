@@ -418,10 +418,10 @@ function inviteNote(saved) {
  * A one-time password reset link, made when the reset email can't reach the
  * person. Shown once; whoever made it sends it to that person privately.
  */
-export function openResetLinkDialog({ name, email, link, invite = false }) {
+export function openResetLinkDialog({ name, email, link, invite = false, note = '' }) {
   const dialog = openModal({
     title: invite ? `Invitation link for ${name}` : `Password reset link for ${name}`,
-    subtitle: 'Send this link to them privately, e.g. in a direct WhatsApp message. It is shown only once.',
+    subtitle: `${note ? `${note} ` : ''}Send this link to them privately, e.g. in a direct WhatsApp message. It is shown only once.`,
     body: html`
       <div class="setup-code">
         <p class="setup-code__link" data-link>${link}</p>

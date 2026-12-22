@@ -95,6 +95,8 @@ const ERRORS = {
   not_on_pilot: 'Your email doesn’t belong to a company on FIE yet. Ask your company’s CEO to add you, or request access for a new company.',
   company_limit: 'You’ve reached the number of companies you can create.',
   no_access: 'You don’t have access to this company. It may have been disabled, or your access removed.',
+  trial_ended: 'This company’s 15-day FIE trial has ended. Its data is kept safe: the CEO can request full access to carry on.',
+  email_has_company: 'That email already belongs to a company on FIE. One email can have only one company.',
   workspace_conflict: 'Someone else saved changes to this company. Reload to see the latest.',
   workspace_too_large: 'This company’s data is too large to save. Contact FIE support.',
   invalid_workspace: 'The data could not be saved because it doesn’t belong to this company.',
@@ -643,6 +645,12 @@ export const admin = {
   setFeedbackStatus: (id, status, note) => wrap(() => sb.update('feedback', `id=eq.${id}`, { status, ...(note !== undefined ? { admin_note: note } : {}) })),
   events: (kind = '') => wrap(() => sb.select('app_events', `select=*,companies(name)&order=at.desc&limit=300${kind ? `&kind=eq.${kind}` : ''}`)),
   requests: () => wrap(() => sb.rpc('admin_list_requests')),
+  /** { [companyId]: { trialUntil, disabledReason } } for trial companies (migration 0015). */
+  trials: () => wrap(() => sb.rpc('admin_trials')),
+  /** Add days to a trial, or (days null) turn the company to full use. */
+  setTrial: (companyId, days = null) => wrap(() => sb.rpc('admin_set_trial', { p_company: companyId, p_days: days })),
+  /** { [requestId]: { companies: [names], developer } } for waiting requests whose email already has an account. */
+  requestAccounts: () => wrap(async () => (await sb.callServer('/api/access', { action: 'request-accounts' }))?.accounts || {}),
   resetLink: (companyId, userId) => wrap(() => askResetLink(companyId, userId)),
   /** A new one-time setup link for a PIN team member (forgotten PIN). Resolves to { code, expiresAt, link }. */
   newSetupCode: (companyId, userId) => wrap(async () => {

@@ -56,7 +56,7 @@ const fileSlug = (name) => String(name || 'company').toLowerCase().replace(/[^a-
 
 export default async function administrationPage(ctx) {
   const admin = repo.pilotAdmin;
-  let overview = await admin.overview();
+  let overview = await withTrials(await admin.overview());
   let section = SECTIONS[ctx.query.tab] ? ctx.query.tab : 'home';
   // Loaded when first needed.
   let requests = null; let feedback = null; let events = null; let people = null; let developers = null;
@@ -194,7 +194,10 @@ export default async function administrationPage(ctx) {
       </div>
       ${list.map((c) => html`
       <article class="card" data-company-card="${c.id}" data-search="${searchText(c.name, c.city)}" data-kind="${c.isDemo ? 'demo' : c.status}">
-        ${cardHead(html`${c.name} ${c.isDemo ? badge('Demo', 'warning') : ''} ${c.status === 'disabled' ? badge('Disabled', 'danger') : ''}`, html`
+        ${cardHead(html`${c.name} ${c.isDemo ? badge('Demo', 'warning') : ''} ${trialBadge(c)} ${c.status === 'disabled' && c.disabledReason !== 'trial_ended' ? badge('Disabled', 'danger') : ''}`, html`
+          ${c.trialUntil || c.disabledReason === 'trial_ended' ? html`
+            <button class="btn btn--ghost btn--sm" type="button" data-act="trial-extend" data-id="${c.id}">+15 days</button>
+            <button class="btn btn--primary btn--sm" type="button" data-act="trial-full" data-id="${c.id}">${icon('check', 14)} Full use (bought)</button>` : ''}
           <button class="btn btn--ghost btn--sm" type="button" data-act="rename" data-id="${c.id}">${icon('edit', 14)} Rename</button>
           <button class="btn btn--ghost btn--sm" type="button" data-act="history" data-id="${c.id}">${icon('clock', 14)} History</button>
           <button class="btn btn--ghost btn--sm" type="button" data-act="export" data-id="${c.id}">${icon('download', 14)} Export data</button>
@@ -297,7 +300,7 @@ export default async function administrationPage(ctx) {
     return html`
       ${pending.length ? pending.map((r) => html`
         <article class="card" data-request="${r.id}">
-          ${cardHead(html`${r.company_name} ${badge('Waiting', 'warning')}`, html`
+          ${cardHead(html`${r.company_name} ${badge('Waiting', 'warning')} ${requestKindBadge(r)} ${r.account && !r.upgrade_company ? badge('Email already has an FIE account', 'info') : ''}`, html`
             <button class="btn btn--ghost btn--sm" type="button" data-act="reject" data-id="${r.id}">Reject</button>
             <button class="btn btn--primary btn--sm" type="button" data-act="approve" data-id="${r.id}">${icon('check', 14)} Approve</button>`)}
           <dl class="kv admin-counts">
@@ -310,6 +313,8 @@ export default async function administrationPage(ctx) {
             <dt>Asked</dt><dd>${timeAgo(r.created_at)}</dd>
           </dl>
           ${r.message ? html`<p style="white-space:pre-wrap">${r.message}</p>` : ''}
+          <div class="notice ${r.kind === 'demo' ? 'notice--info' : 'notice--success'}">${icon(r.kind === 'demo' ? 'clock' : 'check', 16)}<span>${requestKindNote(r)}</span></div>
+          ${r.account && !r.upgrade_company ? html`<div class="notice notice--info">${icon('info', 16)}<span>${accountNote(r)}</span></div>` : ''}
         </article>`) : html`<div class="card">${emptyState({ iconName: 'check', title: 'No requests waiting', text: 'Companies that ask to join FIE appear here. You also get an email when one arrives (if email is set up).' })}</div>`}
       ${decided.length ? html`
         <article class="card card--flush">
@@ -450,7 +455,14 @@ export default async function administrationPage(ctx) {
           await guard(async () => { if (!feedback) feedback = await admin.feedback(); });
           await guard(async () => { recentAll = await admin.activity({ limit: 400 }); recent = recentAll.slice(0, 8); });
         }
-        if (section === 'requests' && !requests) await guard(async () => { requests = await admin.requests(); });
+        if (section === 'requests' && !requests) await guard(async () => {
+          requests = await admin.requests();
+          // Mark requests whose email already has an FIE account (no invitation email goes to those).
+          try {
+            const accounts = await admin.requestAccounts();
+            requests = requests.map((r) => (accounts[r.id] ? { ...r, account: accounts[r.id] } : r));
+          } catch { /* the list still works without the marker */ }
+        });
         if (section === 'feedback' && !feedback) await guard(async () => { feedback = await admin.feedback(); });
         if (section === 'errors' && !events) await guard(async () => { events = await admin.events(); });
         if (section === 'people' && !people) await guard(async () => { people = await admin.people(); });
@@ -461,7 +473,7 @@ export default async function administrationPage(ctx) {
         if (host.classList.contains('is-entering')) { stopCount?.(); stopCount = countUp(host); }
       };
       const refresh = async () => {
-        await guard(async () => { overview = await admin.overview(); });
+        await guard(async () => { overview = await withTrials(await admin.overview()); });
         requests = null; people = null; developers = null; activity = null; recent = null; recentAll = null;
         await load();
       };
@@ -548,6 +560,13 @@ export default async function administrationPage(ctx) {
         if (act === 'access') {
           await attempt(() => admin.setAccess(el.dataset.email, el.dataset.to), el.dataset.to === 'active' ? 'Allowed again' : 'Disabled');
           await refresh();
+        }
+        if (act === 'trial-full' && company) {
+          if (!(await confirmDialog({ title: `Turn ${company.name} to full use?`, text: 'Do this once they have bought FIE. The trial ends, the company stays open with everything in it, and it never locks for the trial again.', confirmLabel: 'Full use' }))) return;
+          if (await attempt(() => admin.setTrial(company.id, null), `${company.name} is on full use`)) await refresh();
+        }
+        if (act === 'trial-extend' && company) {
+          if (await attempt(() => admin.setTrial(company.id, 15), `${company.name}: 15 more trial days`)) await refresh();
         }
         if (act === 'rename' && company) openRename(company, refresh);
         if (act === 'history' && company) openHistory(company);
@@ -641,12 +660,14 @@ async function openHistory(company) {
   }
 }
 
-function openExport(company, onDone) {
+function openExport(company, onDone, { backup = false } = {}) {
   formDialog({
     id: 'export-form',
-    title: `Export ${company.name}’s data?`,
-    subtitle: 'Downloads everything in this company (properties, tenants, leases, payments, people) as one file. It holds personal information: keep it safe and delete it when you’re done.',
-    fields: field({ name: 'reason', label: 'Why', hint: 'Required. Recorded with your name in this company’s history, which its CEO can see. For example: “The CEO asked for a copy of their data.”', control: html`<textarea class="input" name="reason" rows="3" maxlength="500" required></textarea>` }),
+    title: backup ? `Download a backup of ${company.name}` : `Export ${company.name}’s data?`,
+    subtitle: backup
+      ? 'Saves everything in this company as one file, so a copy exists outside FIE’s database. Keep it somewhere private (it holds tenants’ personal information). To put it back, see “Backups and restores” in the operations guide.'
+      : 'Downloads everything in this company (properties, tenants, leases, payments, people) as one file. It holds personal information: keep it safe and delete it when you’re done.',
+    fields: field({ name: 'reason', label: 'Why', hint: 'Required. Recorded with your name in this company’s history, which its CEO can see. For example: “The CEO asked for a copy of their data.”', control: html`<textarea class="input" name="reason" rows="3" maxlength="500" required>${backup ? 'Off-site backup copy kept by FIE.' : ''}</textarea>` }),
     submitLabel: 'Download',
     async onSubmit(form, dialog) {
       const reason = form.elements.reason.value.trim();
@@ -655,11 +676,11 @@ function openExport(company, onDone) {
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `fie-${fileSlug(company.name)}-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `fie-${backup ? 'backup-' : ''}${fileSlug(company.name)}-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       dialog.close();
-      toast({ tone: 'success', title: 'Export downloaded', text: 'Recorded in the company’s history.' });
+      toast({ tone: 'success', title: backup ? 'Backup downloaded' : 'Export downloaded', text: 'Recorded in the company’s history.' });
       onDone();
     },
   });
@@ -716,9 +737,14 @@ async function openBackups(company, onDone) {
       ${list.length ? html`<ul class="list" style="display:grid;gap:8px;list-style:none;padding:0;margin:0">${list.map((b) => html`
         <li class="setting-row"><div><div class="setting-row__title">${date(b.takenAt)} · ${timeAgo(b.takenAt)}</div><div class="setting-row__text">${REASON[b.reason] || b.reason} · version ${b.version} · ${number(b.sizeKb)} KB</div></div>
         <button class="btn btn--secondary btn--sm" type="button" data-restore="${b.id}">Restore</button></li>`)}</ul>` : html`<p class="muted">No backups yet.</p>`}`,
-    footer: html`<button class="btn btn--ghost" type="button" data-modal-close>Close</button><button class="btn btn--primary" type="button" data-backup-now>Back up now</button>`,
+    footer: html`<button class="btn btn--ghost" type="button" data-modal-close>Close</button><button class="btn btn--secondary" type="button" data-backup-download>${icon('download', 14)} Download a copy</button><button class="btn btn--primary" type="button" data-backup-now>Back up now</button>`,
   });
   dialog.element.addEventListener('click', async (event) => {
+    if (event.target.closest('[data-backup-download]')) {
+      dialog.close();
+      openExport(company, onDone, { backup: true });
+      return;
+    }
     if (event.target.closest('[data-backup-now]')) {
       try { await repo.pilotAdmin.backupNow(company.id); toast({ title: 'Backup taken', tone: 'success' }); dialog.close(); onDone(); } catch (e) { toast({ title: 'Backup failed', text: e.message, tone: 'danger' }); }
     }
@@ -757,20 +783,58 @@ function openMakeCeoDialog({ companyId, userId, name, company, ceos, onDone }) {
   });
 }
 
+/** Trial dates from migration 0015, added to each company (ignored before it runs). */
+async function withTrials(overview) {
+  try {
+    const trials = await repo.pilotAdmin.trials();
+    overview.companies = overview.companies.map((c) => (trials[c.id] ? { ...c, ...trials[c.id] } : c));
+  } catch { /* before migration 0015 */ }
+  return overview;
+}
+
+const daysLeft = (until) => Math.ceil((new Date(until) - Date.now()) / 86400000);
+const TRIAL_DAYS = 15;
+
+function trialBadge(c) {
+  if (c.disabledReason === 'trial_ended') return badge('Trial ended · locked', 'danger');
+  if (!c.trialUntil) return '';
+  const n = daysLeft(c.trialUntil);
+  return badge(n > 0 ? `Trial · ${n} ${n === 1 ? 'day' : 'days'} left` : 'Trial ending', n <= 3 ? 'warning' : 'info');
+}
+
+function requestKindBadge(r) {
+  if (r.kind === 'demo') return badge(`Demo · ${TRIAL_DAYS}-day trial`, 'info');
+  return badge(r.upgrade_company ? 'Purchase · upgrades a trial' : 'Purchase', 'success');
+}
+
+function requestKindNote(r) {
+  if (r.kind === 'demo') return `This is a demo request: a free ${TRIAL_DAYS}-day trial, not a purchase. Approving creates their company as a trial; it locks on day ${TRIAL_DAYS + 1} until they buy FIE (nothing is deleted). You can add days or turn it to full use from Companies.`;
+  if (r.upgrade_company) return 'This is a purchase from the CEO of a trial company. Approve once they have paid: their trial company turns to full use, with everything they entered. No second company is created.';
+  return 'This is a purchase request (Request access): approving creates their company on full use. Approve once payment is agreed.';
+}
+
+/** What it means that a request's email already has an FIE account. */
+function accountNote(r) {
+  const a = r.account;
+  const where = a.developer ? ' It is an FIE developer account.' : a.companies.length ? ` It is already in ${a.companies.join(', ')}.` : ' It is not in any company yet (e.g. an earlier test or request).';
+  return `${r.email} already has an FIE account, so no invitation email is sent.${where} When you approve, FIE shows you a link to send them so they can set a new password and open the new company.`;
+}
+
 /** Approve a registration request: create the company and invite its CEO. */
 function openApprove(request, onDone) {
   if (!request) return;
   formDialog({
     id: 'approve-form',
-    title: `Approve ${request.company_name}?`,
-    subtitle: `FIE creates the company with ${request.ceo_name} as its CEO and gives ${request.email} a way to choose a password.`,
-    fields: field({ name: 'companyName', label: 'Company name', hint: 'Staff type this name to sign in. Correct it if needed (it must be unique on FIE).', control: html`<input class="input" name="companyName" maxlength="120" value="${request.company_name}" required>` }),
-    submitLabel: 'Approve and invite',
+    title: request.upgrade_company ? `Turn ${request.company_name}'s trial to full use?` : request.kind === 'demo' ? `Approve a ${TRIAL_DAYS}-day trial for ${request.company_name}?` : `Approve ${request.company_name}?`,
+    subtitle: `${requestKindNote(request)}${request.account && !request.upgrade_company ? ` ${accountNote(request)}` : request.upgrade_company ? '' : ` FIE creates the company with ${request.ceo_name} as its CEO and gives ${request.email} a way to choose a password.`}${request.kind === 'demo' ? ` The trial ends on ${date(new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString().slice(0, 10))}.` : ''}`,
+    fields: request.upgrade_company ? html`` : field({ name: 'companyName', label: 'Company name', hint: 'Staff type this name to sign in. Correct it if needed (it must be unique on FIE).', control: html`<input class="input" name="companyName" maxlength="120" value="${request.company_name}" required>` }),
+    submitLabel: request.upgrade_company ? 'Approve: full use' : request.kind === 'demo' ? 'Approve trial and invite' : 'Approve and invite',
     async onSubmit(form, dialog) {
-      const name = form.elements.companyName.value.trim();
+      const name = form.elements.companyName?.value.trim() || request.company_name;
       const r = await repo.pilotAdmin.approve(request.id, name);
       dialog.close();
-      if (r.link) openResetLinkDialog({ name: request.ceo_name, email: request.email, link: r.link, invite: true });
+      if (r.upgraded) { toast({ tone: 'success', title: `${request.company_name} is on full use`, text: 'Their trial company opens again with everything in it. Let them know they can sign in.' }); onDone(); return; }
+      if (r.link) openResetLinkDialog({ name: request.ceo_name, email: request.email, link: r.link, invite: !r.existingAccount, note: r.existingAccount ? `${request.email} already had an FIE account, so no email was sent. ${name} is now in their account: send them this link to set a new password and sign in.` : '' });
       else toast({ tone: 'success', title: `${name} approved`, text: r.emailed ? `An invitation is on its way to ${request.email}.` : `${request.email} already has an FIE account: the company appears when they sign in.` });
       onDone();
     },
