@@ -12,7 +12,7 @@
  */
 
 import { db, byId, isLive } from './demoDatabase.js';
-import { liveBuildingsOf, liveFloorsOf, liveUnitsOf, ofOrgAll, placementOf } from './relations.js';
+import { liveBuildingsOf, liveFloorsOf, liveUnitsOf, liveVariantsOf, ofOrgAll, placementOf } from './relations.js';
 import { checkTenantInput, checkLeaseTerms, TENANCY_RULES } from './tenancyService.js';
 import { pricesLocked, checkPropertyInput, BED_LETTERS } from './portfolioService.js';
 import { rentPeriods } from './rentSchedule.js';
@@ -254,6 +254,44 @@ function flag(row, choices, kind, text, options) {
 }
 const cellsKey = (cells) => cells.map((c) => String(c ?? '').trim().toLowerCase()).join('\u0001');
 const errorText = (e) => e?.message || String(e);
+
+
+/**
+ * Group new units into variants by kind: category, beds in the room, rent and
+ * rent frequency. Each unit gets unit.variantKey; returns the variants:
+ * [{ key, id (an existing variant) | null, name, unitType, bedSpaces, rent, rentFrequency, units }].
+ * When prices are locked (anyone but the CEO) rent doesn't split kinds, and an
+ * existing variant's rent is what the unit takes.
+ */
+function planVariants(property, units, { locked, currency }) {
+  const existing = property.id ? liveVariantsOf(property.id) : [];
+  const groups = new Map();
+  for (const u of units) {
+    const beds = u.bedSpaces || null;
+    const rent = locked ? null : Number(u.rent) || 0;
+    const key = [u.type, beds || 0, rent ?? '-', u.rentFrequency].join('|');
+    if (!groups.has(key)) {
+      const match = existing.find((v) => v.unitType === u.type && (v.bedSpaces || null) === beds && v.rentFrequency === u.rentFrequency
+        && (locked || (v.rent ?? 0) === rent));
+      groups.set(key, { key, id: match?.id || null, name: match?.name || '', unitType: u.type, bedSpaces: beds, rent, rentFrequency: u.rentFrequency, units: 0 });
+    }
+    groups.get(key).units += 1;
+    u.variantKey = key;
+  }
+  // Names for the new ones: "Room (4 beds)", "Self-contained"; kinds sharing a name add their rent.
+  const fresh = [...groups.values()].filter((g) => !g.id);
+  const base = (g) => `${UNIT_TYPES[g.unitType]?.label || 'Unit'}${g.bedSpaces ? ` (${g.bedSpaces} beds)` : ''}`;
+  const per = (g) => (RENT_FREQUENCIES[g.rentFrequency]?.per || '').replace(/^per\s+/i, '');
+  const taken = new Set(existing.map((v) => v.name.toLowerCase()));
+  for (const g of fresh) {
+    const shared = fresh.filter((o) => base(o) === base(g)).length > 1 || taken.has(base(g).toLowerCase());
+    let name = shared && g.rent != null ? `${base(g)} · ${currency} ${g.rent.toLocaleString('en-GB')}${per(g) ? `/${per(g)}` : ''}` : base(g);
+    for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${shared && g.rent != null ? name.replace(/ \d+$/, '') : base(g)} ${n}`;
+    g.name = name.slice(0, 60);
+    taken.add(g.name.toLowerCase());
+  }
+  return [...groups.values()];
+}
 
 /**
  * What importing these rows would do. rows: arrays of text, the first with
@@ -604,12 +642,17 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
 
   const ready = out.filter((r) => !r.problems.length && !r.skip);
   const usedNew = (r) => !r.problems.length && !r.skip && r.unit?.action === 'new';
+
+  // Variants: the new units grouped by kind (category, beds, rent and how often it's paid).
+  // A variant the property already has of that kind is used; otherwise one is created.
+  const variants = planVariants(property, out.filter(usedNew).map((r) => r.unit), { locked, currency });
   const buildingsMade = new Set(out.filter((r) => usedNew(r) && r.unit.newBuilding).map((r) => norm(r.unit.newBuilding)));
   const floorsMade = new Set(out.filter((r) => usedNew(r) && r.unit.newFloor).map((r) => `${r.unit.buildingId || norm(r.unit.newBuilding)}|${r.unit.newFloor.level}`));
   return {
     columns: Object.keys(map),
     missing: IMPORT_COLUMNS.filter(([key]) => !(key in map) && ['unit', 'tenant', 'phone', 'start', 'end'].includes(key)).map(([, h]) => h),
     rows: out,
+    variants,
     counts: {
       rows: out.length,
       ready: ready.length,
@@ -622,6 +665,7 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       newRooms: ready.filter((r) => r.unit?.action === 'new' && r.unit.bedSpaces).length,
       newBeds: ready.reduce((n, r) => n + (r.unit?.action === 'new' && r.unit.bedSpaces ? r.unit.bedSpaces : 0), 0),
       newTenants: ready.filter((r) => r.tenant?.action === 'new').length,
+      newVariants: variants.filter((v) => !v.id).length,
       leases: ready.filter((r) => r.lease).length,
       dueNow: ready.reduce((n, r) => n + (r.lease?.dueNow.amount || 0), 0),
     },

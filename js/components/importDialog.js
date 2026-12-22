@@ -198,7 +198,9 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
         (c.newUnits - (c.newRooms || 0)) > 0 && pluralize(c.newUnits - (c.newRooms || 0), 'unit'),
         c.newTenants && pluralize(c.newTenants, 'tenant'),
         c.leases && pluralize(c.leases, 'lease'),
+        c.newVariants && pluralize(c.newVariants, 'new variant'),
       ].filter(Boolean).join(', ') || 'nothing new'}.${c.dueNow ? html` <b>${money(c.dueNow)}</b> of rent will show as already due: check “Rent paid up to” if some of it is paid.` : ''}</p>` : ''}
+      ${plan.variants?.length ? html`<p class="meta import-variants">${icon('layers', 14)} Variants: ${plan.variants.map((v) => `${v.name} (${pluralize(v.units, v.bedSpaces ? 'room' : 'unit')}${v.id ? ', already set up' : ', new'})`).join(' · ')}</p>` : ''}
       ${plan.missing.length ? html`<p class="meta">Columns not found: ${plan.missing.join(', ')}.</p>` : ''}
       ${c.duplicates ? html`<p class="import-will import-will--dup">${icon('alert', 14)} ${pluralize(c.duplicates, 'row')} ${c.duplicates === 1 ? 'looks' : 'look'} like ${c.duplicates === 1 ? 'a duplicate' : 'duplicates'}. Check each one below and choose what to do.</p>` : ''}
       ${c.problems || c.duplicates ? html`<label class="check import-filter"><input type="checkbox" data-only-problems ${onlyProblems ? 'checked' : ''}> Show only rows to fix or check</label>` : ''}
@@ -263,7 +265,21 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
     const madeRooms = new Map(); // room → { bed letter → bed id } created in this import
     const madeBuildings = new Map(); // building name → id created in this import
     const madeFloors = new Map(); // `${buildingId}|${level}` → floor id created in this import
-    const done = { buildings: 0, floors: 0, units: 0, tenants: 0, leases: 0, rows: 0 };
+    const done = { buildings: 0, floors: 0, units: 0, tenants: 0, leases: 0, rows: 0, variants: 0 };
+    // Variants first: the kinds of the new units (existing ones are reused).
+    const variantIds = new Map((plan.variants || []).filter((v) => v.id).map((v) => [v.key, v.id]));
+    const variantOf = async (key) => {
+      if (!key) return '';
+      if (!variantIds.has(key)) {
+        const v = plan.variants.find((x) => x.key === key);
+        try {
+          const made = await repo.createVariant(property.id, { name: v.name, unitType: v.unitType, bedSpaces: v.bedSpaces || '', rent: v.rent ?? '', rentFrequency: v.rentFrequency, count: 0 });
+          variantIds.set(key, made.id);
+          done.variants += 1;
+        } catch { variantIds.set(key, ''); } // the units are still added, without a variant
+      }
+      return variantIds.get(key);
+    };
     const placeOf = async (u) => {
       let buildingId = u.buildingId || '';
       if (!buildingId && u.newBuilding) {
@@ -290,7 +306,8 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
         if (r.unit.action === 'same' && !unitId) throw new Error(`Row ${r.unit.line}, which adds ${r.unit.label}, wasn’t imported.`);
         if (r.unit.action === 'new') {
           const place = await placeOf(r.unit);
-          const u = await repo.createUnit(property.id, { label: r.unit.bedSpaces ? r.unit.room : r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', bedSpaces: r.unit.bedSpaces || '', ...place });
+          const variantId = await variantOf(r.unit.variantKey);
+          const u = await repo.createUnit(property.id, { label: r.unit.bedSpaces ? r.unit.room : r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', bedSpaces: r.unit.bedSpaces || '', variantId, ...place });
           unitId = u.id;
           if (r.unit.bedSpaces) {
             const beds = Object.fromEntries((u.bedIds || []).map((b) => [b.bed, b.id]));
@@ -326,7 +343,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
       <div class="import-done">
         <span class="import-done__icon">${icon('checkCircle', 28)}</span>
         <h3>${newProperty ? `${property.name} is ready` : `Imported ${pluralize(done.rows, 'row')}`}</h3>
-        <p class="meta">${[done.buildings && pluralize(done.buildings, 'building'), done.floors && pluralize(done.floors, 'floor'), done.rooms && `${pluralize(done.rooms, 'room')} with ${pluralize(done.beds, 'bed')}`, (done.units - (done.rooms || 0) > 0 || !done.rooms) && pluralize(done.units - (done.rooms || 0), 'unit'), pluralize(done.tenants, 'tenant'), pluralize(done.leases, 'lease')].filter(Boolean).join(' · ')} added to ${property.name}.</p>
+        <p class="meta">${[done.buildings && pluralize(done.buildings, 'building'), done.floors && pluralize(done.floors, 'floor'), done.rooms && `${pluralize(done.rooms, 'room')} with ${pluralize(done.beds, 'bed')}`, (done.units - (done.rooms || 0) > 0 || !done.rooms) && pluralize(done.units - (done.rooms || 0), 'unit'), pluralize(done.tenants, 'tenant'), pluralize(done.leases, 'lease'), done.variants && pluralize(done.variants, 'variant')].filter(Boolean).join(' · ')} added to ${property.name}.</p>
         ${failed.length ? html`<div class="import-failed">${failed.map((f) => html`<p class="import-problem">${icon('alert', 13)} Row ${f.line}: ${f.why}</p>`)}</div>` : ''}
         ${toFix.length ? html`<p class="meta">${pluralize(toFix.length, 'row')} still ${toFix.length === 1 ? 'needs' : 'need'} fixing. Download them, correct them and import that file.</p>` : ''}
       </div>`);

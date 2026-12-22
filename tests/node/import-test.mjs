@@ -254,3 +254,28 @@ t('saved: room H-201 has 4 beds, each with its own lease', h201.length === 4 && 
 const more = planImport(hostelP.id, [H, row({ unit: 'H-401', tenant: 'Esi Two', phone: '0246660008' }), row({ unit: 'H-201', tenant: 'Too Many', phone: '0246660009', start, end })], { today });
 t('a room in FIE: the tenant goes in its next free bed', more.rows[0].unit.action === 'existing' && /^H-401-[A-D]$/.test(more.rows[0].unit.label), more.rows[0]);
 t('a full room is reported', /no free bed/.test(more.rows[1].problems.join()), more.rows[1].problems);
+
+// ---- 9. Variants detected from the file
+const varP = await repo.createProperty(org, { type: 'hostel', name: 'Variant Import Hostel', address: '4 Campus Road', area: 'Ayeduase', city: 'Kumasi', region: 'Ashanti', owner: 'Owner', manager: ceo.name, ownershipType: 'company', setup: { layout: 'empty' } });
+const vrows = [H,
+  row({ unit: 'V-01', category: 'Room', rent: '500', beds: '4' }),
+  row({ unit: 'V-02', category: 'Room', rent: '500', beds: '4' }),
+  row({ unit: 'V-03', category: 'Room', rent: '800' }),
+  row({ unit: 'V-04', category: 'Room', rent: '800' }),
+  row({ unit: 'V-05', category: 'Room', rent: '900' }),
+];
+const vp = planImport(varP.id, vrows, { today });
+const vnames = vp.variants.map((v) => `${v.name}=${v.units}`).sort();
+t('new units are grouped into variants by category, beds and rent', vp.variants.length === 3 && vp.counts.newVariants === 3 && vp.variants.every((v) => !v.id), vnames);
+t('…named plainly, with the rent added where two kinds share a name', vnames.includes('Room (4 beds)=2') && vnames.some((n) => /^Room · .*800.*=2$/.test(n)) && vnames.some((n) => /^Room · .*900.*=1$/.test(n)), vnames);
+// Save the way the dialog does: variants, then units with their variant.
+const vIds = new Map();
+for (const r of vp.rows.filter((x) => !x.problems.length && !x.skip && x.unit.action === 'new')) {
+  const v = vp.variants.find((x) => x.key === r.unit.variantKey);
+  if (!vIds.has(v.key)) vIds.set(v.key, (await repo.createVariant(varP.id, { name: v.name, unitType: v.unitType, bedSpaces: v.bedSpaces || '', rent: v.rent ?? '', rentFrequency: v.rentFrequency, count: 0 })).id);
+  await repo.createUnit(varP.id, { label: r.unit.bedSpaces ? r.unit.room : r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', bedSpaces: r.unit.bedSpaces || '', variantId: vIds.get(v.key) });
+}
+const v01 = db.units.filter((u) => u.propertyId === varP.id && u.room === 'V-01');
+t('saved: rooms and their beds belong to their variant', v01.length === 4 && v01.every((u) => u.variantId === vIds.get(vp.variants.find((v) => v.bedSpaces === 4).key)), v01.map((u) => u.variantId));
+const vp2 = planImport(varP.id, [H, row({ unit: 'V-06', category: 'Room', rent: '800' }), row({ unit: 'V-07', category: 'Room', rent: '650' })], { today });
+t('a later import uses a variant the property already has, and adds only the new kind', vp2.variants.length === 2 && vp2.variants.filter((v) => v.id).length === 1 && vp2.counts.newVariants === 1, vp2.variants);
