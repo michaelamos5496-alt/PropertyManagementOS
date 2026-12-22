@@ -17,6 +17,7 @@ import { checkTenantInput, checkLeaseTerms, TENANCY_RULES } from './tenancyServi
 import { pricesLocked, checkPropertyInput, BED_LETTERS } from './portfolioService.js';
 import { rentPeriods } from './rentSchedule.js';
 import { can } from './access.js';
+import { genderFromName } from '../data/firstNames.js';
 import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES, REGIONS } from '../data/catalog.js';
 import { ymd, addDays, isDay } from '../utils/dates.js';
 import { sumMinor, fromMinor } from '../utils/money.js';
@@ -214,6 +215,98 @@ export function checkNewProperty(orgId, input) {
 /* ---- Planning ------------------------------------------------------------ */
 
 const fail = (row, message) => row.problems.push(message);
+
+/* ---- Suggested fixes ---------------------------------------------------- */
+/*
+ * A problem can come with fixes FIE can make to the row itself: each
+ * { label, set: { column key: new cell value }, fallback? }; a fallback (leaving
+ * something out or empty) is never applied by “apply all”. They sit beside the
+ * problem (row.problemFixes[i] for row.problems[i]); applyImportFix writes one
+ * into the sheet and the rows are checked again.
+ */
+const suggest = (row, fixes) => {
+  const seen = new Set();
+  const list = fixes.filter((f) => f && f.set).filter((f) => { const k = JSON.stringify(f.set); if (seen.has(k)) return false; seen.add(k); return true; });
+  (row.problemFixes ||= [])[row.problems.length - 1] = list;
+};
+const use = (key, value, label) => (value ? { label: label || `Use “${value}”`, set: { [key]: String(value) } } : null);
+const NO_LEASE = { start: '', end: '', leaseRent: '', deposit: '', paidUpTo: '' };
+const NO_TENANT = { tenant: '', phone: '', email: '', ghanaCard: '', gender: '', ...NO_LEASE };
+
+/** The choice closest to what was written (a typo, a short form, extra words). */
+function closestLabel(raw, labels) {
+  const n = norm(raw);
+  if (!n) return null;
+  const dist = (a, b) => {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+    for (let j = 1; j <= b.length; j += 1) d[0][j] = j;
+    for (let i = 1; i <= a.length; i += 1) for (let j = 1; j <= b.length; j += 1) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  };
+  let best = null;
+  for (const label of labels) {
+    const l = norm(label);
+    const score = l === n ? 0 : (l.startsWith(n) || n.startsWith(l) || l.includes(n) || n.includes(l)) ? 1 : dist(n, l) <= Math.max(2, Math.floor(l.length / 3)) ? 1 + dist(n, l) : null;
+    if (score !== null && (!best || score < best.score)) best = { label, score };
+  }
+  return best?.label || null;
+}
+
+/** "24 412 3456" → "0244123456", "233244123456" → "+233244123456": only when the result is a usable number. */
+function phoneFix(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  const tries = [digits.length === 9 ? `0${digits}` : '', digits.startsWith('00233') ? `+${digits.slice(2)}` : '', digits.startsWith('233') ? `+${digits}` : '', digits.length === 10 && digits.startsWith('0') ? digits : ''];
+  return tries.find((t) => t && TENANCY_RULES.phone.test(TENANCY_RULES.cleanPhone(t))) || null;
+}
+
+/** "GHS 1,200 cedis per month" → "1200". */
+function amountFix(raw) {
+  const m = /\d[\d,\s]*(\.\d+)?/.exec(String(raw || ''));
+  const v = m ? m[0].replace(/[,\s]/g, '') : '';
+  return v && Number(v) > 0 ? v : null;
+}
+
+/** A date written loosely: "1st of September, 2026", "2026.9.1", "09/13/2026" (month first). */
+function lenientDate(raw) {
+  const v = String(raw || '').trim().replace(/\bof\b/gi, ' ').replace(/(\d)(st|nd|rd|th)\b/gi, '$1').replace(/[,]/g, ' ').replace(/\s+/g, ' ').trim();
+  const direct = parseDate(v) || parseDate(v.replace(/ /g, '/'));
+  if (direct) return direct;
+  const m = /^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{2,4})$/.exec(v);
+  if (m && +m[2] > 12 && +m[1] <= 12) return parseDate(`${m[2]}/${m[1]}/${m[3]}`); // month first
+  return null;
+}
+const toDMY = (day) => (day ? `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}` : '');
+const yearOn = (day, n) => { const v = `${Number(day.slice(0, 4)) + n}${day.slice(4)}`; return isDay(v) ? v : `${Number(day.slice(0, 4)) + n}${day.slice(4, 8)}28`; };
+const endFromStart = (day) => addDays(yearOn(day, 1), -1);
+const startFromEnd = (day) => addDays(yearOn(day, -1), 1);
+const nextFreeBed = (g) => { const used = new Set([...g.taken.keys(), ...g.letter.values()]); const l = BED_LETTERS.find((x) => !used.has(x)); return l ? `${g.room}-${l}` : null; };
+
+/**
+ * Write a fix into the sheet: { column key: value } on the spreadsheet's row
+ * `line`; a column the sheet doesn't have is added. Returns a new sheet.
+ * set === null leaves the row out (it is emptied).
+ */
+export function applyImportFix(sheetRows, line, set) {
+  const rows = sheetRows.map((r) => [...r]);
+  if (!rows[line - 1]) return rows;
+  if (set === null) { rows[line - 1] = []; return rows; }
+  const headerAt = rows.findIndex((r) => 'unit' in headerMap(r));
+  if (headerAt < 0) return rows;
+  const map = headerMap(rows[headerAt]);
+  for (const [key, value] of Object.entries(set)) {
+    if (!(key in map)) {
+      if (value === '') continue; // nothing to clear
+      const header = IMPORT_COLUMNS.find(([k]) => k === key)?.[1];
+      if (!header) continue;
+      map[key] = rows[headerAt].length;
+      rows[headerAt].push(header);
+    }
+    const r = rows[line - 1];
+    while (r.length <= map[key]) r.push('');
+    r[map[key]] = value;
+  }
+  return rows;
+}
 /** Female / Male (F, M, girl, boy, woman, man); '' when empty; null when it can't be read. */
 export function parseGender(raw) {
   const s = String(raw || '').trim().toLowerCase();
@@ -396,16 +489,16 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
     }
     seenRows.set(key, line);
     if (!label) { fail(row, 'The unit or room is missing.'); return; }
-    if (label.length > 24) { fail(row, `“${label}” is longer than 24 characters.`); return; }
+    if (label.length > 24) { (fail(row, `“${label}” is longer than 24 characters.`), suggest(row, [use('unit', label.slice(0, 24).trim())])); return; }
 
     // The unit: one already in FIE, or a new one.
     const rentPer = parseFrequency(get(cells, 'rentPer'));
-    if (rentPer === null) fail(row, `“${get(cells, 'rentPer')}” isn’t a rent period FIE knows. Use Monthly, Quarterly, Every 6 months, Yearly or Academic year.`);
+    if (rentPer === null) (fail(row, `“${get(cells, 'rentPer')}” isn’t a rent period FIE knows. Use Monthly, Quarterly, Every 6 months, Yearly or Academic year.`), suggest(row, [use('rentPer', closestLabel(get(cells, 'rentPer'), Object.values(RENT_FREQUENCIES).map((f) => f.label))), use('rentPer', 'Monthly')]));
     const g = lineRoom.get(line);
     const bedLetter = g?.letter.get(line);
     if (g) {
       if (!bedLetter) { fail(row, `Room ${g.room} can have at most ${BED_LETTERS.length} beds.`); return; }
-      if (g.taken.has(bedLetter)) { fail(row, `Bed ${g.room}-${bedLetter} is also on row ${g.taken.get(bedLetter)}.`); return; }
+      if (g.taken.has(bedLetter)) { (fail(row, `Bed ${g.room}-${bedLetter} is also on row ${g.taken.get(bedLetter)}.`), suggest(row, [use('unit', nextFreeBed(g))])); return; }
       g.taken.set(bedLetter, line);
       if (g.room.length > 21) { fail(row, `Keep the room’s name under 22 characters (each bed adds “-A”, “-B” …).`); return; }
     }
@@ -459,10 +552,10 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       if (bName) {
         const b = buildings.find((x) => norm(x.name) === norm(bName) || norm(x.code) === norm(bName));
         const wanted = fName ? parseFloor(fName) : null;
-        if (fName && !wanted && !b) fail(row, `“${fName}” isn’t a floor FIE understands. Write it like Ground, 1, First floor or Basement.`);
+        if (fName && !wanted && !b) (fail(row, `“${fName}” isn’t a floor FIE understands. Write it like Ground, 1, First floor or Basement.`), suggest(row, [use('floor', 'Ground floor')]));
         else if (!b) {
           // A building the sheet names but the property doesn't have yet: it is created.
-          if (bName.trim().length < 2) fail(row, 'A building name needs at least 2 characters.');
+          if (bName.trim().length < 2) (fail(row, 'A building name needs at least 2 characters.'), suggest(row, [use('building', `Block ${bName.trim()}`)]));
           else {
             const k = norm(bName);
             const nb = newBuildings.get(k) || { name: bName.trim().slice(0, 80), line, floors: new Map() };
@@ -478,8 +571,8 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
           const floors = liveFloorsOf(b.id);
           const f = floors.find((x) => norm(x.name) === norm(fName) || String(x.level) === fName.trim() || (wanted && x.level === wanted.level)) || (!fName && floors.length === 1 ? floors[0] : null);
           if (f) Object.assign(unit, { buildingId: b.id, floorId: f.id, placement: `${b.name} · ${f.name}` });
-          else if (!fName) fail(row, `Say which floor of ${b.name} ${label} is on.`);
-          else if (!wanted) fail(row, `${b.name} has no floor called “${fName}”, and FIE can’t tell its level. Write it like Ground, 1, First floor or Basement.`);
+          else if (!fName) (fail(row, `Say which floor of ${b.name} ${label} is on.`), suggest(row, [...floors.slice(0, 4).map((f) => use('floor', f.name))]));
+          else if (!wanted) (fail(row, `${b.name} has no floor called “${fName}”, and FIE can’t tell its level. Write it like Ground, 1, First floor or Basement.`), suggest(row, [use('floor', closestLabel(fName, floors.map((f) => f.name))), ...floors.slice(0, 3).map((f) => use('floor', f.name))]));
           else {
             // A floor the building doesn't have yet: it is created.
             const k = `${b.id}|${wanted.level}`;
@@ -489,13 +582,13 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
             if (nf.line === line) row.notes.push(`New floor: ${nf.name} will be added to ${b.name}.`);
           }
         }
-      } else if (fName) fail(row, 'A floor needs its building too.');
+      } else if (fName) (fail(row, 'A floor needs its building too.'), suggest(row, [{ fallback: true, label: 'Remove the floor', set: { floor: '' } }]));
       const category = parseCategory(get(cells, 'category'));
-      if (category === null) fail(row, `“${get(cells, 'category')}” isn’t a category FIE knows. Use one of: ${Object.values(UNIT_TYPES).map((t) => t.label).join(', ')}.`);
+      if (category === null) (fail(row, `“${get(cells, 'category')}” isn’t a category FIE knows. Use one of: ${Object.values(UNIT_TYPES).map((t) => t.label).join(', ')}.`), suggest(row, [use('category', closestLabel(get(cells, 'category'), Object.values(UNIT_TYPES).map((t) => t.label))), use('category', UNIT_TYPES[defaultType]?.label)]));
       unit.type = category || defaultType;
       if (!category) row.notes.push(`Category not given: added as ${UNIT_TYPES[unit.type].label}.`);
       const rent = parseAmount(get(cells, 'rent'));
-      if (rent === null || (rent !== '' && rent < 0)) fail(row, `The unit rent “${get(cells, 'rent')}” isn’t an amount.`);
+      if (rent === null || (rent !== '' && rent < 0)) (fail(row, `The unit rent “${get(cells, 'rent')}” isn’t an amount.`), suggest(row, [use('rent', amountFix(get(cells, 'rent'))), { fallback: true, label: 'Leave the rent empty', set: { rent: '' } }]));
       const leaseRent = parseAmount(get(cells, 'leaseRent'));
       unit.rent = locked ? 0 : (rent || (leaseRent > 0 ? leaseRent : 0));
       unit.rentFrequency = rentPer || PROPERTY_TYPES[property.type]?.defaultRentFrequency || 'monthly';
@@ -516,8 +609,8 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
     const hasTenant = tenantName || phoneRaw || get(cells, 'email') || get(cells, 'ghanaCard');
     if (hasTenant) {
       const phone = cleanPhone(phoneRaw);
-      if (!phone) fail(row, 'The tenant’s phone number is missing.');
-      else if (!TENANCY_RULES.phone.test(phone)) fail(row, `“${phoneRaw}” isn’t a phone number FIE can use. Write it like 024 412 3456 or +233 24 412 3456.`);
+      if (!phone) (fail(row, 'The tenant’s phone number is missing.'), suggest(row, [{ fallback: true, label: 'Import the unit without the tenant', set: NO_TENANT }]));
+      else if (!TENANCY_RULES.phone.test(phone)) (fail(row, `“${phoneRaw}” isn’t a phone number FIE can use. Write it like 024 412 3456 or +233 24 412 3456.`), suggest(row, [use('phone', phoneFix(phoneRaw)), { fallback: true, label: 'Import the unit without the tenant', set: NO_TENANT }]));
       else {
         const known = tenants.find((t) => cleanPhone(t.phone) === phone);
         const earlier = fileTenants.get(phone);
@@ -570,7 +663,7 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
           else if (!row.tenant) {
             const genderRaw = get(cells, 'gender');
             const gender = parseGender(genderRaw);
-            if (gender === null) fail(row, `“${genderRaw}” isn’t a gender FIE records. Use Female or Male, or leave it empty.`);
+            if (gender === null) (fail(row, `“${genderRaw}” isn’t a gender FIE records. Use Female or Male, or leave it empty.`), suggest(row, [use('gender', { female: 'Female', male: 'Male' }[genderFromName(tenantName)], `${{ female: 'Female', male: 'Male' }[genderFromName(tenantName)]} (from the name)`), { fallback: true, label: 'Leave it empty', set: { gender: '' } }]));
             // An email another tenant already has can't be used twice: a different person is added without it.
             const keepEmail = !(lookalike && email && String(lookalike.email || '').toLowerCase() === email);
             const input = { type: 'individual', name: tenantName, phone, email: keepEmail ? get(cells, 'email') : '', idType: ghanaCard ? 'ghana_card' : '', idNumber: ghanaCard, gender: gender || '' };
@@ -589,22 +682,22 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
     // The lease.
     const end = get(cells, 'end');
     if (start || end) {
-      if (!hasTenant) fail(row, 'A lease needs a tenant: fill in the tenant’s name and phone.');
+      if (!hasTenant) (fail(row, 'A lease needs a tenant: fill in the tenant’s name and phone.'), suggest(row, [{ fallback: true, label: 'Import without the lease', set: NO_LEASE }]));
       const startDate = parseDate(start);
       const endDate = parseDate(end);
       const paidRaw = get(cells, 'paidUpTo');
       const paidUpTo = parseDate(paidRaw);
-      if (!start) fail(row, 'The lease start date is missing.');
-      else if (!startDate) fail(row, `“${start}” isn’t a date. Write it like 01/09/2026.`);
-      if (!end) fail(row, 'The lease end date is missing.');
-      else if (!endDate) fail(row, `“${end}” isn’t a date. Write it like 31/08/2027.`);
-      if (paidRaw && !paidUpTo) fail(row, `“${paidRaw}” isn’t a date.`);
+      if (!start) (fail(row, 'The lease start date is missing.'), suggest(row, [endDate && use('start', toDMY(startFromEnd(endDate)), `Start ${toDMY(startFromEnd(endDate))}, a year before the end`), { fallback: true, label: 'Import without the lease', set: NO_LEASE }]));
+      else if (!startDate) (fail(row, `“${start}” isn’t a date. Write it like 01/09/2026.`), suggest(row, [use('start', toDMY(lenientDate(start)))]));
+      if (!end) (fail(row, 'The lease end date is missing.'), suggest(row, [startDate && use('end', toDMY(endFromStart(startDate)), `End ${toDMY(endFromStart(startDate))}, a year after the start`), { fallback: true, label: 'Import without the lease', set: NO_LEASE }]));
+      else if (!endDate) (fail(row, `“${end}” isn’t a date. Write it like 31/08/2027.`), suggest(row, [use('end', toDMY(lenientDate(end)))]));
+      if (paidRaw && !paidUpTo) (fail(row, `“${paidRaw}” isn’t a date.`), suggest(row, [use('paidUpTo', toDMY(lenientDate(paidRaw))), { fallback: true, label: 'Leave it empty', set: { paidUpTo: '' } }]));
       const leaseRent = parseAmount(get(cells, 'leaseRent'));
       const unitRent = existing ? existing.rent : row.unit?.rent;
       const rent = leaseRent || unitRent || 0;
-      if (leaseRent === null) fail(row, `The lease rent “${get(cells, 'leaseRent')}” isn’t an amount.`);
+      if (leaseRent === null) (fail(row, `The lease rent “${get(cells, 'leaseRent')}” isn’t an amount.`), suggest(row, [use('leaseRent', amountFix(get(cells, 'leaseRent'))), { fallback: true, label: 'Use the unit rent', set: { leaseRent: '' } }]));
       const deposit = parseAmount(get(cells, 'deposit'));
-      if (deposit === null) fail(row, `The deposit “${get(cells, 'deposit')}” isn’t an amount.`);
+      if (deposit === null) (fail(row, `The deposit “${get(cells, 'deposit')}” isn’t an amount.`), suggest(row, [use('deposit', amountFix(get(cells, 'deposit'))), { fallback: true, label: 'No deposit', set: { deposit: '' } }]));
       const rentFrequency = rentPer || (existing ? existing.rentFrequency : row.unit?.rentFrequency) || 'monthly';
       if (startDate && endDate && (!paidRaw || paidUpTo)) {
         try {

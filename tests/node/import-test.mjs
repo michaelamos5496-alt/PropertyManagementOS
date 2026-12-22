@@ -279,3 +279,24 @@ const v01 = db.units.filter((u) => u.propertyId === varP.id && u.room === 'V-01'
 t('saved: rooms and their beds belong to their variant', v01.length === 4 && v01.every((u) => u.variantId === vIds.get(vp.variants.find((v) => v.bedSpaces === 4).key)), v01.map((u) => u.variantId));
 const vp2 = planImport(varP.id, [H, row({ unit: 'V-06', category: 'Room', rent: '800' }), row({ unit: 'V-07', category: 'Room', rent: '650' })], { today });
 t('a later import uses a variant the property already has, and adds only the new kind', vp2.variants.length === 2 && vp2.variants.filter((v) => v.id).length === 1 && vp2.counts.newVariants === 1, vp2.variants);
+
+// ---- 10. Problems come with fixes FIE can make itself
+const { applyImportFix } = await import(P + '/js/services/importService.js');
+let messy = [H,
+  row({ unit: 'M-01', category: 'Romm', rent: '1200 per month', rentPer: 'Mothly', tenant: 'Kwesi Messy', phone: '24 412 3466', start: '1st of September, 2026', end: '' }),
+  row({ unit: 'M-02', category: 'Room', rent: '900', tenant: 'Ama Messy', phone: '0244123467', start: '01/09/2026', end: '31/08/2027', deposit: 'GHS 500 only', gender: 'F?' }),
+  row({ unit: 'M-03', category: 'Room', rent: '900', start: '01/09/2026', end: '31/08/2027' }),
+];
+let mp = planImport(varP.id, messy, { today });
+const fixesOf = (line) => mp.rows.find((r) => r.line === line).problemFixes.flat().map((f) => f.label);
+t('a messy row lists its problems, each with a fix', mp.rows[0].problems.length >= 5 && mp.rows[0].problemFixes.every((list) => list.length), mp.rows[0].problems);
+t('…the fixes say what they do', fixesOf(2).includes('Use “Room”') && fixesOf(2).includes('Use “Monthly”') && fixesOf(2).includes('Use “0244123466”') && fixesOf(2).includes('Use “1200”') && fixesOf(2).includes('Use “01/09/2026”'), fixesOf(2));
+t('a lease without a tenant offers to import the unit without it', fixesOf(4).includes('Import without the lease'), fixesOf(4));
+for (let round = 0; round < 3; round += 1) {
+  for (const r of mp.rows) for (const list of r.problemFixes || []) { const f = list?.find((x) => !x.fallback); if (f) messy = applyImportFix(messy, r.line, f.set); }
+  mp = planImport(varP.id, messy, { today });
+}
+t('applying the suggested fixes leaves only the row that needs a person', mp.counts.problems === 1 && mp.rows.find((r) => r.problems.length).line === 4 && mp.rows[0].problemFixes === undefined, mp.rows.map((r) => r.problems));
+t('…with the values fixed in the sheet', mp.rows[0].unit.type === 'room' && mp.rows[0].unit.rent === 1200 && mp.rows[0].lease && mp.rows[1].lease.input.deposit === 500, mp.rows[0]);
+const left = applyImportFix(messy, 3, null);
+t('a row can be left out', planImport(varP.id, left, { today }).rows.every((r) => r.line !== 3));

@@ -462,3 +462,7 @@ a.unit-tile { color: inherit; text-decoration: none; }
 /* Add a property: the offer to import it from Excel instead */
 .notice--import { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); }
 .notice--import > span { flex: 1 1 220px; }
+
+/* Import: suggested fixes under a problem */
+.import-fixes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px 19px; }
+.btn--xs { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 999px; }

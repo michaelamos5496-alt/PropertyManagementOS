@@ -8,7 +8,7 @@
 import { html, mount } from '../utils/dom.js';
 import { money, pluralize, date } from '../utils/format.js';
 import * as repo from '../services/repository.js';
-import { importTemplate, planImport, IMPORT_COLUMNS, newPropertyTemplate, readNewProperty, checkNewProperty } from '../services/importService.js';
+import { importTemplate, planImport, IMPORT_COLUMNS, newPropertyTemplate, readNewProperty, checkNewProperty, applyImportFix } from '../services/importService.js';
 import { readSpreadsheet, readWorkbook, writeXlsx } from '../utils/xlsx.js';
 import { PROPERTY_TYPES, REGIONS } from '../data/catalog.js';
 import { field, readForm, applyServerError, formErrorBanner } from './formKit.js';
@@ -158,6 +158,11 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
   }
 
   /* ---- Step 2: preview ---- */
+  // Suggested fixes: the first fix offered for each problem.
+  // "Apply all" makes only real corrections, never leaving data out (fallbacks are for the user to choose).
+  const firstFixes = () => plan.rows.flatMap((r) => (r.problemFixes || []).map((list) => list?.find((f) => !f.fallback)).map((f) => f && { line: r.line, set: f.set }).filter(Boolean));
+  const fixable = () => firstFixes().length;
+  const replan = () => { plan = planImport(target(), sheet, { choices }); showPreview(); };
   const statusOf = (r) => (r.problems.length ? ['danger', 'Fix'] : r.skip ? ['plain', 'Skipped'] : r.duplicate ? ['warning', 'Duplicate'] : ['success', 'Ready']);
   const unitCell = (r) => (r.unit ? html`<b>${r.unit.label}</b><small>${r.unit.action === 'new' ? (r.unit.bedSpaces ? `New room ${r.unit.room} · ${r.unit.bedSpaces} beds · ${r.unit.placement}` : `New · ${r.unit.placement}`) : r.unit.action === 'bed' ? `Bed in new room ${r.unit.room} (row ${r.unit.line})` : r.unit.action === 'same' ? `Same as row ${r.unit.line}` : r.unit.placement}</small>` : r.label ? html`<b>${r.label}</b>` : html`<small class="meta">—</small>`);
   const dupBox = (r) => html`
@@ -187,6 +192,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
       <div class="import-summary">
         <span class="badge badge--success">${c.ready} ready</span>
         ${c.problems ? html`<span class="badge badge--danger">${c.problems} to fix</span>` : ''}
+        ${fixable() ? html`<button class="btn btn--primary btn--xs" type="button" data-fix-all>${icon('check', 13)} Apply ${pluralize(fixable(), 'suggested fix', 'suggested fixes')}</button>` : ''}
         ${c.duplicates ? html`<span class="badge badge--warning">${pluralize(c.duplicates, 'duplicate')}</span>` : ''}
         ${c.skipped ? html`<span class="meta">${pluralize(c.skipped, 'row')} with nothing to do</span>` : ''}
         <span class="meta import-file">${fileName}</span>
@@ -222,7 +228,10 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
                 ${r.problems.length || r.notes.length || r.duplicate ? html`
                   <tr class="import-notes ${r.problems.length ? 'is-problem' : r.duplicate ? 'is-duplicate' : ''}"><td></td><td colspan="4">
                     ${r.duplicate ? dupBox(r) : ''}
-                    ${r.problems.map((p) => html`<p class="import-problem">${icon('alert', 13)} ${p}</p>`)}
+                    ${r.problems.map((p, pi) => html`
+                      <p class="import-problem">${icon('alert', 13)} ${p}</p>
+                      ${r.problemFixes?.[pi]?.length ? html`<div class="import-fixes"><span class="meta">Fix:</span>${r.problemFixes[pi].map((f, fi) => html`<button class="btn btn--secondary btn--xs" type="button" data-fix="${r.line}|${pi}|${fi}">${f.label}</button>`)}</div>` : ''}`)}
+                    ${r.problems.length ? html`<div class="import-fixes"><button class="btn btn--ghost btn--xs" type="button" data-fix-skip="${r.line}">Leave this row out</button></div>` : ''}
                     ${r.notes.map((n) => html`<p class="meta">${n}</p>`)}
                   </td></tr>` : ''}`;
             })}
@@ -369,6 +378,25 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
       showDetails({ details, found: true });
     } else if (event.target.closest('[data-fix-list]')) {
       downloadFixList(plan.rows.filter((r) => r.problems.length).map((r) => ({ line: r.line, why: r.problems.join(' ') })));
+    } else if (event.target.closest('[data-fix]')) {
+      const [line, pi, fi] = event.target.closest('[data-fix]').dataset.fix.split('|').map(Number);
+      const fix = plan.rows.find((r) => r.line === line)?.problemFixes?.[pi]?.[fi];
+      if (fix) { sheet = applyImportFix(sheet, line, fix.set); replan(); }
+    } else if (event.target.closest('[data-fix-skip]')) {
+      sheet = applyImportFix(sheet, Number(event.target.closest('[data-fix-skip]').dataset.fixSkip), null);
+      replan();
+    } else if (event.target.closest('[data-fix-all]')) {
+      // A fix can make the next one possible (a readable start date lets FIE suggest the end): a few rounds.
+      let applied = 0;
+      for (let round = 0; round < 4; round += 1) {
+        const all = firstFixes();
+        if (!all.length) break;
+        for (const f of all) sheet = applyImportFix(sheet, f.line, f.set);
+        applied += all.length;
+        plan = planImport(target(), sheet, { choices });
+      }
+      showPreview();
+      toast({ tone: 'success', title: `${pluralize(applied, 'fix', 'fixes')} applied`, text: plan.counts.problems ? `${pluralize(plan.counts.problems, 'row')} still need you.` : 'Every row is ready.' });
     } else if (event.target.closest('[data-run]')) {
       run();
     }
