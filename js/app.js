@@ -445,9 +445,13 @@ const router = createRouter(routes, {
   },
 });
 
+repo.onCompanyRenamed((id, name) => cloudAuth.companyRenamed(id, name));
+
 /* Re-render the current page when data changes (e.g. a payment is recorded). */
 repo.onDataChange((event) => {
   if (event.persistenceError && !isCloud) toast({ title: 'Not saved in this browser', text: event.persistenceError, tone: 'warning', duration: 8000 });
+  // Company details (logo, contacts) can change while signed in: keep the session's copy current.
+  if (session?.organisations) session.organisations = session.organisations.map((o) => ({ ...o, ...(repo.companyProfile(o.id) || {}) }));
   if (event.external) return showExternalChange();
   refreshChrome();
   router.reload();

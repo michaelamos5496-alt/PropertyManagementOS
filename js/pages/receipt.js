@@ -15,8 +15,9 @@ import { money, date } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { toast } from '../components/toast.js';
-import { letterhead, notFoundPage } from '../components/financeViews.js';
+import { letterhead, notFoundPage, contactLine } from '../components/financeViews.js';
 import { createPdf, loadJpeg, A4 } from '../utils/pdf.js';
+import { openWhatsApp, canShareFiles, sharePdf, greetingName } from '../utils/whatsapp.js';
 
 const ONES = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
 const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
@@ -97,7 +98,7 @@ export default async function receiptPage(ctx) {
       </footer>
     </article>`;
 
-  async function downloadPdf() {
+  async function buildPdf() {
     const pdf = createPdf();
     const L = 46;
     const R = A4.w - 46;
@@ -108,7 +109,7 @@ export default async function receiptPage(ctx) {
     let tx = L;
     if (logo) { pdf.image(logo.bytes, logo.w, logo.h, L, y - 6, 40, 40 * (logo.h / logo.w)); tx = L + 50; }
     pdf.text(tx, y + 8, org.name, { size: 13, bold: true });
-    const contact = [org.address, org.phone, org.email].filter(Boolean).join(' · ');
+    const contact = contactLine(org);
     pdf.wrap(contact, 8, 250).forEach((ln, i) => pdf.text(tx, y + 22 + i * 10, ln, { size: 8, color: mute }));
     pdf.text(R, y + 8, 'RECEIPT', { size: 16, bold: true, align: 'right' });
     pdf.text(R, y + 24, `No. ${r.receiptNumber}`, { size: 9, align: 'right', color: mute });
@@ -177,8 +178,20 @@ export default async function receiptPage(ctx) {
     pdf.text(L, 812, `${org.name}${org.website ? ` · ${org.website}` : ''}`, { size: 7.5, color: mute });
     pdf.text(R, 812, `Recorded manually by staff on ${date(r.issuedAt.slice(0, 10))} · issued with FIE`, { size: 7.5, color: mute, align: 'right' });
     if (void_) pdf.rotated(A4.w / 2, A4.h / 2, 'VOID', { size: 110, color: [240, 205, 200], angle: 28 });
-    pdf.save(`${r.receiptNumber}${void_ ? '-VOID' : ''}.pdf`);
+    return pdf;
   }
+  const pdfName = `${r.receiptNumber}${void_ ? '-VOID' : ''}.pdf`;
+  const downloadPdf = async () => (await buildPdf()).save(pdfName);
+  const failed = (e) => toast({ tone: 'danger', title: 'PDF could not be created', text: e.message });
+
+  /** The receipt in a WhatsApp message: amount, date, what it paid, receipt number, balance left. */
+  const settled = [...new Set(r.lines.map((l) => l.description))];
+  const whatsappText = [
+    `Hello ${greetingName(r.tenantName)}, thank you. ${org.name} has received ${money(r.amount)} from you on ${date(r.paidOn)}`,
+    `${r.unitLabel && r.unitLabel !== '—' ? ` for unit ${r.unitLabel}` : ''}${settled.length ? ` (${settled.slice(0, 3).join(', ')}${settled.length > 3 ? '…' : ''})` : ''}.`,
+    ` Receipt ${r.receiptNumber}.`,
+    r.leaseBalance > 0 ? ` Balance still due on your lease: ${money(r.leaseBalance)}.` : ' Your lease is fully paid up to date.',
+  ].join('');
 
   return {
     title: `Receipt ${r.receiptNumber}`,
@@ -198,17 +211,21 @@ export default async function receiptPage(ctx) {
       <div class="doc-toolbar no-print">
         <a class="btn btn--ghost btn--sm" href="#/payments/${params.id}">${icon('chevronLeft', 15)} Payment</a>
         <button class="btn btn--secondary btn--sm" type="button" data-pdf>${icon('download', 15)} Download PDF</button>
+        ${void_ ? '' : html`<button class="btn btn--secondary btn--sm" type="button" data-whatsapp title="Opens WhatsApp with the message ready; you press Send">${icon('message', 15)} WhatsApp</button>`}
+        ${void_ || !canShareFiles() ? '' : html`<button class="btn btn--secondary btn--sm" type="button" data-share>${icon('upload', 15)} Share PDF</button>`}
         <button class="btn btn--primary btn--sm" type="button" data-print>${icon('print', 15)} Print</button>
       </div>
       <div class="doc-stage print-root">${doc}</div>`,
     onAction(id) {
       if (id === 'print') window.print();
-      if (id === 'pdf') downloadPdf().catch((e) => toast({ tone: 'danger', title: 'PDF could not be created', text: e.message }));
+      if (id === 'pdf') downloadPdf().catch(failed);
     },
     mount(root) {
       const cleanup = createCleanup();
       cleanup.add(delegate(root, 'click', '[data-print]', () => window.print()));
-      cleanup.add(delegate(root, 'click', '[data-pdf]', () => downloadPdf().catch((e) => toast({ tone: 'danger', title: 'PDF could not be created', text: e.message }))));
+      cleanup.add(delegate(root, 'click', '[data-pdf]', () => downloadPdf().catch(failed)));
+      cleanup.add(delegate(root, 'click', '[data-whatsapp]', () => openWhatsApp(r.tenantPhone, whatsappText)));
+      cleanup.add(delegate(root, 'click', '[data-share]', () => buildPdf().then((pdf) => sharePdf(pdf.blob(), pdfName, whatsappText)).catch(failed)));
       return cleanup.run;
     },
   };

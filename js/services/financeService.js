@@ -758,7 +758,7 @@ export async function getReceipt(paymentId) {
   const leaseDue = sumMinor(leaseCharges, (c) => c.amountMinor + sumMinor(db.adjustments.filter((x) => x.chargeId === c.id && x.createdAt <= payment.createdAt), (x) => x.amountMinor));
   const leasePaid = sumMinor(db.allocations.filter((x) => leaseCharges.some((c) => c.id === x.chargeId) && x.createdAt <= payment.createdAt && (!x.releasedAt || x.releasedAt > payment.createdAt)), (x) => x.amountMinor);
   return clone({
-    organisation: { name: org.name, shortName: org.shortName, address: org.address || org.city, phone: org.phone || '', email: org.email || '', website: org.website || '', logo: org.logo || '', tagline: org.tagline || '' },
+    organisation: { name: org.name, shortName: org.shortName, address: org.address || org.city, phone: org.phone || '', email: org.email || '', website: org.website || '', logo: org.logo || '', tagline: org.tagline || '', registrationNumber: org.registrationNumber || '' },
     receiptNumber: payment.receiptNumber,
     paymentReference: payment.reference,
     status: payment.status,

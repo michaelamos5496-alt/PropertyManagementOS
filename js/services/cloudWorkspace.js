@@ -118,6 +118,7 @@ const ERRORS = {
   app_updated: 'FIE was updated. Reload the page to keep working.',
   registration_required: 'New companies join FIE through a registration request, approved by the FIE team.',
   company_name_taken: 'A company with this name is already on FIE. Use its full registered name.',
+  rename_ceo_only: 'Only the CEO can change the company’s name.',
   setup_by_ceo: 'Your company’s CEO hasn’t opened FIE yet. Once they have, you can sign in.',
   section_not_allowed: 'Your role can’t change this part of FIE, so the change wasn’t saved.',
   gender_not_allowed: 'Your access doesn’t include changing who hostel rooms are for, so the change wasn’t saved.',
@@ -291,6 +292,8 @@ export async function openWorkspace(companyId, owner) {
       state.version = r.version;
       state.sections = { ...r.sections };
     }
+    // The company's name lives on the server (it is how staff sign in): show that one.
+    if (data.organisations?.[0] && w.company?.name && data.organisations[0].name !== w.company.name) data.organisations[0].name = w.company.name;
     syncTeam(data, companyId, w.members || []);
     data.pendingInvites = w.invites || [];
     replaceData(data);
@@ -462,6 +465,23 @@ export async function resetDemoCompany(owner) {
  * recorded and the person can be told to sign up / sign in with that email.
  * Resolves to { status: 'added' | 'invited', emailed: boolean, reason? }.
  */
+/**
+ * Change the company's name (CEO only, checked on the server, which also
+ * refuses a name another company uses). Resolves to the name as saved.
+ */
+export const renameCompany = (companyId, name) => wrap(async () => {
+  let saved;
+  try { saved = await sb.rpc('rename_my_company', { p_company: companyId, p_name: name }); } catch (e) {
+    if (/rename_my_company|PGRST202|not find the function/i.test(`${e.code} ${e.message}`)) {
+      const err = new Error('Changing the company’s name isn’t switched on yet. Contact the FIE team.'); err.code = 'not_configured'; throw err;
+    }
+    throw e;
+  }
+  const finalName = typeof saved === 'string' && saved ? saved : name;
+  if (state.company?.id === companyId) state.company = { ...state.company, name: finalName };
+  return finalName;
+});
+
 export const inviteMember = (email, role, authority = null) => wrap(async () => {
   const sent = await sb.callServer('/api/invite', { kind: 'member', companyId: state.company.id, email, role, authority });
   if (sent) return sent;

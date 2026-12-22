@@ -13,6 +13,7 @@ import { badge } from '../components/ui.js';
 import { toast } from '../components/toast.js';
 import { confirmDialog } from '../components/modal.js';
 import { THEME_CHOICES, themeChoice, setThemeChoice } from '../utils/theme.js';
+import { openCompanyProfileForm } from '../components/companyProfileForm.js';
 
 export default async function settingsPage(ctx) {
   const { orgId, session } = ctx;
@@ -48,20 +49,23 @@ export default async function settingsPage(ctx) {
 
         <div class="stack gap-4">
           <article class="card" id="settings-org">
-            <div class="card__head"><h2 class="card__title">Organisation</h2>${badge(`${org?.plan} plan`, 'accent')}</div>
+            <div class="card__head"><h2 class="card__title">Organisation</h2>${badge(`${org?.plan} plan`, 'accent')}${org && repo.canEditCompanyProfile() ? html`<button class="btn btn--secondary btn--sm ml-auto" type="button" data-edit-company>${icon('edit', 14)} Edit details</button>` : ''}</div>
             <dl class="kv">
+              <dt>Logo</dt><dd>${org?.logo ? html`<img class="settings-logo" src="${org.logo}" alt="${org.name} logo">` : html`<span class="subtle">None yet${repo.canEditCompanyProfile() ? ': add one to show it on receipts and statements' : ''}</span>`}</dd>
               <dt>Name</dt><dd>${org?.name}</dd>
               <dt>Head office</dt><dd>${org?.address || `${org?.city}, Ghana`}</dd>
               ${org?.phone ? html`<dt>Phone</dt><dd>${org.phone}</dd>` : ''}
               ${org?.email ? html`<dt>Email</dt><dd>${org.email}</dd>` : ''}
               ${org?.website ? html`<dt>Website</dt><dd><a href="${org.website}" target="_blank" rel="noopener noreferrer">${org.website.replace(/^https?:\/\//, '')}</a></dd>` : ''}
+              ${org?.tagline ? html`<dt>Tagline</dt><dd>${org.tagline}</dd>` : ''}
+              <dt>Registration number</dt><dd>${org?.registrationNumber || html`<span class="muted">None yet</span>`}</dd>
               <dt>Currency</dt><dd>${currency().name} (${currency().code}, ${currency().symbol})</dd>
               <dt>Data</dt><dd>${data.cloud ? (data.company?.isDemo ? 'Demo company: fictional sample data' : 'Your company’s own records, kept in FIE’s secure database') : org?.client ? 'Client portfolio from its published listings; units, tenants and payments are demonstration data' : 'Demonstration data'}</dd>
               <dt>Your role</dt><dd>${org?.role}${session.user.scope ? ` · ${session.user.scope === 'assigned' ? `${session.user.propertyIds.length} ${session.user.propertyIds.length === 1 ? 'property' : 'properties'}` : 'all properties'}` : ''}${session.user.id ? html` · <a href="#/team/${session.user.id}">See what you can access</a>` : ''}</dd>
               <dt>Signed in as</dt><dd>${session.user.name} · ${session.user.email}</dd>
             </dl>
             ${repo.can('team', 'manage')
-              ? html`<div class="notice" style="margin-top:20px">${icon('shield', 16)}<span>Add team members, change their roles and choose which properties they can see in <a href="#/team">Team &amp; access</a>. Editing organisation details arrives with Supabase.</span></div>`
+              ? html`<div class="notice" style="margin-top:20px">${icon('shield', 16)}<span>Add team members, change their roles and choose which properties they can see in <a href="#/team">Team &amp; access</a>. Company details on receipts and statements are edited above.</span></div>`
               : html`<div class="notice" style="margin-top:20px">${icon('info', 16)}<span>Your role and properties are set by an owner or portfolio manager.</span></div>`}
           </article>
 
@@ -109,6 +113,7 @@ export default async function settingsPage(ctx) {
       </div>`,
     mount(root) {
       const cleanup = createCleanup();
+      cleanup.add(delegate(root, 'click', '[data-edit-company]', () => { if (org) openCompanyProfileForm({ org }); }));
       cleanup.add(delegate(root, 'change', '[data-pref]', (_e, el) => {
         store.set({ [el.dataset.pref]: el.checked });
         toast({ title: 'Preference saved', text: 'Stored in this browser.', tone: 'success', duration: 2200 });

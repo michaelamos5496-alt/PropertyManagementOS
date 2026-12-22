@@ -198,6 +198,13 @@ function rememberPerson(found, person, shared) {
 }
 const forgetPerson = () => store.set(PERSON_KEY, null);
 
+/** The CEO renamed the company: what this device remembers for sign-in follows. */
+export function companyRenamed(companyId, name) {
+  const me = savedPerson();
+  if (me?.companyId === companyId) store.set(PERSON_KEY, JSON.stringify({ ...me, company: name }));
+  if (savedCompany()) rememberCompanyName(name);
+}
+
 /** The device choice, on every PIN screen. Unticked means "keep me signed in". */
 const sharedChoice = () => html`
   <label class="signin__check signin__check--block">

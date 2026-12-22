@@ -77,7 +77,7 @@ const COLLECTION_OF = {
   property: 'properties', building: 'buildings', floor: 'floors', unit: 'units', variant: 'variants',
   document: 'documents', tenant: 'tenants', lease: 'leases', maintenance: 'maintenance', member: 'team',
 };
-const ENTITY_LABEL = { property: 'Property', building: 'Building', floor: 'Floor', unit: 'Unit', variant: 'Unit type', document: 'Document', tenant: 'Tenant', lease: 'Lease', maintenance: 'Maintenance request', member: 'Team member', role: 'Job role' };
+const ENTITY_LABEL = { property: 'Property', building: 'Building', floor: 'Floor', unit: 'Unit', variant: 'Unit type', document: 'Document', tenant: 'Tenant', lease: 'Lease', maintenance: 'Maintenance request', member: 'Team member', role: 'Job role', organisation: 'Company details' };
 const VERB = { created: 'created', updated: 'edited', archived: 'archived', restored: 'restored', added: 'added', removed: 'removed', terminated: 'ended', suspended: 'suspended', status_changed: 'status changed', access_changed: 'properties changed', reset: 'reset to FIE’s defaults', permissions_changed: 'access changed', permissions_reset: 'access set back to their job role' };
 
 function recordAudit(action, args, result) {
@@ -412,6 +412,23 @@ export const setMemberAccess = audited(null, 'member.permissions_changed', (memb
 export const resetMemberAccess = audited(null, 'member.permissions_reset', (memberId) => setMemberAccessNow(memberId, null, { reset: true }));
 /** Change what a job role can do in this company: { area: 'none' | 'view' | 'manage' }. */
 export const setRoleAccess = audited(null, 'role.updated', (roleId, access) => setRoleAccessNow(roleId, access));
+/** The company's details on its documents (Settings). Who may: team.canEditCompanyProfile, and the server's settings rule. */
+export const updateCompanyProfile = audited(null, 'organisation.updated', (orgId, input) => team.updateCompanyProfile(orgId, input, {
+  beforeApply: isCloud ? async (fields, org) => {
+    if (fields.name === org.name) return;
+    try { fields.name = await cloud.renameCompany(org.id, fields.name); } catch (e) { throw new ValidationError(e.message, 'name'); }
+    renamedCompany?.(org.id, fields.name);
+  } : null,
+}));
+export const canRenameCompany = team.canRenameCompany;
+/** Told when the company's name changes (sign-in remembers it on this device). */
+let renamedCompany = null;
+export const onCompanyRenamed = (fn) => { renamedCompany = fn; };
+/** The company's current details on documents (to refresh a session after someone edits them). */
+export function companyProfile(orgId) {
+  const o = byId(db.organisations, orgId);
+  return o ? { name: o.name, address: o.address || '', phone: o.phone || '', email: o.email || '', website: o.website || '', tagline: o.tagline || '', registrationNumber: o.registrationNumber || '', logo: o.logo || '' } : null;
+}
 /** Put a job role back to FIE's defaults. */
 export const resetRoleAccess = audited(null, 'role.reset', (roleId) => setRoleAccessNow(roleId, null, { reset: true }));
 

@@ -259,6 +259,10 @@ export function reportTable(report) {
     </div>`;
 }
 
+/** The contact line under the company's name on documents. */
+export const contactLine = (org) => [org.address, org.phone, org.email, org.registrationNumber ? `Reg. no. ${org.registrationNumber}` : '']
+  .filter(Boolean).join(' · ');
+
 /** The organisation's letterhead for printable documents. */
 export function letterhead(org, title, meta = '') {
   return html`
@@ -267,7 +271,7 @@ export function letterhead(org, title, meta = '') {
         ${org.logo ? html`<img class="doc-head__logo" src="${org.logo}" alt="" width="44" height="44">` : html`<span class="doc-head__mark" aria-hidden="true">${(org.name || '?').slice(0, 1)}</span>`}
         <div>
           <div class="doc-head__name">${org.name}</div>
-          <div class="doc-head__contact">${[org.address, org.phone, org.email].filter(Boolean).join(' · ')}</div>
+          <div class="doc-head__contact">${contactLine(org)}</div>
         </div>
       </div>
       <div class="doc-head__title">

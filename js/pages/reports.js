@@ -19,6 +19,8 @@ import {
   periodPicker, bindPeriodPicker, periodFromQuery, queryNav, selectFilter, bindFilters, reportTable, letterhead, csvValue,
 } from '../components/financeViews.js';
 import { periodText } from '../utils/periods.js';
+import { reportPdf } from '../utils/reportPdf.js';
+import { openWhatsApp, canShareFiles, sharePdf, greetingName } from '../utils/whatsapp.js';
 
 const FIN_REPORTS = [
   { id: 'collection', label: 'Collection', text: 'Rent due against cash received, period by period.' },
@@ -181,6 +183,10 @@ export default async function reportsPage(ctx) {
           ? selectFilter('tenant', 'Tenant', [['', 'Choose a tenant…'], ...filters.tenants.map((t) => [t.id, t.name])], tenantId)
           : selectFilter('property', 'Property', [['', 'All properties'], ...filters.properties.map((p) => [p.id, p.name])], propertyId)}
         <button class="btn btn--secondary btn--sm" type="button" data-fin-csv ${report ? '' : 'disabled'}>${icon('download', 15)} CSV</button>
+        <button class="btn btn--secondary btn--sm" type="button" data-fin-pdf ${report ? '' : 'disabled'}>${icon('download', 15)} PDF</button>
+        ${kind === 'tenant_statement' && report ? html`
+          <button class="btn btn--secondary btn--sm" type="button" data-fin-whatsapp>${icon('message', 15)} WhatsApp</button>
+          ${canShareFiles() ? html`<button class="btn btn--secondary btn--sm" type="button" data-fin-share>${icon('upload', 15)} Share PDF</button>` : ''}` : ''}
         <button class="btn btn--primary btn--sm" type="button" data-fin-print ${report ? '' : 'disabled'}>${icon('print', 15)} Print</button>
       </div>
       <p class="meta">${def.text}</p>
@@ -196,6 +202,25 @@ export default async function reportsPage(ctx) {
           <footer class="doc-foot"><span>${org?.name} · ${currency().code}</span><span>Generated ${new Date().toLocaleString('en-GB')} · FIE</span></footer>
         </article>
       </div>` : kind === 'tenant_statement' && !reportError ? html`<div class="card"><p class="meta">Choose a tenant to see their statement.</p></div>` : ''}`;
+
+  const slugOf = (s) => String(s || 'fie').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const pdfName = () => `${slugOf(org?.shortName)}-${report.tenant ? `statement-${slugOf(report.tenant.name)}` : kind}-${period.from}-to-${period.to}.pdf`;
+  const makePdf = () => reportPdf({ org, title: report.title.split(' · ')[0], meta: meta.split('\n'), report, footer: currency().code });
+  const downloadPdf = async () => {
+    const blob = await makePdf();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url; link.download = pdfName();
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  };
+  /** The statement's message for WhatsApp: who it is from, the period and the balance. */
+  const statementText = () => {
+    const balance = Number(report.totals?.balance) || 0;
+    const owed = balance > 0 ? `Balance due: ${money(balance)}.` : balance < 0 ? `You have ${money(-balance)} in credit.` : 'Your account is fully paid. Thank you.';
+    return `Hello ${greetingName(report.tenant.name)}, this is ${org?.name}. Here is your rent statement for ${periodText(period)}. ${owed}`;
+  };
+  const failed = (e) => toast({ tone: 'danger', title: 'PDF could not be created', text: e.message });
 
   const exportFin = () => {
     const slug = (org?.shortName || 'fie').toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -257,6 +282,9 @@ export default async function reportsPage(ctx) {
       cleanup.add(delegate(root, 'click', '[data-kind]', (_e, el) => nav.go({ kind: el.dataset.kind === 'collection' ? null : el.dataset.kind })));
       cleanup.add(delegate(root, 'click', '[data-fin-csv]', () => { if (report) { exportFin(); toast({ title: `${report.title} exported`, text: `${report.rows.length} rows`, tone: 'success' }); } }));
       cleanup.add(delegate(root, 'click', '[data-fin-print]', () => window.print()));
+      cleanup.add(delegate(root, 'click', '[data-fin-pdf]', () => { if (report) downloadPdf().catch(failed); }));
+      cleanup.add(delegate(root, 'click', '[data-fin-whatsapp]', () => { if (report?.tenant) openWhatsApp(report.tenant.phone, statementText()); }));
+      cleanup.add(delegate(root, 'click', '[data-fin-share]', () => { if (report?.tenant) makePdf().then((blob) => sharePdf(blob, pdfName(), statementText())).catch(failed); }));
       cleanup.add(delegate(root, 'click', '[data-report]', async (_e, el) => {
         const report = AVAILABLE.find((r) => r.id === el.dataset.report);
         el.disabled = true;

@@ -21,6 +21,7 @@ import { openActionMenu } from '../components/actionMenu.js';
 import { openTenantForm, openLeaseForm } from '../components/tenancyForms.js';
 import { PAYMENT_STATUS, DEPOSIT_STATUS, statusOf } from '../components/financeViews.js';
 import { openApplyCreditForm, openFollowUpForm } from '../components/financeForms.js';
+import { openWhatsApp, greetingName } from '../utils/whatsapp.js';
 
 const notFound = () => ({
   title: 'Tenant not found',
@@ -175,6 +176,13 @@ export default async function tenantDetailPage(ctx) {
       cleanup.add(delegate(root, 'click', '[data-tab]', (_e, el) => { ctx.setQuery({ tab: el.dataset.tab === 'profile' ? null : el.dataset.tab }); ctx.reload(); }));
       cleanup.add(delegate(root, 'click', '[data-apply-credit]', () => openApplyCreditForm({ tenantId: t.id, tenantName: t.name, credit: fin.totals.credit })));
       cleanup.add(delegate(root, 'click', '[data-follow-up]', () => openFollowUpForm({ orgId, tenantId: t.id, tenantName: t.name })));
+      cleanup.add(delegate(root, 'click', '[data-whatsapp-balance]', () => {
+        if (!fin) return;
+        const company = ctx.session?.organisations?.find((o) => o.id === orgId)?.name || 'your landlord';
+        const T = fin.totals;
+        const overdue = T.overdue > 0 ? (T.overdue < T.outstanding ? `, of which ${money(T.overdue)} is overdue` : ', and it is overdue') : '';
+        openWhatsApp(t.phone, `Hello ${greetingName(t.name, t.type === 'company')}, this is ${company}. Your rent balance is ${money(T.outstanding)}${overdue}. Please pay as soon as you can, and send us the payment reference. Thank you.`);
+      }));
       bindLeaseActions(root, cleanup, (id) => t.leases.find((l) => l.id === id));
       return cleanup.run;
     },
@@ -204,6 +212,7 @@ function financialTab(t, fin, editable) {
       ${editable ? html`<button class="btn btn--primary btn--sm" type="button" data-record="">${icon('wallet', 14)} Record payment</button>` : ''}
       ${fin.canApplyCredit ? html`<button class="btn btn--secondary btn--sm" type="button" data-apply-credit>${icon('coins', 14)} Apply ${money(T.credit)} credit</button>` : ''}
       <button class="btn btn--secondary btn--sm" type="button" data-follow-up>${icon('phone', 14)} Add follow-up</button>
+      ${T.outstanding > 0 && t.phone ? html`<button class="btn btn--secondary btn--sm" type="button" data-whatsapp-balance title="Opens WhatsApp with the message ready; you press Send">${icon('message', 14)} WhatsApp balance</button>` : ''}
       <a class="btn btn--ghost btn--sm" href="#/reports?kind=tenant_statement&tenant=${t.id}">${icon('file', 14)} Statement</a>
     </div>
 

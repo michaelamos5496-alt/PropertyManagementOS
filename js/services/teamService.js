@@ -15,6 +15,7 @@ import { db, byId, latency, clone, newId, commit, saveQuietly } from './demoData
 import { ValidationError } from './errors.js';
 import { ROLES, MODULES, LEVELS, LEVEL_LABELS, TEAM_GROUPS, AUTHORITIES, authorityOf, grantable, roleAccess, roleCustomised } from '../data/team.js';
 import { actor, actorName, accessOf, assertCan, can } from './access.js';
+import { isCloud } from './environment.js';
 
 const fail = (message, field) => { throw new ValidationError(message, field); };
 const text = (v, max = 120) => (v == null ? '' : String(v).trim()).slice(0, max);
@@ -256,6 +257,55 @@ export function noteSignIn(id) {
   if (!m) return;
   m.lastSignInAt = new Date().toISOString();
   saveQuietly();
+}
+
+/* ---------------------------------------------------------------------- */
+/* Company details on documents (letterhead, receipts, statements)         */
+/* ---------------------------------------------------------------------- */
+
+const LOGO_MAX_CHARS = 200_000; // about 150 KB of image
+const PROFILE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** Who may change the company's details: Administrators and above (the server checks the same). */
+export const canEditCompanyProfile = () => !isCloud || (AUTHORITIES[authorityOf(actor())]?.rank ?? 0) >= 3;
+/** Only a CEO can change the company's name: it is what everyone types to sign in. */
+export const canRenameCompany = () => !isCloud || authorityOf(actor()) === 'ceo';
+
+/**
+ * The company's details on its documents: address, phone, email, website,
+ * a short tagline and the logo (a small image as a data URL, '' for none).
+ * The company's name stays as it was registered.
+ */
+export async function updateCompanyProfile(orgId, input = {}, { beforeApply } = {}) {
+  await latency(120);
+  if (!canEditCompanyProfile()) fail('Only an Administrator, Leadership or the CEO can change the company’s details.');
+  const org = byId(db.organisations, orgId);
+  if (!org) fail('Company not found.');
+  const text = (v, max) => String(v ?? '').trim().slice(0, max);
+  const address = text(input.address, 160);
+  const phone = text(input.phone, 30);
+  if (phone && !/^[+\d][\d\s\-()]{6,29}$/.test(phone)) fail('Enter a phone number like 030 222 3344 or +233 30 222 3344.', 'phone');
+  const email = text(input.email, 120).toLowerCase();
+  if (email && !PROFILE_EMAIL.test(email)) fail('Enter a valid email address.', 'email');
+  let website = text(input.website, 120);
+  if (website && !/^https?:\/\//i.test(website)) website = `https://${website}`;
+  if (website && !/^https?:\/\/[^\s/]+\.[^\s]{2,}$/i.test(website)) fail('Enter a website like www.example.com.', 'website');
+  const tagline = text(input.tagline, 80);
+  const registrationNumber = text(input.registrationNumber, 40).toUpperCase();
+  if (registrationNumber && !/^[A-Z0-9][A-Z0-9\s\-/.]{1,39}$/.test(registrationNumber)) fail('Use letters and numbers only, like CS123456789.', 'registrationNumber');
+  const name = input.name == null ? org.name : String(input.name).replace(/\s+/g, ' ').trim();
+  if (name.length < 2 || name.length > 120) fail('Use 2 to 120 characters for the company name.', 'name');
+  if (name !== org.name && !canRenameCompany()) fail('Only the CEO can change the company’s name.', 'name');
+  const logo = String(input.logo ?? org.logo ?? '');
+  if (logo && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo)) fail('Choose a PNG or JPEG picture for the logo.', 'logo');
+  if (logo.length > LOGO_MAX_CHARS) fail('That logo is too large. Choose a smaller picture.', 'logo');
+  const fields = { name, address, phone, email, website, tagline, registrationNumber, logo };
+  const changed = Object.keys(fields).filter((k) => (org[k] || '') !== fields[k]);
+  // The server has the last word on the name (it must be unique): ask it first.
+  if (beforeApply) await beforeApply({ ...fields, changed }, clone(org));
+  Object.assign(org, fields);
+  if (changed.length) commit({ type: 'organisation:updated', id: orgId });
+  return clone({ ...org, changed });
 }
 
 export { LEVELS };
