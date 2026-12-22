@@ -250,6 +250,16 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-plan__list li { display: flex; gap: 12px; align-items: flex-start; font-size: 17px; }
 .home-plan__list svg { flex: none; margin-top: 1px; color: var(--link); }
 .home-plan__cta { margin-top: 56px; }
+.home-plan__monthly { max-width: 620px; margin: 48px auto 0 !important; color: var(--muted); font-size: 17px; }
+.home-plan__monthly b { color: var(--ink); font-weight: 600; }
+
+/* Setup options */
+.home-setup { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.home-setup__card { padding: 32px 28px 36px; border-radius: 24px; background: var(--grey); }
+.home-setup__tag { display: inline-block; margin-bottom: 22px; padding: 5px 12px; border-radius: 999px; background: color-mix(in srgb, #2E9E68 14%, transparent); color: var(--link); font-size: 13px; font-weight: 600; letter-spacing: 0.01em; }
+.home-setup__tag.is-paid { background: color-mix(in srgb, #CF9927 18%, transparent); color: color-mix(in srgb, #CF9927 70%, var(--ink)); }
+.home-setup__card h3 { margin-bottom: 10px; font-size: 21px; font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; }
+.home-setup__card p { color: var(--muted); font-size: 16px; line-height: 1.5; }
 
 /* FAQ */
 .home-faq-wrap { max-width: 820px; }
@@ -290,7 +300,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home--motion :is(.home-hero__eyebrow, .home-line, .home-hero__lede, .home-hero__cta, .home-hero__demo, .home-device,
   .tile, .tile-room, .tile-floor__n, .tile-receipt, .tile-phone, .tile-bedroom, .tile-age, .tile-bed, .tile-role,
   .home-head > *, .home-feature, .home-step, .home-faq__item, .home-plan__name, .home-plan__price, .home-plan__alt,
-  .home-plan__for, .home-plan__list li, .home-plan__cta, .home-final__title, .home-final__sub, .home-final__cta) { opacity: 0; }
+  .home-plan__for, .home-plan__list li, .home-plan__monthly, .home-plan__cta, .home-setup__card, .home-final__title, .home-final__sub, .home-final__cta) { opacity: 0; }
 .home--motion .tile-age__bar i { transform: scaleX(0); }
 .home--motion .tile-phone__ring .is-value { stroke-dasharray: 0 100; }
 .home-line { display: block; }
@@ -327,7 +337,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
   .tile-age { grid-template-columns: 92px 1fr 84px; gap: 10px; font-size: 13px; }
   .home-band { padding: 90px 0; }
   .home-head { margin-bottom: 48px; }
-  .home-features, .home-steps, .home-plan__list { grid-template-columns: minmax(0, 1fr); }
+  .home-features, .home-steps, .home-plan__list, .home-setup { grid-template-columns: minmax(0, 1fr); }
   .home-features { gap: 40px; }
   .home-final { padding: 110px 0; }
   .home-device__lid { border-radius: 14px 14px 4px 4px; }

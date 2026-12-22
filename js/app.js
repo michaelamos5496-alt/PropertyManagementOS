@@ -610,7 +610,7 @@ async function bootCloud() {
     // splash, so the empty app never shows in between.
     const signedIn = () => (atConsole ? cloudAuth.signIn({ notice, console: true }) : cloudAuth.start({ notice }));
     if (homeChoice === 'request') {
-      const requested = cloudAuth.register();
+      const requested = cloudAuth.register({ demo: true });
       await hideSplash();
       await requested;
       user = await signedIn();

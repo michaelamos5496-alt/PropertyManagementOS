@@ -494,14 +494,19 @@ export function join({ companyId, ref, code }) {
 /* Registration request                                                    */
 /* ---------------------------------------------------------------------- */
 
-/** Ask for a company workspace. Resolves when the person goes back to sign-in. */
-export function register() {
+/**
+ * Ask for a company workspace. Resolves when the person goes back to sign-in.
+ * demo: they came from the website's "Request a demo" (same request, worded for it).
+ */
+export function register({ demo = false } = {}) {
   return new Promise((resolve) => {
     const r = shell(html`
       <form class="signin__card signin__card--wide" novalidate>
         ${brandSmall()}
-        <h2 class="signin__title">Request access</h2>
-        <p class="signin__lede">Tell us about your company. The FIE team reviews every request; once it’s approved, you’ll get an email to set your password and open your company’s workspace.</p>
+        <h2 class="signin__title">${demo ? 'Request a demo' : 'Request access'}</h2>
+        <p class="signin__lede">${demo
+          ? 'Tell us about your company. The FIE team will get in touch to show you FIE and help you set it up. When your request is approved, you’ll get an email to set your password and open your company’s workspace.'
+          : 'Tell us about your company. The FIE team reviews every request; once it’s approved, you’ll get an email to set your password and open your company’s workspace.'}</p>
         <label class="signin__field">
           <span>Company name</span>
           <input class="input" name="companyName" autocomplete="organization" maxlength="120" placeholder="e.g. Kwahu Lettings Ltd" required>

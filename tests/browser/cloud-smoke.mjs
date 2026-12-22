@@ -424,14 +424,14 @@ await send('Page.navigate', { url: BASE });
 await step('the FIE website at the main address', async () => {
   await until(`document.querySelector('.home.is-in')`, 'website');
   check('the main address opens on the FIE website, not the splash (a plain cover underneath), sign-in or the app', await ev(`(() => { const sp = document.getElementById('splash'); return !sp || getComputedStyle(sp.querySelector('.splash__inner')).display === 'none'; })() && !document.querySelector('#view h1') && !document.querySelector('.signin')`));
-  check('signed out, it offers Log in and Get started', /Log in/.test(await text('.home-nav')) && /Get started/.test(await text('.home-nav')));
-  const sections = await ev(`['#home-benefits', '#home-how', '#home-features', '#home-pricing', '#home-faq'].every((s) => document.querySelector(s))`);
-  check('it has benefits, how it works, features, pricing and FAQ sections', sections);
+  check('signed out, it offers Log in and Request a demo', /Log in/.test(await text('.home-nav')) && /Request a demo/.test(await text('.home-nav')));
+  const sections = await ev(`['#home-benefits', '#home-how', '#home-setup', '#home-features', '#home-pricing', '#home-faq'].every((s) => document.querySelector(s))`);
+  check('it has benefits, how it works, setup, features, pricing and FAQ sections', sections);
+  check('setup offers do it yourself and guided (free) and done for you (paid)', await (async () => { const t = await text('#home-setup'); return await ev(`document.querySelectorAll('.home-setup__card').length === 3`) && /Do it yourself/.test(t) && /Guided setup/.test(t) && /Done for you/.test(t) && /Paid service/.test(t); })());
   check('how it works has four numbered steps', await ev(`document.querySelectorAll('.home-step').length === 4`));
   const imgs = await ev(`Promise.all([...document.querySelectorAll('.home img')].map((i) => fetch(i.src).then((r) => r.ok && /image/.test(r.headers.get('content-type')), () => false)))`);
   check('its picture loads, of the fictional demo company only', imgs.length === 1 && imgs.every(Boolean) && !/G29/.test(await text('.home')), JSON.stringify(imgs));
-  // The price is hidden for now: the plan shows what is included, with no amount.
-  check('the plan shows what is included and no price', await (async () => { const t = await text('#home-pricing'); return /Everything included/.test(t) && /3-year licence/.test(t) && !/GH₵|\$\d|15,000|1,500/.test(t) && await ev(`document.querySelectorAll('.home-plan').length === 1`); })());
+  check('the plan shows the 3-year licence price and a monthly option', await (async () => { const t = await text('#home-pricing'); return /GH₵ 15,000/.test(t) && /3-year licence/.test(t) && /pay monthly/i.test(t) && await ev(`document.querySelectorAll('.home-plan').length === 1`); })());
   check('the FAQ says plainly that FIE does not collect rent online', /does not take payments/.test(await ev(`document.querySelector('#home-faq').textContent`)));
   await click('.home-faq__item summary');
   check('FAQ answers open', await ev(`document.querySelector('.home-faq__item').open`));
@@ -439,7 +439,7 @@ await step('the FIE website at the main address', async () => {
   await shot('00-website-desktop');
   await click('#home-pricing [data-choose=request]');
   await until(`document.querySelector('.signin [name=companyName]')`, 'request form from the website');
-  check('“Get started” opens the request form', await ev(`!document.querySelector('.home:not(.is-leaving)')`));
+  check('“Request a demo” opens the request form, worded for a demo', await ev(`!document.querySelector('.home:not(.is-leaving)')`) && /Request a demo/.test(await text('.signin__title')));
   await click('[data-back]');
   await until(`document.querySelector('.signin form [name=company]')`, 'sign-in after the request form');
   check('going back from the request form lands on sign-in', true);
@@ -832,7 +832,7 @@ await step('signed in, the main address still shows the website', async () => {
   await ev(`window.__stale = true`);
   await send('Page.navigate', { url: BASE });
   await until(`!window.__stale && document.querySelector('.home.is-in')`, 'website when signed in', 15000);
-  check('signed in, the website offers “Open dashboard” instead of Log in', /Open dashboard/.test(await text('.home-nav')) && !/Get started/.test(await text('.home-nav')));
+  check('signed in, the website offers “Open dashboard” instead of Log in', /Open dashboard/.test(await text('.home-nav')) && !/Request a demo/.test(await text('.home-nav')));
   await click('.home-nav [data-choose=signin]');
   await until(`window.__fieBooted && document.querySelector('#view h1') && !document.querySelector('.home')`, 'dashboard from the website', 20000);
   check('“Open dashboard” opens the company’s dashboard', true);

@@ -2,8 +2,8 @@
  * The FIE website: the page at the main address, for everyone (js/home-gate.js
  * decides before the first paint; links into the app, sign-in, reset and
  * setup links and /admin skip it). A product site: what FIE does, how it
- * works, features, prices, questions. "Log in" / "Open dashboard" and
- * "Get started" resolve with 'signin' or 'request'; app.js then shows the
+ * works, setup, prices, questions. "Log in" / "Open dashboard" and
+ * "Request a demo" resolve with 'signin' or 'request'; app.js then shows the
  * splash and opens the app, sign-in or the request form.
  *
  * The laptop picture (assets/images/home/) and the drawn pictures in the
@@ -22,15 +22,23 @@ import { currentTheme, toggleTheme } from '../utils/theme.js';
 
 /* ---- To be supplied ------------------------------------------------- */
 
-/** The price list: one plan, everything included. (More plans would show side by side as tiers.) */
+/** The price list: one plan, everything included. Leave price '' to hide the amount. */
 const PLANS = [
   {
-    name: 'FIE Licence', for: 'Everything FIE does, for landlords and property companies of any size',
-    // Price hidden for now (was GH₵ 15,000.00 · $1,500.00, one payment · 3-year licence).
-    // Put it back in price / alt / per to show it again.
-    price: '', alt: '', per: '', featured: true,
-    features: ['3-year licence', 'Unlimited users', 'Rent tracking and reports', 'Receipt generation', 'Technical support', 'Data storage', 'Backend maintenance', 'Cloud synchronisation', 'Online or in-person assisted setup'],
+    name: 'FIE Licence', for: 'Everything FIE does, for landlords and property companies',
+    price: 'GH₵ 15,000', alt: '', per: 'One payment · 3-year licence', featured: true,
+    features: ['Unlimited staff accounts', 'Price fixed for the 3 years', 'Rent tracking and reports', 'Receipt generation', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup'],
   },
+];
+
+/** The monthly option under the licence. Leave price '' and it asks people to get in touch. */
+const MONTHLY = { price: '', per: 'a month', for: 'smaller portfolios' };
+
+/** How a company gets set up: [title, tag, text, paid] */
+const SETUP = [
+  ['Do it yourself', 'Free', 'Add your buildings floor by floor, copy a floor upwards, then add tenants and leases. A checklist shows you the next step.', false],
+  ['Guided setup', 'Free', 'The FIE team walks you through your first building, your tenants and your team, online or in person.', false],
+  ['Done for you', 'Paid service', 'Send us your properties, tenants and leases in any form: a spreadsheet, a notebook or photos. We enter everything and train your staff. Priced by the size of your portfolio.', true],
 ];
 
 /** Leave a value '' and it is not shown. */
@@ -40,7 +48,7 @@ const CONTACT = { company: '', email: '', phone: '', whatsapp: '', location: '' 
 
 
 const STEPS = [
-  ['Request access', 'Tell us your company’s name and how many properties you manage. The FIE team reviews every request.'],
+  ['Request a demo', 'Tell us about your company. The FIE team gets in touch, shows you FIE and sets up your workspace.'],
   ['Set up your buildings', 'Add each building floor by floor. Same rooms on every floor? Set one and copy it up.'],
   ['Add tenants and leases', 'Register tenants and their leases. FIE schedules every rent date for the whole lease.'],
   ['Record rent, FIE does the rest', 'Payments, receipts, balances, arrears and reports stay up to date on their own.'],
@@ -65,7 +73,8 @@ const FAQ = [
   ['Which currency does FIE use?', 'Each company chooses its own currency when its workspace is set up, and all of its rent, payments and reports use it.'],
   ['Can I let a room by the bed?', 'Yes. A room can be split into beds, and each bed is let on its own lease to its own tenant, with its own rent.'],
   ['Is my company’s data private?', 'Yes. Each company has its own workspace that other companies cannot see, and within it people see only what their role allows. Every change is recorded with who made it and when.'],
-  ['How do I get started?', 'Request access with your company’s details. Once the FIE team approves it, you get an email to set your password and open your company’s workspace.'],
+  ['How do I get started?', 'Request a demo with your company’s details. The FIE team gets in touch to show you FIE; once your request is approved, you get an email to set your password and open your company’s workspace.'],
+  ['Who sets everything up?', 'You choose: set it up yourself or with free guidance from the FIE team, or have the team enter all your properties, tenants and leases for you as a paid service.'],
 ];
 
 // The laptop shows the dashboard in the website's current theme.
@@ -162,7 +171,7 @@ const contactRows = () => [
 
 const shotSrc = () => (currentTheme() === 'dark' ? SHOT.dark : SHOT.light);
 
-const NAV = [['benefits', 'Overview'], ['features', 'Features'], ['how', 'How it works'], ['pricing', PLANS.some((p) => p.price) ? 'Pricing' : 'What’s included'], ['faq', 'FAQ']];
+const NAV = [['benefits', 'Overview'], ['features', 'Features'], ['how', 'How it works'], ['setup', 'Setup'], ['pricing', PLANS.some((p) => p.price) ? 'Pricing' : 'What’s included'], ['faq', 'FAQ']];
 
 let root = null;
 
@@ -180,7 +189,7 @@ export function showHome({ signedIn = false } = {}) {
     const demo = (tone = '') => html`<a class="pill pill--outline ${tone}" href="/?demo" data-demo>Try the demo</a>`;
     const cta = (tone = '') => signedIn
       ? html`<button class="pill pill--primary ${tone}" type="button" data-choose="signin">Open dashboard</button>${demo(tone)}`
-      : html`<button class="pill pill--primary ${tone}" type="button" data-choose="request">Get started</button>${demo(tone)}`;
+      : html`<button class="pill pill--primary ${tone}" type="button" data-choose="request">Request a demo</button>${demo(tone)}`;
     mount(root, html`
       <header class="home-nav">
         <div class="home-nav__inner">
@@ -192,7 +201,7 @@ export function showHome({ signedIn = false } = {}) {
             <button class="home-nav__icon" type="button" data-theme-toggle aria-label="Switch between light and dark">${themeIcon()}</button>
             <a class="home-nav__link home-nav__demo" href="/?demo" data-demo>Live demo</a>
             <button class="home-nav__link" type="button" data-choose="signin">${enter}</button>
-            ${signedIn ? '' : html`<button class="pill pill--primary pill--sm home-nav__cta" type="button" data-choose="request">Get started</button>`}
+            ${signedIn ? '' : html`<button class="pill pill--primary pill--sm home-nav__cta" type="button" data-choose="request">Request a demo</button>`}
           </div>
         </div>
       </header>
@@ -204,7 +213,7 @@ export function showHome({ signedIn = false } = {}) {
             <h1 class="home-hero__title"><span class="home-line">Every property.</span> <span class="home-line">Every tenant.</span> <span class="home-line"><span class="home-gradient">One calm place.</span></span></h1>
             <p class="home-hero__lede">Buildings, leases, rent, receipts, arrears and repairs, kept up to date for your whole team.</p>
             <div class="home-hero__cta">${cta('pill--lg')}</div>
-            <p class="home-hero__demo">Or <button type="button" data-choose="signin">${signedIn ? 'open your dashboard' : 'log in'}</button>. The demo needs no account and uses a made-up company.</p>
+            <p class="home-hero__demo">Or <button type="button" data-choose="signin">${signedIn ? 'open your dashboard' : 'log in'}</button>. “Try the demo” needs no account and uses a made-up company.</p>
           </div>
           <div class="home-device-stage">
           <figure class="home-device">
@@ -264,7 +273,24 @@ export function showHome({ signedIn = false } = {}) {
           </div>
         </section>
 
-        <section class="home-band" id="home-pricing" aria-labelledby="pricing-title">
+        <section class="home-band" id="home-setup" aria-labelledby="setup-title">
+          <div class="home-wrap">
+            <header class="home-head">
+              <h2 class="home-title" id="setup-title">Set up your way.</h2>
+              <p class="home-sub">Do it yourself, with us, or leave it to us.</p>
+            </header>
+            <div class="home-setup">
+              ${SETUP.map(([title, tag, text, paid]) => html`
+                <article class="home-setup__card">
+                  <span class="home-setup__tag ${paid ? 'is-paid' : ''}">${tag}</span>
+                  <h3>${title}</h3>
+                  <p>${text}</p>
+                </article>`)}
+            </div>
+          </div>
+        </section>
+
+        <section class="home-band home-band--grey" id="home-pricing" aria-labelledby="pricing-title">
           <div class="home-wrap">
             ${PLANS.map((p) => html`
               <article class="home-plan">
@@ -273,17 +299,20 @@ export function showHome({ signedIn = false } = {}) {
                   <h2 class="home-plan__price" id="pricing-title"><span class="home-gradient">${p.price}</span></h2>
                   <p class="home-plan__alt">${p.alt ? `${p.alt} · ` : ''}${p.per}</p>` : html`
                   <h2 class="home-plan__price" id="pricing-title"><span class="home-gradient">Everything included</span></h2>
-                  <p class="home-plan__alt">Request access and the FIE team will get back to you about pricing.</p>`}
+                  <p class="home-plan__alt">Request a demo and the FIE team will get back to you about pricing.</p>`}
                 <p class="home-plan__for">${p.for}.</p>
                 <ul class="home-plan__list">${p.features.map((f) => html`<li>${icon('checkCircle', 20)}<span>${f}</span></li>`)}</ul>
+                <p class="home-plan__monthly">${MONTHLY.price
+                  ? html`Prefer to pay monthly? <b>${MONTHLY.price} ${MONTHLY.per}</b> for ${MONTHLY.for}.`
+                  : html`Prefer to pay monthly? A monthly plan is available for ${MONTHLY.for}: ask the FIE team.`}</p>
                 <div class="home-plan__cta">
-                  <button class="pill pill--primary pill--lg" type="button" data-choose="request">Get started</button>
+                  <button class="pill pill--primary pill--lg" type="button" data-choose="request">Request a demo</button>
                 </div>
               </article>`)}
           </div>
         </section>
 
-        <section class="home-band home-band--grey" id="home-faq" aria-labelledby="faq-title">
+        <section class="home-band" id="home-faq" aria-labelledby="faq-title">
           <div class="home-wrap home-faq-wrap">
             <header class="home-head">
               <h2 class="home-title" id="faq-title">Questions? Answers.</h2>
@@ -301,7 +330,7 @@ export function showHome({ signedIn = false } = {}) {
         <section class="home-final">
           <div class="home-wrap">
             <h2 class="home-final__title">Run your properties<br><span class="home-gradient">from one calm place.</span></h2>
-            <p class="home-final__sub">${contacts.length ? 'Get started, or get in touch.' : 'Request access with your company’s details and the FIE team will get back to you.'}</p>
+            <p class="home-final__sub">${contacts.length ? 'Get started, or get in touch.' : 'Request a demo with your company’s details and the FIE team will get back to you.'}</p>
             ${contacts.length ? html`<ul class="home-final__contact">${contacts}</ul>` : ''}
             <div class="home-final__cta">${cta('pill--lg pill--on-dark')}</div>
           </div>
@@ -347,7 +376,7 @@ export function showHome({ signedIn = false } = {}) {
       });
     }
 
-    const sections = { benefits: '#home-benefits', how: '#home-how', features: '#home-features', pricing: '#home-pricing', faq: '#home-faq' };
+    const sections = { benefits: '#home-benefits', how: '#home-how', setup: '#home-setup', features: '#home-features', pricing: '#home-pricing', faq: '#home-faq' };
     page.addEventListener('click', (event) => {
       const scroll = event.target.closest('[data-scroll]');
       if (scroll) {
@@ -454,6 +483,8 @@ function animatePage(page, { animate, scroll, stagger }, laptop3d = Promise.reso
     rise($$('.home-step', steps), { y: 60, gap: 0.1, blur: false });
     animate($$('.home-step__num', steps), { opacity: [0, 1], y: [30, 0], scale: [0.7, 1] }, { type: 'spring', stiffness: 200, damping: 15, delay: stagger(0.1, { startDelay: 0.2 }) });
   });
+  const setup = page.querySelector('.home-setup');
+  if (setup) once(setup, () => rise($$('.home-setup__card', setup), { y: 50, gap: 0.1, blur: false }));
   const faq = page.querySelector('.home-faq');
   if (faq) once(faq, () => rise($$('.home-faq__item', faq), { y: 24, gap: 0.05, blur: false }), 0.15);
 
@@ -462,7 +493,7 @@ function animatePage(page, { animate, scroll, stagger }, laptop3d = Promise.reso
   if (plan) once(plan, () => {
     rise($$('.home-plan__name, .home-plan__price, .home-plan__alt, .home-plan__for', plan), { y: 30, gap: 0.08 });
     rise($$('.home-plan__list li', plan), { delay: 0.35, y: 16, gap: 0.04, blur: false });
-    rise($$('.home-plan__cta', plan), { delay: 0.7, y: 20, blur: false });
+    rise($$('.home-plan__monthly, .home-plan__cta', plan), { delay: 0.7, y: 20, gap: 0.08, blur: false });
     const price = plan.querySelector('.home-plan__price .home-gradient');
     const final = price?.textContent || '';
     const m = final.match(/^(\D*)([\d,]+(?:\.\d+)?)(.*)$/);
