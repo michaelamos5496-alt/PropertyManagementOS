@@ -322,6 +322,7 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
       ownerPhone: spec.ownerPhone || '',
       ownerEmail: spec.ownerEmail || '',
       managementFeePct: spec.managementFeePct ?? null,
+      gender: spec.gender || null, // hostels: girls / boys / mixed
       parkingSpaces: spec.parkingSpaces ?? null,
       imageIsStock: Boolean(spec.imageIsStock),
       source: spec.source || null,
@@ -341,7 +342,7 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
 
     /* ---- Physical hierarchy ---- */
     const propertyUnits = [];
-    const makeUnit = ({ label, type, buildingId = null, floorId = null, variantKey = null, room = null, bed = null }) => {
+    const makeUnit = ({ label, type, buildingId = null, floorId = null, variantKey = null, room = null, bed = null, gender = '' }) => {
       const unitId = `unit-${spec.code}-${label}`.toLowerCase();
       const variant = variantKey ? variantByKey.get(variantKey) : null;
       let unit;
@@ -374,6 +375,7 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
       }
       // A bed let on its own: same room as its neighbours, its own lease.
       if (room) Object.assign(unit, { room, bed });
+      unit.gender = gender; // hostels: the room's own girls / boys / mixed ('' = as the hostel)
       if (!variant && spec.rentFrequency) unit.rentFrequency = spec.rentFrequency; // e.g. a hostel: per academic year
       propertyUnits.push(unit);
       db.units.push(unit);
@@ -390,12 +392,14 @@ export function generateDemoDatabase(now = new Date(), dataset = G29_DATASET) {
         for (let i = 0; i < f.count; i += 1) {
           const variantKey = f.variants ? f.variants[i % f.variants.length] : null;
           const label = unitLabel(b, f, i);
+          // Hostels: a floor's rooms for girls or boys; its last `mixedLast` rooms follow the hostel (mixed).
+          const gender = f.gender && i < f.count - (f.mixedLast || 0) ? f.gender : '';
           // floor.beds > 1: a shared room, each bed a unit of its own (H-G01-A, H-G01-B …).
           if (f.beds > 1) {
-            for (let k = 0; k < f.beds; k += 1) makeUnit({ label: `${label}-${BED_LETTERS[k]}`, room: label, bed: BED_LETTERS[k], type: f.unitType, buildingId, floorId, variantKey });
+            for (let k = 0; k < f.beds; k += 1) makeUnit({ label: `${label}-${BED_LETTERS[k]}`, room: label, bed: BED_LETTERS[k], type: f.unitType, buildingId, floorId, variantKey, gender });
             const beds = propertyUnits.slice(-f.beds);
             beds.forEach((u) => { u.rent = beds[0].rent; }); // one price per bed in a room
-          } else makeUnit({ label, type: f.unitType, buildingId, floorId, variantKey });
+          } else makeUnit({ label, type: f.unitType, buildingId, floorId, variantKey, gender });
         }
       }
     }

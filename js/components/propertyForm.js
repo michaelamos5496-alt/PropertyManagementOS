@@ -27,7 +27,7 @@ import {
 } from './formKit.js';
 import * as repo from '../services/repository.js';
 
-const { PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, OWNERSHIP_TYPES, PROPERTY_AMENITIES, REGIONS, DOCUMENT_CATEGORIES, PHOTO_LIBRARY } = repo.catalog;
+const { PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, OWNERSHIP_TYPES, PROPERTY_AMENITIES, REGIONS, DOCUMENT_CATEGORIES, PHOTO_LIBRARY, HOSTEL_GENDERS } = repo.catalog;
 
 const LAYOUTS = [
   { id: 'building', title: 'Building with floors', text: 'Create a building, its floors and units now.', iconName: 'building' },
@@ -116,6 +116,7 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
           <div class="form-grid">
             ${field({ name: 'name', label: 'Property name', full: true, control: html`<input class="input" name="name" value="${p.name || ''}" autocomplete="off" placeholder="e.g. Dzorwulu Heights" maxlength="80" autofocus>` })}
             ${field({ name: 'type', label: 'Property type', control: html`<select class="input" name="type">${options(Object.entries(PROPERTY_TYPES).map(([k, v]) => [k, v.label]), p.type)}</select>` })}
+            ${field({ name: 'gender', label: 'Hostel for', hint: 'Rooms follow this unless set on their own. Pink: girls, blue: boys, grey: mixed.', control: html`<select class="input" name="gender">${options(Object.entries(HOSTEL_GENDERS).map(([k, v]) => [k, v.label]), p.gender || 'mixed')}</select>` })}
             ${field({ name: 'code', label: 'Short code', optional: true, hint: 'Shown on unit references. Generated from the name if left blank.', control: html`<input class="input input--caps" name="code" value="${p.code || ''}" maxlength="6" autocomplete="off" placeholder="e.g. DZH" data-caps>` })}
             ${field({ name: 'description', label: 'Description', full: true, optional: true, control: html`<textarea class="input" name="description" maxlength="600" placeholder="What makes this property distinctive? Access, tenants it suits, notes for the team.">${p.description || ''}</textarea>` })}
           </div>`)}
@@ -158,6 +159,10 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
   });
 
   const form = $('#property-form', dialog.element);
+  // "Hostel for" (girls / boys / mixed) only applies to hostels.
+  const syncGender = () => { form.querySelector('[data-field="gender"]').hidden = !PROPERTY_TYPES[form.elements.type.value]?.byBed; };
+  form.elements.type.addEventListener('change', syncGender);
+  syncGender();
   const submit = $('[data-submit]', dialog.element);
   const submitLabel = submit.textContent;
   const photo = mountImagePicker($('[data-photo]', form), {

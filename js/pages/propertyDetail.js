@@ -269,9 +269,14 @@ function detailsTab(p) {
 /* Structure                                                               */
 /* ---------------------------------------------------------------------- */
 
+/** Hostels: rooms are colour coded by who they are for (pink girls, blue boys, grey mixed). */
+const genderTag = (u) => (u?.roomGender ? html`<span class="unit-tile__gender">${repo.catalog.HOSTEL_GENDERS[u.roomGender].label}</span>` : '');
+const genderClass = (u) => (u?.roomGender ? ` unit-tile--g-${u.roomGender}` : '');
+
 function unitTile(p, u) {
   return html`
-    <a class="unit-tile unit-tile--${u.status}" href="${unitHref(p, u)}" aria-label="Unit ${u.label}, ${u.typeLabel}, ${UNIT_STATUS[u.status].label}${u.tenantName ? `, ${u.tenantName}` : ''}">
+    <a class="unit-tile unit-tile--${u.status}${genderClass(u)}" href="${unitHref(p, u)}" aria-label="Unit ${u.label}, ${u.typeLabel}, ${UNIT_STATUS[u.status].label}${u.roomGenderLabel ? `, ${u.roomGenderLabel}` : ''}${u.tenantName ? `, ${u.tenantName}` : ''}">
+      ${genderTag(u)}
       <span class="unit-tile__label">${u.label}</span>
       <span class="unit-tile__meta">${u.tenantName || UNIT_STATUS[u.status].label}</span>
       <span class="unit-tile__meta num">${money(u.rent, { whole: true })}${u.room ? ' / bed' : u.rentFrequency !== 'monthly' ? ` / ${u.rentPer}` : ''}</span>
@@ -303,7 +308,8 @@ function roomTile(p, room, beds) {
   const total = beds.reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
   const earned = beds.filter((b) => b.status === 'occupied').reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
   return html`
-    <a class="unit-tile unit-tile--room unit-tile--${status}" href="#/properties/${p.id}/rooms/${encodeURIComponent(room)}" aria-label="Room ${room}: ${beds.length} beds, ${let_} let. Open the room">
+    <a class="unit-tile unit-tile--room unit-tile--${status}${genderClass(beds[0])}" href="#/properties/${p.id}/rooms/${encodeURIComponent(room)}" aria-label="Room ${room}${beds[0].roomGenderLabel ? `, ${beds[0].roomGenderLabel}` : ''}: ${beds.length} beds, ${let_} let. Open the room">
+      ${genderTag(beds[0])}
       <span class="unit-tile__label">${room}</span>
       <span class="unit-tile__meta">${beds.length} beds · ${status === 'maintenance' ? 'under repair' : `${let_} let${vacant ? `, ${vacant} vacant` : ''}`}</span>
       <span class="unit-tile__meta num">${money(earned, { whole: true })} / ${money(total, { whole: true })}</span>
@@ -368,6 +374,10 @@ function structureTab(p, { showArchived }) {
       <div class="legend" aria-label="Unit status legend">
         ${Object.entries(UNIT_STATUS).map(([k, v]) => html`<span class="legend__item"><span class="legend__swatch" style="--swatch:var(--unit-${k})"></span>${v.label}</span>`)}
       </div>
+      ${repo.catalog.PROPERTY_TYPES[p.type]?.byBed ? html`
+        <div class="legend" aria-label="Room gender legend">
+          ${Object.values(repo.catalog.HOSTEL_GENDERS).map((g) => html`<span class="legend__item"><span class="legend__swatch legend__swatch--block" style="--swatch:${g.color}"></span>${g.label}</span>`)}
+        </div>` : ''}
       <div class="row gap-2 ml-auto" style="flex-wrap:wrap">
         ${archivedTotal || showArchived ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="toggle-archived" aria-pressed="${showArchived}">${icon('archive', 14)} ${showArchived ? 'Hide' : 'Show'} archived${archivedTotal ? html` <span class="tab__count">${archivedTotal}</span>` : ''}</button>` : ''}
         ${editable ? html`

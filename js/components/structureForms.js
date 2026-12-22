@@ -27,8 +27,15 @@ import {
 import * as repo from '../services/repository.js';
 
 const {
-  UNIT_TYPES, RENT_FREQUENCIES, FURNISHING, UNIT_AMENITIES, SETTABLE_UNIT_STATUSES, DOCUMENT_CATEGORIES, PHOTO_LIBRARY, PROPERTY_TYPES,
+  UNIT_TYPES, RENT_FREQUENCIES, FURNISHING, UNIT_AMENITIES, SETTABLE_UNIT_STATUSES, DOCUMENT_CATEGORIES, PHOTO_LIBRARY, PROPERTY_TYPES, HOSTEL_GENDERS,
 } = repo.catalog;
+
+/** Hostels: who a room is for. '' follows the hostel's own setting. */
+const genderControl = (property, value, name = 'gender') => html`
+  <select class="input" name="${name}">
+    <option value="" ${value ? '' : 'selected'}>Same as the hostel (${HOSTEL_GENDERS[property.gender]?.label || 'Mixed'})</option>
+    ${Object.entries(HOSTEL_GENDERS).map(([k, v]) => html`<option value="${k}" ${k === value ? 'selected' : ''}>${v.label}</option>`)}
+  </select>`;
 
 const STATUS_LABELS = { vacant: 'Vacant — available to let', reserved: 'Reserved — held for an applicant', maintenance: 'Under maintenance — off the market' };
 
@@ -253,6 +260,7 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
             ${field({ name: 'rent', label: `Rent (${currency().symbol})`, control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="0" inputmode="decimal">` })}
             ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), PROPERTY_TYPES[property.type]?.defaultRentFrequency || 'monthly')}</select>` })}
           </div>
+          ${PROPERTY_TYPES[property.type]?.byBed ? html`<div class="form-grid">${field({ name: 'gender', label: 'Rooms for', hint: 'Pink: girls, blue: boys, grey: mixed. Each room can be changed later.', control: genderControl(property, '') })}</div>` : ''}
           <p class="meta" data-label-preview aria-live="polite"></p>
           <p class="meta" data-floor-total aria-live="polite"></p>`, { lede: 'Optional. Units are named by continuing the pattern of this building’s units, or from the building code and level, e.g. B-201.' })}
         ${demoNotice()}
@@ -360,6 +368,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
               </select>` })}
             ${field({ name: 'label', label: 'Room / unit number', hint: 'Unique within the property, e.g. B-104 or Room 7.', control: html`<input class="input" name="label" value="${u.label || ''}" maxlength="24" autocomplete="off" placeholder="e.g. B-104" autofocus>` })}
             ${field({ name: 'type', label: 'Category', control: html`<select class="input" name="type">${options(Object.entries(UNIT_TYPES).map(([k, v]) => [k, v.label]), u.type)}</select>` })}
+            ${hostel ? field({ name: 'gender', label: 'Room for', hint: unit?.room ? `Applies to every bed in room ${unit.room}.` : 'Pink: girls, blue: boys, grey: mixed.', control: genderControl(property, u.gender || '') }) : ''}
             ${field({ name: 'buildingId', label: 'Building', hint: buildings.length ? '' : 'This property has no buildings, so the unit sits directly under it.', control: html`
               <select class="input" name="buildingId" ${buildings.length ? '' : 'disabled'}>
                 <option value="">None — directly under the property</option>

@@ -147,6 +147,7 @@ create type rent_frequency as enum ('daily', 'monthly', 'quarterly', 'biannual',
 create type furnishing as enum ('unfurnished', 'semi', 'furnished');
 create type ownership_type as enum ('company', 'landlord', 'joint');
 create type unit_status as enum ('occupied', 'vacant', 'maintenance', 'reserved');
+create type hostel_gender as enum ('female', 'male', 'mixed');  -- who a hostel or room is for (pink / blue / grey)
 
 create table properties (
   id               uuid primary key default gen_random_uuid(),
@@ -171,6 +172,7 @@ create table properties (
   owner_email      text,
   management_fee_pct numeric(5, 2) check (management_fee_pct between 0 and 50),
   parking_spaces   int check (parking_spaces >= 0),
+  gender           hostel_gender,     -- hostels only: girls, boys or mixed
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now(),
   archived_at      timestamptz,       -- null = active
@@ -244,6 +246,7 @@ create table units (
   amenities        text[] not null default '{}',
   image_paths      text[] not null default '{}',               -- Storage object paths
   description      text,
+  gender           hostel_gender,     -- hostel rooms: own setting; null follows the property
   created_at       timestamptz not null default now(),
   archived_at      timestamptz,
   archived_with    uuid,

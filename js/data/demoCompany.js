@@ -221,10 +221,11 @@ export const demoPropertySpecs = [
     occupancyTarget: 0.9,
     rentRange: { room: [2400, 3600] }, // per bed, for the academic year
     rentFrequency: 'academic',
+    gender: 'mixed',
     amenities: ['Study room', 'Wi-Fi', 'Water tank'],
     buildings: [
-      // Shared rooms, let by the bed: 4 to a room downstairs, 2 upstairs.
-      { code: 'H', name: 'Hostel Block', floors: [floor(0, 10, 'room', { beds: 4 }), floor(1, 10, 'room', { beds: 2 })] },
+      // Shared rooms, let by the bed: 4 to a room downstairs (girls), 2 upstairs (boys); the last two on each floor mixed.
+      { code: 'H', name: 'Hostel Block', floors: [floor(0, 10, 'room', { beds: 4, gender: 'female', mixedLast: 2 }), floor(1, 10, 'room', { beds: 2, gender: 'male', mixedLast: 2 })] },
     ],
   },
 ];

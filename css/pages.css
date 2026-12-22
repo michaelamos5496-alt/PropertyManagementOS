@@ -328,6 +328,21 @@ a.kpi:hover { background: rgba(255, 255, 255, 0.1); }
 /* A room let by the bed: one tile, its beds as small links. */
 .unit-tile--partial { --unit-color: #C9A227; }
 .unit-tile--room { grid-column: span 2; }
+/* Hostels: rooms tinted by who they are for (catalog HOSTEL_GENDERS). The left stripe still shows availability. */
+.unit-tile--g-female { --g: #E06C9F; }
+.unit-tile--g-male { --g: #4F86D9; }
+.unit-tile--g-mixed { --g: #9AA0A6; }
+.unit-tile[class*="unit-tile--g-"] {
+  background: color-mix(in srgb, var(--g) 16%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--g) 50%, var(--color-line));
+}
+.unit-tile[class*="unit-tile--g-"]:hover { border-color: var(--g); }
+.unit-tile__gender {
+  position: absolute; top: 7px; right: 9px;
+  font-size: 10px; font-weight: var(--weight-medium); letter-spacing: 0.04em; text-transform: uppercase;
+  color: color-mix(in srgb, var(--g) 80%, var(--color-ink));
+}
+.legend__swatch--block { border-radius: 3px; }
 .unit-tile--room .unit-tile__label { color: inherit; text-decoration: none; }
 .unit-tile--room .unit-tile__label:hover { text-decoration: underline; }
 .unit-tile__beds { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }

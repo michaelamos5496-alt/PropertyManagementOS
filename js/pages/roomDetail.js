@@ -138,6 +138,7 @@ export default async function roomDetailPage(ctx) {
         <p class="page-head__lede">${pluralize(beds.length, 'bed')}, each on its own lease · ${first.variantName || first.typeLabel}${first.sizeSqm ? ` · ${first.sizeSqm} m²` : ''}</p>
         <div class="property-head__tags">
           <span class="glass-tag"><span class="status-dot" style="--dot:${ROOM_STATUS[status].color}"></span>${ROOM_STATUS[status].label}</span>
+          ${first.roomGender ? html`<span class="glass-tag"><span class="status-dot" style="--dot:${repo.catalog.HOSTEL_GENDERS[first.roomGender].color}"></span>${first.roomGenderLabel}</span>` : ''}
           <span class="glass-tag">${let_} of ${pluralize(beds.length, 'bed')} let</span>
           ${first.rentFrequency !== 'monthly' ? html`<span class="glass-tag">${first.frequencyLabel} rent</span>` : ''}
         </div>
@@ -157,6 +158,7 @@ export default async function roomDetailPage(ctx) {
         <p class="meta">${let_ === beds.length ? 'Every bed is let: the room brings in its full rent.' : `${money(total - earned, { whole: true })} more ${per} when ${beds.length - let_ === 1 ? 'the last bed is' : `the other ${beds.length - let_} beds are`} let.`}</p>
         <div class="unit-facts">
           ${fact('door', 'Category', first.typeLabel)}
+          ${first.roomGender ? fact('users', 'Room for', `${repo.catalog.HOSTEL_GENDERS[first.roomGender].label}${first.genderOwn ? '' : ' (as the hostel)'}`) : ''}
           ${fact('users', 'Beds', html`${beds.map((b) => html`<a class="bed-chip bed-chip--${b.status}" href="${bedHref(b)}" title="Bed ${b.bed}: ${b.tenant?.name || UNIT_STATUS[b.status].label}">${b.bed}</a>`)} <span class="meta">${let_} let${vacantBeds.length ? `, ${vacantBeds.length} vacant` : ''}</span>`)}
           ${first.variantName ? fact('layers', 'Variant', html`<a href="${propertyHref}?tab=variants">${first.variantName}</a>`) : ''}
           ${fact('layers', 'Placement', html`<a href="${propertyHref}?tab=structure">${first.placement}</a>`)}

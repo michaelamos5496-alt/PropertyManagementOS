@@ -53,6 +53,16 @@ export const perPeriod = (per) => `${/^[aeiou]/i.test(per) ? 'an' : 'a'} ${per}`
 /** Occupancy states a user may set directly. "Occupied" comes from a lease. */
 export const SETTABLE_UNIT_STATUSES = ['vacant', 'reserved', 'maintenance'];
 
+/**
+ * Who a hostel, or one of its rooms, is for. Rooms are colour coded by it:
+ * pink for girls, blue for boys, grey for mixed.
+ */
+export const HOSTEL_GENDERS = {
+  female: { label: 'Girls', room: 'Girls’ room', color: '#E06C9F' },
+  male: { label: 'Boys', room: 'Boys’ room', color: '#4F86D9' },
+  mixed: { label: 'Mixed', room: 'Mixed room', color: '#9AA0A6' },
+};
+
 export const FURNISHING = {
   unfurnished: 'Unfurnished',
   semi: 'Semi-furnished',

@@ -21,7 +21,7 @@
  */
 
 import { db, byId, isLive, latency, clone, newId, commit, logActivity } from './demoDatabase.js';
-import { enrich, ofOrg, ofOrgAll } from './relations.js';
+import { enrich, ofOrg, ofOrgAll, roomGenderOf } from './relations.js';
 import {
   leaseStatus, isCurrentLease, ENDED_LEASE_STATUSES, leaseLastDay, rangesOverlap, monthlyLeaseRent, daysUntil,
 } from './metrics.js';
@@ -778,6 +778,7 @@ export async function listLettableUnits(orgId) {
           return {
             id: u.id, label: u.label, type: u.type, status: u.status, rent: u.rent, rentFrequency: u.rentFrequency,
             room: u.room || null, bed: u.bed || null,
+            ...roomGenderOf(u), // hostels: girls / boys / mixed
             tenantName: u.tenantId ? byId(db.tenants, u.tenantId)?.name : null,
             freeFrom: u.leaseId ? addDays(leaseLastDay(byId(db.leases, u.leaseId)), 1) : null,
             upcomingTenant: upcoming ? byId(db.tenants, upcoming.tenantId)?.name : null,

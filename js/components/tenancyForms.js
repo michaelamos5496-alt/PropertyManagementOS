@@ -18,7 +18,7 @@ import * as repo from '../services/repository.js';
 import { statusBadge, LEASE_STATUS } from './ui.js';
 import { stayNights } from '../services/rentSchedule.js';
 
-const { RENT_FREQUENCIES, TENANT_ID_TYPES, TERMINATION_REASONS, UNIT_TYPES } = repo.catalog;
+const { RENT_FREQUENCIES, TENANT_ID_TYPES, TERMINATION_REASONS, UNIT_TYPES, HOSTEL_GENDERS } = repo.catalog;
 
 const phoneRule = (label, { optional = true } = {}) => (v) => {
   const clean = v.replace(/[\s-]/g, '');
@@ -312,10 +312,11 @@ const roomKey = (u) => u.room || u.label;
 const bedOption = (u) => html`<option value="${u.id}" ${u.status === 'maintenance' ? 'disabled' : ''}>Bed ${u.bed} · ${unitState(u)}</option>`;
 function roomOption(key, units) {
   const [u] = units;
-  if (!u.room) return html`<option value="${key}" ${u.status === 'maintenance' ? 'disabled' : ''}>${u.label} · ${UNIT_TYPES[u.type]?.label || u.type} · ${unitState(u)}</option>`;
+  const who = u.roomGender ? ` · ${HOSTEL_GENDERS[u.roomGender].label}` : ''; // hostels: girls / boys / mixed
+  if (!u.room) return html`<option value="${key}" ${u.status === 'maintenance' ? 'disabled' : ''}>${u.label}${who} · ${UNIT_TYPES[u.type]?.label || u.type} · ${unitState(u)}</option>`;
   const free = units.filter(isFree).length;
   const shut = units.every((u) => u.status === 'maintenance');
-  return html`<option value="${key}" ${shut ? 'disabled' : ''}>Room ${key} · ${units.length} beds · ${shut ? 'under maintenance' : free ? `${free} free` : 'full'}</option>`;
+  return html`<option value="${key}" ${shut ? 'disabled' : ''}>Room ${key}${who} · ${units.length} beds · ${shut ? 'under maintenance' : free ? `${free} free` : 'full'}</option>`;
 }
 
 /**

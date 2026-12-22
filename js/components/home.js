@@ -26,7 +26,9 @@ import { currentTheme, toggleTheme } from '../utils/theme.js';
 const PLANS = [
   {
     name: 'FIE Licence', for: 'Everything FIE does, for landlords and property companies of any size',
-    price: 'GH₵ 15,000.00', alt: '$1,500.00', per: 'one payment · 3-year licence', featured: true,
+    // Price hidden for now (was GH₵ 15,000.00 · $1,500.00, one payment · 3-year licence).
+    // Put it back in price / alt / per to show it again.
+    price: '', alt: '', per: '', featured: true,
     features: ['3-year licence', 'Unlimited users', 'Rent tracking and reports', 'Receipt generation', 'Technical support', 'Data storage', 'Backend maintenance', 'Cloud synchronisation', 'Online or in-person assisted setup'],
   },
 ];
@@ -160,7 +162,7 @@ const contactRows = () => [
 
 const shotSrc = () => (currentTheme() === 'dark' ? SHOT.dark : SHOT.light);
 
-const NAV = [['benefits', 'Overview'], ['features', 'Features'], ['how', 'How it works'], ['pricing', 'Pricing'], ['faq', 'FAQ']];
+const NAV = [['benefits', 'Overview'], ['features', 'Features'], ['how', 'How it works'], ['pricing', PLANS.some((p) => p.price) ? 'Pricing' : 'What’s included'], ['faq', 'FAQ']];
 
 let root = null;
 
@@ -267,8 +269,11 @@ export function showHome({ signedIn = false } = {}) {
             ${PLANS.map((p) => html`
               <article class="home-plan">
                 <p class="home-plan__name">${p.name}</p>
-                <h2 class="home-plan__price" id="pricing-title"><span class="home-gradient">${p.price}</span></h2>
-                <p class="home-plan__alt">${p.alt ? `${p.alt} · ` : ''}${p.per}</p>
+                ${p.price ? html`
+                  <h2 class="home-plan__price" id="pricing-title"><span class="home-gradient">${p.price}</span></h2>
+                  <p class="home-plan__alt">${p.alt ? `${p.alt} · ` : ''}${p.per}</p>` : html`
+                  <h2 class="home-plan__price" id="pricing-title"><span class="home-gradient">Everything included</span></h2>
+                  <p class="home-plan__alt">Request access and the FIE team will get back to you about pricing.</p>`}
                 <p class="home-plan__for">${p.for}.</p>
                 <ul class="home-plan__list">${p.features.map((f) => html`<li>${icon('checkCircle', 20)}<span>${f}</span></li>`)}</ul>
                 <div class="home-plan__cta">

@@ -24,7 +24,7 @@ import { isCloud } from './environment.js';
 import { authorityOf } from '../data/team.js';
 import {
   PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, FURNISHING, OWNERSHIP_TYPES, REGIONS,
-  SETTABLE_UNIT_STATUSES, DEFAULT_PROPERTY_PHOTO, DOCUMENT_CATEGORIES,
+  SETTABLE_UNIT_STATUSES, DEFAULT_PROPERTY_PHOTO, DOCUMENT_CATEGORIES, HOSTEL_GENDERS,
 } from '../data/catalog.js';
 import {
   activePropertiesOf, liveBuildingsOf, liveFloorsOf, liveUnitsOf, liveVariantsOf, describeUnit, describeProperty, describeVariant, enrich, placementOf,
@@ -319,6 +319,8 @@ function propertyFields(input, orgId, existing = null) {
     managementFeePct: ownershipType === 'company' ? null : optionalNumber(input.managementFeePct, { field: 'managementFeePct', label: 'Management fee', min: 0, max: 50 }),
     manager,
     image: cleanImage(input.image, 'image') || existing?.image || DEFAULT_PROPERTY_PHOTO[input.type],
+    // Hostels: who it is for (girls, boys or mixed); its rooms follow unless set on their own.
+    gender: PROPERTY_TYPES[input.type].byBed ? (HOSTEL_GENDERS[input.gender] ? input.gender : existing?.gender || 'mixed') : null,
   };
 }
 
@@ -767,7 +769,8 @@ export async function createFloor(input) {
 
   const floor = addFloorRecord(building, fields);
   const bedSpaces = variant ? null : bedSpacesOf(input); // rooms let by the bed
-  const made = !count ? 0 : addUnitsToFloor(floor, building, variant ? { count, ...unitSpecFromVariant(variant) } : { count, unitType, rent, rentFrequency, bedSpaces });
+  const gender = HOSTEL_GENDERS[input.gender] ? input.gender : ''; // hostels: the floor's rooms for girls / boys / mixed
+  const made = !count ? 0 : addUnitsToFloor(floor, building, variant ? { count, ...unitSpecFromVariant(variant), gender } : { count, unitType, rent, rentFrequency, bedSpaces, gender });
   logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Floor added', detail: `${building.name} · ${floor.name}${made ? ` · ${made} ${made === 1 ? 'unit' : 'units'}` : ''}` });
   commit({ type: 'floor:created', id: floor.id });
   return clone({ ...floor, unitsCreated: made });
@@ -801,7 +804,7 @@ export async function copyFloor(floorId, input) {
       spec: {
         type: u.type, bedrooms: u.bedrooms, bathrooms: u.bathrooms, sizeSqm: u.sizeSqm,
         rent: pricesLocked() ? variant?.rent ?? 0 : u.rent, rentFrequency: pricesLocked() ? variant?.rentFrequency || 'monthly' : u.rentFrequency,
-        furnishing: u.furnishing, amenities: [...(u.amenities || [])], images: [...(u.images || [])], variantId: variant && isLive(variant) ? variant.id : null,
+        furnishing: u.furnishing, amenities: [...(u.amenities || [])], images: [...(u.images || [])], variantId: variant && isLive(variant) ? variant.id : null, gender: u.gender || '',
       },
     });
   }
@@ -899,6 +902,7 @@ function addUnitRecord(property, input) {
     variantId: input.variantId || null,
     room: input.room || null,
     bed: input.bed || null,
+    gender: HOSTEL_GENDERS[input.gender] ? input.gender : '',
     leaseId: null,
     createdAt: new Date().toISOString(),
     archivedAt: null,
@@ -974,7 +978,14 @@ function unitFields(property, input, existing = null) {
     amenities: [...new Set((Array.isArray(input.amenities) ? input.amenities : []).map(text).filter(Boolean))].slice(0, 20),
     images,
     description: text(input.description).slice(0, 600),
+    gender: unitGender(input, existing),
   };
+}
+
+/** A hostel room's own gender ('' = as the hostel). Left out of the input: unchanged. */
+function unitGender(input, existing = null) {
+  if (!Object.hasOwn(input, 'gender')) return existing?.gender || '';
+  return HOSTEL_GENDERS[input.gender] ? input.gender : '';
 }
 
 /**
@@ -1034,7 +1045,7 @@ export async function splitIntoBeds(unitId, input) {
     addUnitRecord(property, {
       label: labels[i], room, bed: BED_LETTERS[i], type: unit.type, bedrooms: unit.bedrooms, bathrooms: unit.bathrooms, sizeSqm: unit.sizeSqm,
       rent, rentFrequency, furnishing: unit.furnishing, amenities: [...(unit.amenities || [])], images: [...(unit.images || [])],
-      description: unit.description, variantId: unit.variantId, buildingId: unit.buildingId, floorId: unit.floorId,
+      description: unit.description, variantId: unit.variantId, buildingId: unit.buildingId, floorId: unit.floorId, gender: unit.gender,
     });
   }
   logActivity({ organisationId: property.organisationId, propertyId: property.id, unitId, type: 'unit', title: 'Room let by the bed', detail: `Room ${room} → ${beds} beds (${labels[0]} to ${labels.at(-1)})` });
@@ -1048,6 +1059,10 @@ export async function updateUnit(unitId, input) {
   const property = scopeProperty(unit.propertyId);
   const before = placementOf(unit).placement;
   Object.assign(unit, unitFields(property, input, unit), { updatedAt: new Date().toISOString() });
+  // A room is for girls, boys or mixed as a whole: its other beds follow.
+  if (unit.room) {
+    for (const bed of liveUnitsOf(property.id)) if (bed.room === unit.room && bed.id !== unit.id) bed.gender = unit.gender;
+  }
   const after = placementOf(unit).placement;
   logActivity({
     organisationId: property.organisationId, propertyId: property.id, unitId, type: 'unit',

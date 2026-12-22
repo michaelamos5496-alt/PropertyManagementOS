@@ -84,6 +84,7 @@ export default async function unitDetailPage(ctx) {
         <p class="page-head__lede">${u.room ? `Bed ${u.bed} in room ${u.room} · ` : ''}${u.variantName || u.typeLabel}${u.sizeSqm ? ` · ${u.sizeSqm} m²` : ''}</p>
         <div class="property-head__tags">
           <span class="glass-tag"><span class="status-dot" style="--dot:var(--unit-${u.status})"></span>${UNIT_STATUS[u.status].label}</span>
+          ${u.roomGender ? html`<span class="glass-tag"><span class="status-dot" style="--dot:${repo.catalog.HOSTEL_GENDERS[u.roomGender].color}"></span>${u.roomGenderLabel}</span>` : ''}
           ${u.rentFrequency !== 'monthly' ? html`<span class="glass-tag">${u.frequencyLabel} rent</span>` : ''}
           ${u.archived ? html`<span class="glass-tag">Archived</span>` : ''}
         </div>
@@ -110,6 +111,7 @@ export default async function unitDetailPage(ctx) {
         ${u.room ? html`<p class="meta">Room ${u.room}: ${u.roomRentEven ? `${u.roomBeds} beds × ${money(u.rent, { whole: true })} = ` : `${u.roomBeds} beds, `}<strong class="num">${money(u.roomRent, { whole: true })}</strong>${u.roomRentEven ? '' : ' in total'} ${repo.catalog.perPeriod(u.rentPer)}</p>` : ''}
         <div class="unit-facts">
           ${fact('door', 'Category', u.typeLabel)}
+          ${u.roomGender ? fact('users', 'Room for', `${repo.catalog.HOSTEL_GENDERS[u.roomGender].label}${u.genderOwn ? '' : ' (as the hostel)'}`) : ''}
           ${u.room ? fact('users', 'Shared room', html`Bed ${u.bed} of <a href="${roomHref}">room ${u.room}</a>, let on its own lease`) : ''}
           ${u.variantName ? fact('layers', 'Variant', html`<a href="${propertyHref}?tab=variants">${u.variantName}</a>`) : ''}
           ${fact('layers', 'Placement', html`<a href="${propertyHref}?tab=structure">${u.placement}</a>`)}

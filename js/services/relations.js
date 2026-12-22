@@ -7,7 +7,7 @@
 
 import { db, byId, isLive } from './demoDatabase.js';
 import { visible } from './access.js';
-import { PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, OWNERSHIP_TYPES, FURNISHING } from '../data/catalog.js';
+import { PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, OWNERSHIP_TYPES, FURNISHING, HOSTEL_GENDERS } from '../data/catalog.js';
 import { occupancyOf, monthlyRentOf, isCurrentLease, monthlyLeaseRent } from './metrics.js';
 import { outstandingOfCharges } from './ledger.js';
 
@@ -82,7 +82,19 @@ export function describeUnit(unit) {
     archived: Boolean(unit.archivedAt),
     tenantName: unit.tenantId ? byId(db.tenants, unit.tenantId)?.name || null : null,
     variantName: unit.variantId ? byId(db.variants, unit.variantId)?.name || null : null,
+    ...roomGenderOf(unit),
   };
+}
+
+/**
+ * Hostels: who a room is for, its own setting or else the hostel's.
+ * { roomGender: 'female'|'male'|'mixed', roomGenderLabel, genderOwn } or {} outside hostels.
+ */
+export function roomGenderOf(unit) {
+  const property = byId(db.properties, unit.propertyId);
+  if (!PROPERTY_TYPES[property?.type]?.byBed) return {};
+  const key = HOSTEL_GENDERS[unit.gender] ? unit.gender : HOSTEL_GENDERS[property.gender] ? property.gender : 'mixed';
+  return { roomGender: key, roomGenderLabel: HOSTEL_GENDERS[key].room, genderOwn: Boolean(HOSTEL_GENDERS[unit.gender]) };
 }
 
 /* ---- Variants ----------------------------------------------------------- */
