@@ -18,6 +18,7 @@ import * as repo from '../services/repository.js';
 import { statusBadge, LEASE_STATUS } from './ui.js';
 import { stayNights } from '../services/rentSchedule.js';
 import { genderFromName } from '../data/firstNames.js';
+import { depositFromPercent, leaseMonths } from '../data/catalog.js';
 
 const { RENT_FREQUENCIES, TENANT_ID_TYPES, TERMINATION_REASONS, UNIT_TYPES, HOSTEL_GENDERS } = repo.catalog;
 
@@ -377,7 +378,7 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
           <div class="form-grid form-grid--3">${termFields({ start, end: endOfTerm(start, 12) })}</div>
           <div class="notice" data-availability aria-live="polite" hidden></div>`)}
 
-        ${section('Rent & deposit', moneyFields({}), { lede: 'Filled in from the unit’s asking rent; agree the actual figures with the tenant.' })}
+        ${section('Rent & deposit', html`${moneyFields({})}<p class="meta" data-deposit-hint aria-live="polite"></p>`, { lede: 'Filled in from the unit’s asking rent; agree the actual figures with the tenant.' })}
         ${section('Notes', field({ name: 'notes', label: 'Notes', full: true, optional: true, control: html`<textarea class="input" name="notes" maxlength="1000" placeholder="Special terms, guarantor, inventory notes…"></textarea>` }))}
         ${demoNotice()}
       </form>`,
@@ -399,12 +400,29 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
     form.elements.rent.value = u.rent || '';
     form.elements.rentFrequency.value = u.rentFrequency || 'monthly';
     form.dispatchEvent(new Event('fie:rent-filled'));
-    if (!form.elements.deposit.dataset.touched) {
-      const monthly = (u.rent || 0) / (RENT_FREQUENCIES[u.rentFrequency]?.months || 1);
-      // Two months' rent; for rent per academic year, rounded to the nearest 50.
-      form.elements.deposit.value = monthly ? (u.rentFrequency === 'academic' ? Math.round((monthly * 2) / 50) * 50 : Math.round(monthly * 2)) : '';
-    }
+    fillDeposit();
   };
+  // The deposit: the property's percentage of the rent for the whole lease, if it has one;
+  // otherwise two months' rent. Stops following once the deposit is typed in.
+  const depositHint = $('[data-deposit-hint]', form);
+  const fillDeposit = () => {
+    const pct = properties.find((x) => x.id === propSel.value)?.depositPercent;
+    const rent = Number(form.elements.rent.value) || 0;
+    const freq = form.elements.rentFrequency.value || 'monthly';
+    const term = form.elements.termMonths?.value;
+    const months = /^\d+$/.test(term || '') ? Number(term) : term === 'academic' ? RENT_FREQUENCIES.academic.months : leaseMonths(form.elements.startDate?.value, form.elements.endDate?.value);
+    const byPct = depositFromPercent({ percent: pct, rent, rentFrequency: freq, months });
+    if (depositHint) depositHint.textContent = pct != null ? `This property’s deposit is ${pct}% of the lease’s rent${byPct != null ? `: ${money(byPct)}` : ''}.` : '';
+    if (form.elements.deposit.dataset.touched) return;
+    if (byPct != null) { form.elements.deposit.value = byPct; return; }
+    const monthly = rent / (RENT_FREQUENCIES[freq]?.months || 1);
+    // Two months' rent; for rent per academic year, rounded to the nearest 50.
+    form.elements.deposit.value = monthly ? (freq === 'academic' ? Math.round((monthly * 2) / 50) * 50 : Math.round(monthly * 2)) : '';
+  };
+  ['rent', 'rentFrequency', 'termMonths', 'startDate', 'endDate'].forEach((name) => {
+    form.elements[name]?.addEventListener('input', fillDeposit);
+    form.elements[name]?.addEventListener('change', fillDeposit);
+  });
   const roomSel = form.elements.room;
   const roomField = $('[data-room-field]', form);
   const unitField = $('[data-unit-field]', form);

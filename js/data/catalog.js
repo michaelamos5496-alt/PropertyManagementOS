@@ -259,3 +259,22 @@ export const FOLLOW_UP_TYPES = {
    the service accepts (one list, so both always agree). */
 export const MAINTENANCE_CATEGORIES = ['Plumbing', 'Electrical', 'HVAC', 'Structural', 'Generator', 'Water supply', 'Security', 'Grounds', 'Renovation', 'Other'];
 export const MAINTENANCE_PRIORITIES = ['low', 'medium', 'high', 'urgent'];
+
+/**
+ * A property's security deposit: `percent` of the rent for the whole lease.
+ * rent is per rentFrequency; months is the lease's length. Whole cedis.
+ * null when no percentage is set or there's no rent to go on.
+ */
+export function depositFromPercent({ percent, rent, rentFrequency = 'monthly', months }) {
+  if (percent == null || percent === '' || !(Number(rent) > 0) || !(Number(months) > 0)) return null;
+  const per = RENT_FREQUENCIES[rentFrequency]?.months || 1;
+  const total = Number(rent) * Math.max(1, Number(months) / per);
+  return Math.round((total * Number(percent)) / 100);
+}
+
+/** Whole months from the first day to the last day of a lease (rounded; at least 1). */
+export function leaseMonths(startDate, endDate) {
+  if (!startDate || !endDate) return null;
+  const days = (Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86400000 + 1;
+  return days > 0 ? Math.max(1, Math.round(days / 30.44)) : null;
+}

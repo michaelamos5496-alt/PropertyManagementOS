@@ -840,6 +840,7 @@ export async function listLettableUnits(orgId) {
     .map((p) => ({
       id: p.id,
       name: p.name,
+      depositPercent: p.depositPercent ?? null,
       units: db.units
         .filter((u) => u.propertyId === p.id && isLive(u))
         .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))

@@ -330,3 +330,10 @@ t('a misspelt ID type is fixed to the closest', ids.rows[2].problemFixes?.flat()
 // ---- 12. A new tenant needs contact and ID details
 const bare = planImport(varP.id, [H, IMPORT_COLUMNS.map(([key]) => ({ unit: 'Q-09', category: 'Room', rent: '900', tenant: 'No Details', phone: '0244123490' })[key] ?? '')], { today });
 t('a new tenant without email, address or ID is a problem, with a way round it', bare.rows[0].problems.length === 1 && /email/.test(bare.rows[0].problems[0]) && bare.rows[0].problemFixes[0].some((f) => f.label === 'Import the unit without the tenant'), bare.rows[0]);
+// ---- 13. Deposit from the property's percentage
+const { depositFromPercent, leaseMonths } = await import(P + '/js/data/catalog.js');
+t('deposit: 10% of a year at 1,000 a month is 1,200', depositFromPercent({ percent: 10, rent: 1000, rentFrequency: 'monthly', months: 12 }) === 1200 && depositFromPercent({ percent: 10, rent: 6000, rentFrequency: 'academic', months: 12 }) === 600 && depositFromPercent({ percent: null, rent: 1000, months: 12 }) === null);
+t('lease months from its dates', leaseMonths('2026-09-01', '2027-08-31') === 12 && leaseMonths('2026-09-01', '2026-11-30') === 3);
+await repo.updateProperty(varP.id, { ...(await repo.getProperty(varP.id)), depositPercent: 10 });
+const depPlan = planImport(varP.id, [H, row({ unit: 'D-01', category: 'Room', rent: '1000', rentPer: 'Monthly', tenant: 'Dee Posit', phone: '0244123495', start: '01/09/2026', end: '31/08/2027' }), row({ unit: 'D-02', category: 'Room', rent: '1000', rentPer: 'Monthly', tenant: 'Own Deposit', phone: '0244123496', start: '01/09/2026', end: '31/08/2027', deposit: '500' })], { today });
+t('an empty deposit takes the property’s percentage; one in the sheet is kept', depPlan.rows[0].lease?.input.deposit === 1200 && depPlan.rows[0].notes.some((n) => /10% of the lease/.test(n)) && depPlan.rows[1].lease?.input.deposit === 500, [depPlan.rows[0].lease, depPlan.rows[0].problems]);

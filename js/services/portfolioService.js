@@ -317,6 +317,8 @@ function propertyFields(input, orgId, existing = null) {
     ownerPhone,
     ownerEmail,
     managementFeePct: ownershipType === 'company' ? null : optionalNumber(input.managementFeePct, { field: 'managementFeePct', label: 'Management fee', min: 0, max: 50 }),
+    // Security deposit for new leases: this % of the rent for the whole lease (empty: set it per lease).
+    depositPercent: optionalNumber(input.depositPercent, { field: 'depositPercent', label: 'Deposit percentage', min: 0, max: 100 }),
     manager,
     image: cleanImage(input.image, 'image') || existing?.image || DEFAULT_PROPERTY_PHOTO[input.type],
     // Hostels: who it is for (girls, boys or mixed); its rooms follow unless set on their own.

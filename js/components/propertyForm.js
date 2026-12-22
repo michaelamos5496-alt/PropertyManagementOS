@@ -152,6 +152,7 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
             ${field({ name: 'ownerPhone', label: 'Owner phone', optional: true, control: html`<input class="input" name="ownerPhone" type="tel" value="${p.ownerPhone || ''}" autocomplete="off" placeholder="024 000 0000">` })}
             ${field({ name: 'ownerEmail', label: 'Owner email', optional: true, control: html`<input class="input" name="ownerEmail" type="email" value="${p.ownerEmail || ''}" autocomplete="off" placeholder="name@example.com">` })}
             ${field({ name: 'managementFeePct', label: 'Management fee (% of rent)', optional: true, control: html`<input class="input num" name="managementFeePct" type="number" min="0" max="50" step="0.5" value="${p.managementFeePct ?? ''}" inputmode="decimal">` })}
+            ${field({ name: 'depositPercent', label: 'Security deposit (% of the lease’s rent)', optional: true, hint: 'Fills in the deposit on new leases: e.g. 10% of a one-year lease at 1,000 a month is 1,200. You can still change it on a lease.', control: html`<input class="input num" name="depositPercent" type="number" min="0" max="100" step="0.5" value="${p.depositPercent ?? ''}" inputmode="decimal">` })}
             ${field({ name: 'manager', label: 'Property manager', control: html`<select class="input" name="manager">${options(managers.map((m) => [m, m]), p.manager)}</select>` })}
           </div>`)}
 

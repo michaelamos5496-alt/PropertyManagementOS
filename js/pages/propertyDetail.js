@@ -248,6 +248,7 @@ function detailsTab(p) {
           ['Owner', p.owner],
           ['Owner phone', p.ownerPhone ? html`<span class="num">${p.ownerPhone}</span>` : ''],
           ['Owner email', p.ownerEmail],
+          ['Security deposit', p.depositPercent != null ? `${p.depositPercent}% of the lease’s rent` : 'Set per lease'],
           p.ownershipType !== 'company' ? ['Management fee', p.managementFeePct !== null ? `${p.managementFeePct}% of rent collected` : ''] : null,
           ['Property manager', p.manager],
         ])}

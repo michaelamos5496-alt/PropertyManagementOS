@@ -18,7 +18,7 @@ import { pricesLocked, checkPropertyInput, BED_LETTERS } from './portfolioServic
 import { rentPeriods } from './rentSchedule.js';
 import { can } from './access.js';
 import { genderFromName } from '../data/firstNames.js';
-import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES, REGIONS, TENANT_ID_TYPES } from '../data/catalog.js';
+import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES, REGIONS, TENANT_ID_TYPES, depositFromPercent, leaseMonths } from '../data/catalog.js';
 import { ymd, addDays, isDay } from '../utils/dates.js';
 import { sumMinor, fromMinor } from '../utils/money.js';
 
@@ -39,7 +39,7 @@ export const IMPORT_COLUMNS = [
   ['start', 'Lease start', 'The day the lease started, like 01/09/2026. Needed for a lease.', ['start', 'start date', 'from', 'move in', 'move in date', 'lease start date']],
   ['end', 'Lease end', 'The day the lease ends.', ['end', 'end date', 'to', 'until', 'expiry', 'expiry date', 'lease end date']],
   ['leaseRent', 'Lease rent', 'The rent the tenant pays each period. Empty means the unit rent.', ['tenant rent', 'agreed rent', 'rent paid', 'lease amount']],
-  ['deposit', 'Deposit', 'Optional. The deposit agreed in the lease.', ['security deposit', 'deposit amount']],
+  ['deposit', 'Deposit', 'Optional. The deposit agreed in the lease. Empty: the property’s deposit percentage, if it has one.', ['security deposit', 'deposit amount']],
   ['paidUpTo', 'Rent paid up to', 'Optional. The last day the tenant has already paid for. FIE tracks rent from the day after; empty means from the lease start.', ['paid up to', 'paid until', 'paid to', 'rent paid until']],
   ['beds', 'Beds in room', 'Hostels, for a new room: how many beds it has (spare beds stay empty). Rows with the same room name are its beds, one tenant each.', ['beds', 'bed spaces', 'beds in room', 'no of beds', 'number of beds']],
   ['gender', 'Tenant gender', 'Optional: Female or Male. In a hostel, a room’s girls / boys / mixed follows its tenants.', ['gender', 'sex']],
@@ -766,7 +766,10 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       const rentFrequency = rentPer || (existing ? existing.rentFrequency : row.unit?.rentFrequency) || 'monthly';
       if (startDate && endDate && (!paidRaw || paidUpTo)) {
         try {
-          const terms = checkLeaseTerms({ startDate, endDate, rent, rentFrequency, deposit: deposit || 0, paidUpTo: paidUpTo || '' });
+          // No deposit in the sheet: the property's percentage of the lease's rent, if it has one.
+          const byPct = deposit === '' ? depositFromPercent({ percent: property.depositPercent, rent, rentFrequency, months: leaseMonths(startDate, endDate) }) : null;
+          if (byPct != null) row.notes.push(`Deposit: ${property.depositPercent}% of the lease’s rent (${currency} ${byPct.toLocaleString('en-GB')}).`);
+          const terms = checkLeaseTerms({ startDate, endDate, rent, rentFrequency, deposit: byPct ?? (deposit || 0), paidUpTo: paidUpTo || '' });
           if (existing?.status === 'maintenance') fail(row, `${existing.label} is under maintenance. Change its availability first.`);
           const clash = existing && conflictOn(existing.id, terms.startDate, terms.endDate);
           const unitKey = (row.unit?.label || label).toLowerCase();
