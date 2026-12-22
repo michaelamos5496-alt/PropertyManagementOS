@@ -286,6 +286,17 @@ const v01 = db.units.filter((u) => u.propertyId === varP.id && u.room === 'V-01'
 t('saved: rooms and their beds belong to their variant', v01.length === 4 && v01.every((u) => u.variantId === vIds.get(vp.variants.find((v) => v.bedSpaces === 4).key)), v01.map((u) => u.variantId));
 const vp2 = planImport(varP.id, [H, row({ unit: 'V-06', category: 'Room', rent: '800' }), row({ unit: 'V-07', category: 'Room', rent: '650' })], { today });
 t('a later import uses a variant the property already has, and adds only the new kind', vp2.variants.length === 2 && vp2.variants.filter((v) => v.id).length === 1 && vp2.counts.newVariants === 1, vp2.variants);
+// Editing a variant carries across every unit of it, let or vacant; leases keep their rent.
+const roomVar = vIds.get(vp.variants.find((v) => v.bedSpaces === 4).key);
+const vTenant = await repo.createTenant(org, withId({ name: 'Efua Variant', phone: '0244000777' }));
+const vLease = await repo.createLease(org, { tenantId: vTenant.id, unitId: v01[0].id, startDate: start, endDate: end, rent: 700, paidUpTo: start });
+const vBefore = db.variants.find((v) => v.id === roomVar);
+const vSaved = await repo.updateVariant(roomVar, { ...vBefore, rent: 1111, bathrooms: 2, furnishing: 'furnished' });
+const vAll = db.units.filter((u) => u.variantId === roomVar && !u.archivedAt);
+t('editing a variant updates all its units across the property, let ones too', vSaved.unitsUpdated === vAll.length && vAll.length >= 4 && vAll.every((u) => u.rent === 1111 && u.bathrooms === 2 && u.furnishing === 'furnished'), vAll.map((u) => [u.label, u.rent, u.bathrooms, u.furnishing]));
+t('…but a lease keeps the rent it was signed at', db.leases.find((l) => l.id === vLease.id).rent === 700, db.leases.find((l) => l.id === vLease.id).rent);
+const vOnly = await repo.updateVariant(roomVar, { ...db.variants.find((v) => v.id === roomVar), rent: 1200 }, { applyTo: 'none' });
+t('…and it can change just the variant', vOnly.unitsUpdated === 0 && vAll.every((u) => u.rent === 1111), vOnly.unitsUpdated);
 
 // ---- 10. Problems come with fixes FIE can make itself
 const { applyImportFix } = await import(P + '/js/services/importService.js');

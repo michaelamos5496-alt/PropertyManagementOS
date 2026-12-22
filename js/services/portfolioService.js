@@ -1497,20 +1497,27 @@ export async function createVariant(propertyId, input) {
  * specification and starting rent to this variant's vacant units. Let units
  * keep their lease terms.
  */
-export async function updateVariant(variantId, input, { applyTo = 'none' } = {}) {
+/**
+ * Edit a variant. By default every live unit (and every bed) of the variant
+ * across the property takes the new specification and asking rent, so a
+ * room type stays one thing. Leases are never touched: a let unit's tenant
+ * keeps paying what the lease says. applyTo 'none' changes only the variant.
+ */
+export async function updateVariant(variantId, input, { applyTo = 'all' } = {}) {
   await latency(200);
   const variant = requireLive(byId(db.variants, variantId), 'Variant');
   const property = scopeProperty(variant.propertyId);
   Object.assign(variant, variantFields(property, input, variant), { updatedAt: new Date().toISOString() });
   let updated = 0;
-  if (applyTo === 'vacant') {
-    db.units.filter((u) => u.variantId === variantId && isLive(u) && u.status === 'vacant' && !u.leaseId).forEach((u) => {
+  if (applyTo === 'all' || applyTo === 'vacant') {
+    const now = new Date().toISOString();
+    db.units.filter((u) => u.variantId === variantId && isLive(u) && (applyTo === 'all' || (u.status === 'vacant' && !u.leaseId))).forEach((u) => {
       const { variantId: _id, bedSpaces: _beds, ...spec } = unitSpecFromVariant(variant);
-      Object.assign(u, spec, pricesLocked() ? { rent: u.rent, rentFrequency: u.rentFrequency } : { rent: variant.rent ?? u.rent }, { updatedAt: new Date().toISOString() });
+      Object.assign(u, spec, pricesLocked() ? { rent: u.rent, rentFrequency: u.rentFrequency } : { rent: variant.rent ?? u.rent }, { updatedAt: now });
       updated += 1;
     });
   }
-  logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Variant updated', detail: `${variant.name}${updated ? ` · ${updated} vacant ${updated === 1 ? 'unit' : 'units'} updated` : ''}` });
+  logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Variant updated', detail: `${variant.name}${updated ? ` · ${updated} ${updated === 1 ? 'unit' : 'units'} updated` : ''}` });
   commit({ type: 'variant:updated', id: variantId });
   return clone({ ...describeVariant(variant), unitsUpdated: updated });
 }

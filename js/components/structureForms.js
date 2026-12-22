@@ -858,7 +858,8 @@ export async function openVariantForm({ property, variant = null, onSaved }) {
   const v = variant || { unitType: defaultType, rentFrequency: PROPERTY_TYPES[property.type]?.defaultRentFrequency || 'monthly', furnishing: 'unfurnished', amenities: [], images: [], ...(hostel ? { bedSpaces: 4 } : {}) };
   const amenities = [...new Set([...UNIT_AMENITIES, ...(v.amenities || [])])];
   const sym = currency().symbol;
-  const vacant = variant?.vacantUnitIds?.length || 0;
+  const inUse = variant?.units || 0;
+  const let_ = variant?.occupied || 0;
 
   const dialog = openModal({
     title: editing ? `Edit ${variant.name}` : 'Add a variant',
@@ -902,7 +903,7 @@ ${hostel ? '' : html`            ${field({ name: 'bedSpaces', label: 'Beds let s
         ${section('Photos', html`<div data-photos></div>`, { lede: 'Copied to new units of this variant.' })}
 
         ${editing
-          ? (vacant ? html`<label class="check-row"><input type="checkbox" name="applyToVacant" value="1"><span>Also update its ${vacant} vacant ${vacant === 1 ? 'unit' : 'units'} with this specification and starting rent. Let units keep their lease terms.</span></label>` : '')
+          ? (inUse ? html`<label class="check-row"><input type="checkbox" name="applyToUnits" value="1" checked><span>Update all ${inUse} ${hostel ? (inUse === 1 ? 'bed' : 'beds') : (inUse === 1 ? 'unit' : 'units')} of this variant across the property with this specification and asking rent.${let_ ? ` ${let_} let ${let_ === 1 ? 'one keeps' : 'ones keep'} the rent in ${let_ === 1 ? 'its lease' : 'their leases'} until renewal.` : ''}</span></label>` : '')
           : section('Create units now', html`
             <div class="form-grid form-grid--3">
               ${field({ name: 'count', label: hostel ? 'Number of rooms' : 'Number of units', optional: true, control: html`<input class="input num" name="count" type="number" min="0" max="200" value="0" inputmode="numeric">` })}
@@ -956,13 +957,13 @@ ${hostel ? '' : html`            ${field({ name: 'bedSpaces', label: 'Beds let s
     if (!validate()) return;
     const data = { ...readForm(form, ['amenities']), images: photos.getValue() };
     if (!editing) Object.assign(data, placementOf(form));
-    const applyTo = form.elements.applyToVacant?.checked ? 'vacant' : 'none';
+    const applyTo = form.elements.applyToUnits?.checked ? 'all' : 'none';
     save(form, submit, () => (editing ? repo.updateVariant(variant.id, data, { applyTo }) : repo.createVariant(property.id, data)), {
       dialog, onSaved,
       success: (saved) => ({
         title: editing ? `${saved.name} updated` : `${saved.name} added`,
         text: saved.unitsCreated ? `${saved.unitsCreated} vacant ${saved.unitsCreated === 1 ? 'unit' : 'units'} created.`
-          : saved.unitsUpdated ? `${saved.unitsUpdated} vacant ${saved.unitsUpdated === 1 ? 'unit' : 'units'} updated.` : property.name,
+          : saved.unitsUpdated ? `${saved.unitsUpdated} ${saved.unitsUpdated === 1 ? 'unit' : 'units'} updated across the property.` : property.name,
       }),
     });
   });
