@@ -355,6 +355,11 @@ function documentRecord(propertyId, orgId, doc) {
  * Without variants, setup may instead carry { unitsPerFloor, units, unitType, rent, rentFrequency }.
  * input.documents: [{ name, category, fileType, sizeKb }] (records only)
  */
+/** The property rules without saving anything (a spreadsheet import checks its details first). */
+export function checkPropertyInput(orgId, input = {}) {
+  return clone(propertyFields(input, orgId));
+}
+
 export async function createProperty(orgId, input) {
   await latency(260);
   if (!byId(db.organisations, orgId)) fail('Organisation not found.');

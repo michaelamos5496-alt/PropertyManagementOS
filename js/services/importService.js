@@ -14,10 +14,10 @@
 import { db, byId, isLive } from './demoDatabase.js';
 import { liveBuildingsOf, liveFloorsOf, liveUnitsOf, ofOrgAll, placementOf } from './relations.js';
 import { checkTenantInput, checkLeaseTerms, TENANCY_RULES } from './tenancyService.js';
-import { pricesLocked } from './portfolioService.js';
+import { pricesLocked, checkPropertyInput } from './portfolioService.js';
 import { rentPeriods } from './rentSchedule.js';
 import { can } from './access.js';
-import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES } from '../data/catalog.js';
+import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES, REGIONS } from '../data/catalog.js';
 import { ymd, addDays, isDay } from '../utils/dates.js';
 import { sumMinor, fromMinor } from '../utils/money.js';
 
@@ -144,6 +144,71 @@ export function importTemplate(propertyId) {
   ];
 }
 
+/* ---- A new property from a workbook ---------------------------------------- */
+
+/** The property's details on the "Property" sheet: [key, label, what to put, other labels]. */
+export const PROPERTY_SHEET_FIELDS = [
+  ['name', 'Property name', 'At least 3 characters, e.g. Abura Student Hostel.', ['property', 'name']],
+  ['type', 'Type', `One of: ${Object.values(PROPERTY_TYPES).map((t) => t.label).join(', ')}.`, ['property type', 'kind']],
+  ['address', 'Street address', 'e.g. 12 Ring Road East.', ['address', 'street']],
+  ['area', 'Area', 'Neighbourhood, e.g. Osu.', ['neighbourhood', 'suburb', 'locality']],
+  ['city', 'City or town', 'e.g. Accra.', ['city', 'town']],
+  ['region', 'Region', `One of Ghana’s regions, e.g. Greater Accra.`, []],
+  ['gps', 'GhanaPostGPS address', 'Optional, e.g. GA-183-8164.', ['gps', 'digital address', 'ghana post gps']],
+  ['owner', 'Owner', 'The owner’s or landlord’s name.', ['landlord', 'owner name']],
+  ['ownerPhone', 'Owner phone', 'Optional.', ['landlord phone']],
+  ['ownerEmail', 'Owner email', 'Optional.', ['landlord email']],
+  ['manager', 'Property manager', 'Optional: someone on your team. Left empty, it’s whoever imports the file.', ['manager']],
+];
+
+/** The workbook for a new property: its details, then units and tenants. */
+export function newPropertyTemplate() {
+  const details = [['Detail', 'Your answer', 'What to put'], ...PROPERTY_SHEET_FIELDS.map(([, label, what]) => [label, '', what])];
+  const help = importTemplate(null)[1].rows;
+  return [
+    { name: 'Property', rows: details, header: true, widths: [24, 36, 70] },
+    { name: 'Units and tenants', rows: [IMPORT_COLUMNS.map(([, header]) => header)], header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15] },
+    { name: 'How to fill it in', rows: [['Fill in the Property sheet first: FIE creates the property, then its buildings, floors, units and tenants from the next sheet.'], [''], ...help], widths: [22, 110] },
+  ];
+}
+
+const matchType = (v) => {
+  const n = norm(v);
+  if (!n) return '';
+  const hit = Object.entries(PROPERTY_TYPES).find(([key, t]) => norm(key) === n || norm(t.label) === n)
+    || Object.entries(PROPERTY_TYPES).find(([key, t]) => norm(t.label).includes(n) || n.includes(norm(key)));
+  return hit ? hit[0] : '';
+};
+const matchRegion = (v) => REGIONS.find((r) => norm(r) === norm(v)) || REGIONS.find((r) => norm(v) && norm(r).startsWith(norm(v))) || '';
+
+/**
+ * Read a workbook for a new property: { details, rows, found }. details come
+ * from a sheet called "Property" (label in the first column, answer in the
+ * second); rows are the first sheet with a "Unit or room" heading.
+ */
+export function readNewProperty(sheets, fileName = '') {
+  const labelKey = new Map();
+  for (const [key, label, , others] of PROPERTY_SHEET_FIELDS) [label, ...others].forEach((l) => labelKey.set(norm(l), key));
+  const isDetails = (s) => /propert/i.test(s.name) || s.rows.some((r) => labelKey.get(norm(r[0])) === 'name');
+  const detailsSheet = sheets.find((s) => isDetails(s) && !s.rows.some((r) => 'unit' in headerMap(r)));
+  const details = {};
+  for (const r of detailsSheet?.rows || []) {
+    const key = labelKey.get(norm(r[0]));
+    if (key && !(key in details) && String(r[1] ?? '').trim()) details[key] = String(r[1]).trim();
+  }
+  const typeRaw = details.type || '';
+  if ('type' in details) details.type = matchType(details.type);
+  if ('region' in details) details.region = matchRegion(details.region);
+  if (!details.name && fileName) details.name = fileName.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').replace(/\bimport\b/i, '').trim().slice(0, 80);
+  const unitSheet = sheets.find((s) => s.rows.some((r) => 'unit' in headerMap(r)));
+  return { details, rows: unitSheet?.rows || [], found: Boolean(detailsSheet), typeRaw };
+}
+
+/** Check a new property's details; returns the cleaned fields or throws the form's error. */
+export function checkNewProperty(orgId, input) {
+  return checkPropertyInput(orgId, { ownershipType: 'company', ...input, manager: input.manager || db.user?.name || '' });
+}
+
 /* ---- Planning ------------------------------------------------------------ */
 
 const fail = (row, message) => row.problems.push(message);
@@ -186,8 +251,9 @@ const errorText = (e) => e?.message || String(e);
  * Returns { columns: [keys found], missing: [headers], rows: [...], counts }.
  */
 export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} } = {}) {
-  const property = byId(db.properties, propertyId);
-  if (!property || !isLive(property)) throw new Error('Property not found.');
+  // A property in FIE, or a draft { id: null, organisationId, type, name } for one created by this import.
+  const property = typeof propertyId === 'object' && propertyId ? propertyId : byId(db.properties, propertyId);
+  if (!property || (property.id && !isLive(property))) throw new Error('Property not found.');
   const orgId = property.organisationId;
   const currency = byId(db.organisations, orgId)?.currency || 'GHS';
   const headerAt = sheetRows.findIndex((r) => 'unit' in headerMap(r));

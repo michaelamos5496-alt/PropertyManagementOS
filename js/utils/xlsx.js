@@ -33,6 +33,29 @@ export async function readSpreadsheet(buffer, name = '') {
   return sheetRows(files[firstSheetPath(files)] || '', strings);
 }
 
+/** Every sheet of a workbook, in order: [{ name, rows }]. A CSV is one sheet. */
+export async function readWorkbook(buffer, name = '') {
+  const bytes = new Uint8Array(buffer);
+  const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b;
+  if (!isZip) return [{ name: name.replace(/\.[^.]+$/, '') || 'Sheet1', rows: await readSpreadsheet(buffer, name) }];
+  const files = await unzip(bytes, (path) => /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/.test(path));
+  if (!files['xl/workbook.xml']) throw new Error('This file isn’t an Excel workbook. Save it as .xlsx or .csv and try again.');
+  const strings = sharedStrings(files['xl/sharedStrings.xml'] || '');
+  const rels = files['xl/_rels/workbook.xml.rels'] || '';
+  const sheets = [];
+  for (const m of files['xl/workbook.xml'].matchAll(/<sheet\b[^>]*>/g)) {
+    const tag = m[0];
+    const sheetName = unescapeXml(/\bname="([^"]*)"/.exec(tag)?.[1] || `Sheet${sheets.length + 1}`);
+    const rid = /\br:id="([^"]+)"/.exec(tag)?.[1];
+    const rel = rid && [...rels.matchAll(/<Relationship\b[^>]*>/g)].map((r) => r[0]).find((r) => r.includes(`Id="${rid}"`));
+    const target = rel && /Target="([^"]+)"/.exec(rel)?.[1];
+    const path = target && (target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`);
+    if (path && files[path]) sheets.push({ name: sheetName, rows: sheetRows(files[path], strings) });
+  }
+  if (!sheets.length) sheets.push({ name: 'Sheet1', rows: sheetRows(files[firstSheetPath(files)] || '', strings) });
+  return sheets;
+}
+
 function firstSheetPath(files) {
   const book = files['xl/workbook.xml'];
   const rels = files['xl/_rels/workbook.xml.rels'] || '';

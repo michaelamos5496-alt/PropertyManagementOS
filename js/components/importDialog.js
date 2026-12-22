@@ -8,8 +8,10 @@
 import { html, mount } from '../utils/dom.js';
 import { money, pluralize, date } from '../utils/format.js';
 import * as repo from '../services/repository.js';
-import { importTemplate, planImport, IMPORT_COLUMNS } from '../services/importService.js';
-import { readSpreadsheet, writeXlsx } from '../utils/xlsx.js';
+import { importTemplate, planImport, IMPORT_COLUMNS, newPropertyTemplate, readNewProperty, checkNewProperty } from '../services/importService.js';
+import { readSpreadsheet, readWorkbook, writeXlsx } from '../utils/xlsx.js';
+import { PROPERTY_TYPES, REGIONS } from '../data/catalog.js';
+import { field, readForm, applyServerError, formErrorBanner } from './formKit.js';
 import { downloadCSV } from '../utils/csv.js';
 import { openModal } from './modal.js';
 import { icon } from './icons.js';
@@ -30,7 +32,16 @@ function download(bytes, filename, type) {
 
 const slug = (s) => String(s || 'property').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'property';
 
-export function openImportDialog({ property, orgId, onDone }) {
+/**
+ * property: the property to import into; or newProperty: true to create one
+ * from the workbook (its details on a "Property" sheet, checked first).
+ */
+export function openImportDialog({ property, orgId, onDone, newProperty = false }) {
+  let details = {}; // a new property's details (newProperty)
+  let managers = [];
+  if (newProperty) repo.listManagers(orgId).then((m) => { managers = m || []; }).catch(() => {});
+  if (newProperty) property = { id: null, organisationId: orgId, name: 'the new property', type: 'apartments' };
+  const target = () => (property.id ? property.id : property);
   let sheet = null; // rows of the chosen file
   let plan = null;
   let fileName = '';
@@ -39,8 +50,8 @@ export function openImportDialog({ property, orgId, onDone }) {
   let choices = {}; // duplicate rows: what to do with each ({ [row]: option })
 
   const dialog = openModal({
-    title: 'Import from Excel',
-    subtitle: `Units, tenants and leases for ${property.name}`,
+    title: newProperty ? 'New property from Excel' : 'Import from Excel',
+    subtitle: newProperty ? 'The property, its buildings, floors, units and tenants, from one workbook' : `Units, tenants and leases for ${property.name}`,
     size: 'wide',
     className: 'import-modal',
     body: html`<div data-import></div>`,
@@ -57,7 +68,9 @@ export function openImportDialog({ property, orgId, onDone }) {
           <span class="import-steps__n">1</span>
           <div>
             <h3>Download the template</h3>
-            <p class="meta">An Excel sheet with every unit already in ${property.name}. Fill in who lives where, and add rows for units that aren’t in FIE yet.</p>
+            <p class="meta">${newProperty
+              ? 'Two sheets: the property’s details (name, type, address, owner), then one row per unit, room or bed, with its building, floor and tenant.'
+              : `An Excel sheet with every unit already in ${property.name}. Fill in who lives where, and add rows for units that aren’t in FIE yet.`}</p>
             <button class="btn btn--secondary btn--sm" type="button" data-template>${icon('download', 15)} Download template</button>
           </div>
         </li>
@@ -85,15 +98,63 @@ export function openImportDialog({ property, orgId, onDone }) {
     fileName = file.name;
     mount(body, html`<p class="import-loading">${icon('refresh', 18)} Reading ${file.name}…</p>`);
     try {
-      sheet = await readSpreadsheet(await file.arrayBuffer(), file.name);
+      const buffer = await file.arrayBuffer();
       choices = {};
-      plan = planImport(property.id, sheet, { choices });
+      if (newProperty) {
+        const read = readNewProperty(await readWorkbook(buffer, file.name), file.name);
+        sheet = read.rows;
+        details = read.details;
+        showDetails(read);
+        return;
+      }
+      sheet = await readSpreadsheet(buffer, file.name);
+      plan = planImport(target(), sheet, { choices });
       if (plan.error) { showStart(plan.error); return; }
       if (!plan.rows.length) { showStart('The sheet has no rows under its headings.'); return; }
       showPreview();
     } catch (e) {
       showStart(e?.message || 'FIE couldn’t read that file. Save it as .xlsx or .csv and try again.');
     }
+  }
+
+  /* ---- New property: its details, from the Property sheet ---- */
+  function showDetails(read = { details, found: true }, error = null) {
+    const d = details;
+    const opt = (value, label, current) => html`<option value="${value}" ${value === current ? 'selected' : ''}>${label}</option>`;
+    mount(body, html`
+      <p class="import-will">${read.found ? 'Check the property’s details from your file, and fill in anything missing.' : 'Your file has no Property sheet: fill in the property’s details here.'}
+        ${sheet.length ? '' : html` <b>No units sheet was found</b>: the property will be created empty.`}</p>
+      ${read.typeRaw && !d.type ? html`<p class="import-problem">${icon('alert', 13)} “${read.typeRaw}” isn’t a property type FIE knows: choose one below.</p>` : ''}
+      <form class="form-grid" novalidate data-new-property>
+        ${formErrorBanner()}
+        ${field({ name: 'name', label: 'Property name', full: true, control: html`<input class="input" name="name" maxlength="80" value="${d.name || ''}" required>` })}
+        ${field({ name: 'type', label: 'Type', control: html`<select class="input" name="type" required><option value="">Choose…</option>${Object.entries(PROPERTY_TYPES).map(([k, t]) => opt(k, t.label, d.type))}</select>` })}
+        ${field({ name: 'region', label: 'Region', control: html`<select class="input" name="region" required><option value="">Choose…</option>${REGIONS.map((r) => opt(r, r, d.region))}</select>` })}
+        ${field({ name: 'address', label: 'Street address', full: true, control: html`<input class="input" name="address" maxlength="160" value="${d.address || ''}">` })}
+        ${field({ name: 'area', label: 'Area', control: html`<input class="input" name="area" maxlength="80" value="${d.area || ''}">` })}
+        ${field({ name: 'city', label: 'City or town', control: html`<input class="input" name="city" maxlength="80" value="${d.city || ''}">` })}
+        ${field({ name: 'owner', label: 'Owner', control: html`<input class="input" name="owner" maxlength="120" value="${d.owner || ''}">` })}
+        ${field({ name: 'ownerPhone', label: 'Owner phone', optional: true, control: html`<input class="input" name="ownerPhone" type="tel" maxlength="20" value="${d.ownerPhone || ''}">` })}
+        ${field({ name: 'ownerEmail', label: 'Owner email', optional: true, control: html`<input class="input" name="ownerEmail" type="email" maxlength="120" value="${d.ownerEmail || ''}">` })}
+        ${field({ name: 'manager', label: 'Property manager', control: html`<select class="input" name="manager">${(managers.length ? managers : [d.manager || 'Me']).map((m) => opt(m, m, managers.find((x) => x.toLowerCase() === String(d.manager || '').toLowerCase()) || d.manager || managers[0]))}</select>` })}
+        ${field({ name: 'gps', label: 'GhanaPostGPS address', optional: true, control: html`<input class="input" name="gps" maxlength="20" value="${d.gps || ''}" placeholder="GA-183-8164">` })}
+      </form>`);
+    mount(foot, html`
+      <button class="btn btn--ghost" type="button" data-again>Choose another file</button>
+      <button class="btn btn--primary" type="button" data-details-next>Next: check the rows</button>`);
+    if (error) applyServerError(body.querySelector('[data-new-property]'), error);
+  }
+
+  function detailsNext() {
+    const form = body.querySelector('[data-new-property]');
+    details = { ...details, ...readForm(form) };
+    try {
+      const clean = checkNewProperty(orgId, details);
+      property = { id: null, organisationId: orgId, name: clean.name, type: clean.type };
+      plan = sheet.length ? planImport(target(), sheet, { choices }) : { rows: [], missing: [], counts: { ready: 0, problems: 0, duplicates: 0 } };
+      if (plan.error) { showStart(plan.error); return; }
+      showPreview();
+    } catch (e) { showDetails({ details, found: true }, e); }
   }
 
   /* ---- Step 2: preview ---- */
@@ -122,6 +183,7 @@ export function openImportDialog({ property, orgId, onDone }) {
     // Rows with nothing to do (a unit listed in the template, left empty) are counted, not listed.
     const rows = plan.rows.filter((r) => (onlyProblems ? r.problems.length || r.duplicate : !r.skip || r.duplicate));
     mount(body, html`
+      ${newProperty ? html`<p class="import-will"><b>${property.name}</b> · ${PROPERTY_TYPES[property.type]?.label || ''} will be created${c.ready ? ', with:' : ' empty.'}</p>` : ''}
       <div class="import-summary">
         <span class="badge badge--success">${c.ready} ready</span>
         ${c.problems ? html`<span class="badge badge--danger">${c.problems} to fix</span>` : ''}
@@ -167,7 +229,8 @@ export function openImportDialog({ property, orgId, onDone }) {
     mount(foot, html`
       <button class="btn btn--ghost" type="button" data-again>Choose another file</button>
       ${c.problems ? html`<button class="btn btn--secondary" type="button" data-fix-list>${icon('download', 15)} Rows to fix</button>` : ''}
-      <button class="btn btn--primary" type="button" data-run ${c.ready ? '' : 'disabled'}>Import ${pluralize(c.ready, 'row')}</button>`);
+      ${newProperty ? html`<button class="btn btn--ghost" type="button" data-back-details>Back to the details</button>` : ''}
+      <button class="btn btn--primary" type="button" data-run ${c.ready || newProperty ? '' : 'disabled'}>${newProperty ? `Create ${property.name}${c.ready ? ` and ${pluralize(c.ready, 'row')}` : ''}` : `Import ${pluralize(c.ready, 'row')}`}</button>`);
   }
 
   /** The original cells of these rows plus what to fix, as a CSV to correct and import again. */
@@ -183,6 +246,17 @@ export function openImportDialog({ property, orgId, onDone }) {
     if (busy) return;
     busy = true;
     const ready = plan.rows.filter((r) => !r.problems.length && !r.skip);
+    if (newProperty && !property.id) {
+      mount(foot, '');
+      mount(body, html`<div class="import-progress"><p>Creating ${property.name}…</p><span class="import-progress__bar"><i style="width:2%"></i></span></div>`);
+      try {
+        property = await repo.createProperty(orgId, { ownershipType: 'company', ...details, ...checkNewProperty(orgId, details), setup: { layout: 'empty' } });
+      } catch (e) {
+        busy = false;
+        showDetails({ details, found: true }, e);
+        return;
+      }
+    }
     const made = new Map(); // phone → tenant id created in this import
     const madeUnits = new Map(); // row → unit id created in this import
     const madeBuildings = new Map(); // building name → id created in this import
@@ -241,25 +315,31 @@ export function openImportDialog({ property, orgId, onDone }) {
     mount(body, html`
       <div class="import-done">
         <span class="import-done__icon">${icon('checkCircle', 28)}</span>
-        <h3>Imported ${pluralize(done.rows, 'row')}</h3>
+        <h3>${newProperty ? `${property.name} is ready` : `Imported ${pluralize(done.rows, 'row')}`}</h3>
         <p class="meta">${[done.buildings && pluralize(done.buildings, 'building'), done.floors && pluralize(done.floors, 'floor'), pluralize(done.units, 'unit'), pluralize(done.tenants, 'tenant'), pluralize(done.leases, 'lease')].filter(Boolean).join(' · ')} added to ${property.name}.</p>
         ${failed.length ? html`<div class="import-failed">${failed.map((f) => html`<p class="import-problem">${icon('alert', 13)} Row ${f.line}: ${f.why}</p>`)}</div>` : ''}
         ${toFix.length ? html`<p class="meta">${pluralize(toFix.length, 'row')} still ${toFix.length === 1 ? 'needs' : 'need'} fixing. Download them, correct them and import that file.</p>` : ''}
       </div>`);
     mount(foot, html`
       ${toFix.length ? html`<button class="btn btn--secondary" type="button" data-fix-done>${icon('download', 15)} Rows to fix</button>` : ''}
-      <button class="btn btn--primary" type="button" data-modal-close>Done</button>`);
+      ${newProperty ? html`<a class="btn btn--primary" href="#/properties/${property.id}" data-modal-close>Open ${property.name}</a>` : html`<button class="btn btn--primary" type="button" data-modal-close>Done</button>`}`);
     dialog.element.querySelector('[data-fix-done]')?.addEventListener('click', () => downloadFixList(toFix));
-    if (done.rows) toast({ title: `Imported ${pluralize(done.rows, 'row')}`, text: property.name, tone: 'success' });
+    if (newProperty) toast({ title: `${property.name} created`, text: done.rows ? `${pluralize(done.rows, 'row')} imported` : 'Add its units from the property page.', tone: 'success' });
+    else if (done.rows) toast({ title: `Imported ${pluralize(done.rows, 'row')}`, text: property.name, tone: 'success' });
     onDone?.(done);
   }
 
   /* ---- Events ---- */
   dialog.element.addEventListener('click', (event) => {
     if (event.target.closest('[data-template]')) {
-      download(writeXlsx(importTemplate(property.id)), `${slug(property.name)}-import.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      if (newProperty) download(writeXlsx(newPropertyTemplate()), 'new-property-import.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      else download(writeXlsx(importTemplate(property.id)), `${slug(property.name)}-import.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     } else if (event.target.closest('[data-again]')) {
-      sheet = null; plan = null; onlyProblems = false; showStart();
+      sheet = null; plan = null; onlyProblems = false; details = {}; showStart();
+    } else if (event.target.closest('[data-details-next]')) {
+      detailsNext();
+    } else if (event.target.closest('[data-back-details]')) {
+      showDetails({ details, found: true });
     } else if (event.target.closest('[data-fix-list]')) {
       downloadFixList(plan.rows.filter((r) => r.problems.length).map((r) => ({ line: r.line, why: r.problems.join(' ') })));
     } else if (event.target.closest('[data-run]')) {
@@ -271,7 +351,7 @@ export function openImportDialog({ property, orgId, onDone }) {
     else if (event.target.matches('[data-only-problems]')) { onlyProblems = event.target.checked; showPreview(); }
     else if (event.target.matches('[data-dup]')) {
       choices[event.target.dataset.dup] = event.target.value;
-      plan = planImport(property.id, sheet, { choices });
+      plan = planImport(target(), sheet, { choices });
       showPreview();
     }
   });

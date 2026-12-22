@@ -16,6 +16,7 @@ import { openActionMenu } from '../components/actionMenu.js';
 import { archiveWithConfirm, restoreArchived } from '../components/structureForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { options } from '../components/formKit.js';
+import { openImportDialog, canImport } from '../components/importDialog.js';
 
 const { PROPERTY_TYPES, PROPERTY_CATEGORIES, REGIONS } = repo.catalog;
 const SORTS = repo.PROPERTY_SORTS;
@@ -260,10 +261,14 @@ export default async function propertiesPage(ctx) {
   return {
     title: 'Properties',
     breadcrumbs: [{ label: 'Overview', href: '#/' }, { label: 'Properties' }],
-    actions: [{ id: 'add', label: 'Add property', icon: 'plus', variant: 'primary' }],
+    actions: [
+      ...(canImport() ? [{ id: 'import', label: 'From Excel', icon: 'upload', variant: 'secondary' }] : []),
+      { id: 'add', label: 'Add property', icon: 'plus', variant: 'primary' },
+    ],
     html: page,
     onAction(id) {
       if (id === 'add') actions.addProperty();
+      if (id === 'import') openImportDialog({ newProperty: true, orgId, onDone: () => ctx.reload?.() });
     },
     mount(root) {
       const cleanup = createCleanup();

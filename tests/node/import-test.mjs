@@ -181,3 +181,31 @@ t('“same unit” puts the tenant on the unit the first row adds', !shared.skip
 const renamed = planImport(prop.id, dupRows, { today, choices: { 6: 'rename' } }).rows.find((r) => r.line === 6);
 t('“different unit” adds it under a free name', !renamed.skip && renamed.unit.action === 'new' && renamed.unit.label === 'N-1-2', renamed.unit);
 t('an email that belongs to a tenant in FIE is flagged, using that tenant by default', d(7).duplicate?.kind === 'tenant' && d(7).tenant?.id === existingTenant.id && d(7).duplicate.options.some((o) => o.id === 'new'), d(7));
+
+// ---- 6. A new property from a workbook
+const { readWorkbook } = await import(P + '/js/utils/xlsx.js');
+const { newPropertyTemplate, readNewProperty, checkNewProperty } = await import(P + '/js/services/importService.js');
+const book = newPropertyTemplate();
+t('the new-property template has a Property sheet, a units sheet and help', book.map((s) => s.name).join('|') === 'Property|Units and tenants|How to fill it in');
+const answers = { 'Property name': 'Kasoa Courts', Type: 'apartment complex', 'Street address': '4 Kasoa Road', Area: 'Kasoa', 'City or town': 'Kasoa', Region: 'central', Owner: 'Kasoa Courts Ltd' };
+book[0].rows.forEach((r) => { if (answers[r[0]]) r[1] = answers[r[0]]; });
+book[1].rows.push(
+  row({ building: 'Block A', floor: 'Ground', unit: 'KA-01', category: 'Apartment', rent: '1200', tenant: 'Efia Owusu', phone: '0245557001', start, end }),
+  row({ building: 'Block A', floor: '1', unit: 'KA-11', category: 'Apartment', rent: '1200' }),
+  row({ building: 'Block B', unit: 'KB-01', category: 'Apartment', rent: '1100' }),
+);
+const sheetsBack = await readWorkbook(writeXlsx(book), 'kasoa.xlsx');
+t('every sheet of a workbook is read, with its name', sheetsBack.length === 3 && sheetsBack[0].name === 'Property' && sheetsBack[1].rows.length === 4, sheetsBack.map((s) => [s.name, s.rows.length]));
+const np = readNewProperty(sheetsBack, 'kasoa.xlsx');
+t('the details are read, with the type and region matched to FIE’s', np.found && np.details.name === 'Kasoa Courts' && np.details.type === 'apartments' && np.details.region === 'Central' && np.rows.length === 4, np.details);
+let refusedDetails = '';
+try { checkNewProperty(org, { ...np.details, owner: '' }); } catch (e) { refusedDetails = e.field; }
+t('missing details are refused on their field (owner)', refusedDetails === 'owner', refusedDetails);
+const clean = checkNewProperty(org, np.details);
+const draft = { id: null, organisationId: org, name: clean.name, type: clean.type };
+const npPlan = planImport(draft, np.rows, { today });
+t('the rows are planned before the property exists: 2 buildings, 3 floors, 3 units', npPlan.counts.ready === 3 && npPlan.counts.newBuildings === 2 && npPlan.counts.newFloors === 3 && npPlan.counts.newUnits === 3, npPlan.counts);
+const csvOnly = readNewProperty(await readWorkbook(new TextEncoder().encode('Unit,Tenant,Phone\nX-1,,\n').buffer, 'Oak Villas.csv'), 'Oak Villas.csv');
+t('a file without a Property sheet takes the name from the file name', !csvOnly.found && csvOnly.details.name === 'Oak Villas' && csvOnly.rows.length === 2, csvOnly);
+const created = await repo.createProperty(org, { ...np.details, ...checkNewProperty(org, np.details), setup: { layout: 'empty' } });
+t('the property is created from the details', db.properties.some((p) => p.id === created.id && p.name === 'Kasoa Courts' && p.type === 'apartments'));
