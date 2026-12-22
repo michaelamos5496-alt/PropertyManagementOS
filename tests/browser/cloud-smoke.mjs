@@ -431,7 +431,7 @@ await step('the FIE website at the main address', async () => {
   check('how it works has four numbered steps', await ev(`document.querySelectorAll('.home-step').length === 4`));
   const imgs = await ev(`Promise.all([...document.querySelectorAll('.home img')].map((i) => fetch(i.src).then((r) => r.ok && /image/.test(r.headers.get('content-type')), () => false)))`);
   check('its picture loads, of the fictional demo company only', imgs.length === 1 && imgs.every(Boolean) && !/G29/.test(await text('.home')), JSON.stringify(imgs));
-  check('the plan shows the 3-year licence price and a monthly option', await (async () => { const t = await text('#home-pricing'); return /GH₵ 15,000/.test(t) && /3-year licence/.test(t) && /pay monthly/i.test(t) && await ev(`document.querySelectorAll('.home-plan').length === 1`); })());
+  check('the plan shows the 3-year licence price and a monthly option', await (async () => { const t = await text('#home-pricing'); return /GH₵ 15,000/.test(t) && /3-year licence/.test(t) && /pay monthly/i.test(t) && /GH₵ 150/.test(t) && /GH₵ 350/.test(t) && await ev(`document.querySelectorAll('.home-plan').length === 1 && document.querySelectorAll('.home-monthly__card').length === 2`); })());
   check('the FAQ says plainly that FIE does not collect rent online', /does not take payments/.test(await ev(`document.querySelector('#home-faq').textContent`)));
   await click('.home-faq__item summary');
   check('FAQ answers open', await ev(`document.querySelector('.home-faq__item').open`));
