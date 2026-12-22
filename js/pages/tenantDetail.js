@@ -21,7 +21,7 @@ import { openActionMenu } from '../components/actionMenu.js';
 import { openTenantForm, openLeaseForm } from '../components/tenancyForms.js';
 import { PAYMENT_STATUS, DEPOSIT_STATUS, statusOf } from '../components/financeViews.js';
 import { openApplyCreditForm, openFollowUpForm } from '../components/financeForms.js';
-import { openWhatsApp, greetingName } from '../utils/whatsapp.js';
+import { openWhatsApp, greetingName, waNumber, waLink } from '../utils/whatsapp.js';
 
 const notFound = () => ({
   title: 'Tenant not found',
@@ -46,6 +46,10 @@ export default async function tenantDetailPage(ctx) {
   const editable = !t.archived && repo.can('tenants', 'manage');
   const leaseEditable = !t.archived && repo.can('leases', 'manage');
   const company = t.type === 'company';
+  // A WhatsApp chat with the tenant, a greeting already typed: they press Send in WhatsApp.
+  const landlord = ctx.session?.organisations?.find((o) => o.id === orgId)?.name || '';
+  const hello = `Hello ${greetingName(company ? t.contactName || t.name : t.name)}${landlord ? `, this is ${landlord}` : ''}. `;
+  const waChat = (phone) => (waNumber(phone) ? html` <a class="btn btn--ghost btn--xs" href="${waLink(phone, hello)}" target="_blank" rel="noopener" title="Opens WhatsApp with a greeting typed; you press Send">${icon('message', 13)} WhatsApp</a>` : '');
 
   const newLease = () => openLeaseForm({ orgId, preset: { tenantId: t.id } });
   const archive = async () => {
@@ -106,8 +110,8 @@ export default async function tenantDetailPage(ctx) {
         <h3 class="eyebrow" style="margin-bottom:8px">Contact</h3>
         ${kv([
           company ? ['Contact person', t.contactName] : null,
-          ['Phone', html`<a class="num" href="tel:${t.phone}">${t.phone}</a>`],
-          t.altPhone ? ['Other phone', html`<span class="num">${t.altPhone}</span>`] : null,
+          ['Phone', html`<a class="num" href="tel:${t.phone}">${t.phone}</a>${waChat(t.phone)}`],
+          t.altPhone ? ['Other phone', html`<a class="num" href="tel:${t.altPhone}">${t.altPhone}</a>${waChat(t.altPhone)}`] : null,
           ['Email', t.email ? html`<a href="mailto:${t.email}">${t.email}</a>` : ''],
           ['Address', t.postalAddress],
         ])}
@@ -159,12 +163,14 @@ export default async function tenantDetailPage(ctx) {
       if (id === 'more') {
         openActionMenu(trigger, [
           { id: 'new-lease', label: 'Sign a new lease', icon: 'lease' },
+          ...(waNumber(t.phone) ? [{ id: 'whatsapp', label: 'Message on WhatsApp', icon: 'message' }] : []),
           'divider',
           { id: 'archive', label: 'Archive tenant', icon: 'archive', danger: true },
           { id: 'delete', label: 'Delete tenant', icon: 'trash', danger: true },
         ], (choice) => this.onAction(choice), { label: `${t.name} actions` });
         return;
       }
+      if (id === 'whatsapp') openWhatsApp(t.phone, hello);
       if (id === 'edit') openTenantForm({ orgId, tenant: t });
       if (id === 'new-lease') newLease();
       if (id === 'archive') archive();

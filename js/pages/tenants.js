@@ -9,6 +9,7 @@ import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
 import { avatar, emptyState, statusBadge, LEASE_STATUS, TENANT_STATUS } from '../components/ui.js';
 import { openTenantForm } from '../components/tenancyForms.js';
+import { waNumber, waLink, greetingName } from '../utils/whatsapp.js';
 
 const VIEWS = [
   { id: 'current', label: 'Current' },
@@ -85,7 +86,7 @@ export default async function tenantsPage(ctx) {
                   <td><div class="row gap-3">${avatar(t.name, { size: 'sm', square: t.type === 'company' })}<div><a class="table__primary" href="#/tenants/${t.id}">${t.name}</a><span class="table__sub">${t.type === 'company' ? `Company · ${t.contactName}` : t.occupation || 'Individual'}</span></div></div></td>
                   ${showStatus ? html`<td>${statusBadge(TENANT_STATUS, t.status)}</td>` : ''}
                   <td>${where(t)}</td>
-                  <td class="num" style="white-space:nowrap">${t.phone}</td>
+                  <td class="num" style="white-space:nowrap">${t.phone}${waNumber(t.phone) ? html` <a class="tenant-wa" href="${waLink(t.phone, `Hello ${greetingName(t.type === 'company' ? t.contactName || t.name : t.name)}. `)}" target="_blank" rel="noopener" title="WhatsApp ${t.name}" aria-label="WhatsApp ${t.name}">${icon('message', 14)}</a>` : ''}</td>
                   <td>${leaseCell(t)}</td>
                   ${showRent ? html`<td class="is-num">${t.rent ? money(t.rent, { whole: true }) : html`<span class="subtle">—</span>`}</td>` : ''}
                   ${fin ? html`<td class="is-num ${t.balance ? 'text-danger' : ''}">${money(t.balance)}</td>` : ''}
@@ -112,6 +113,7 @@ export default async function tenantsPage(ctx) {
                   </span>
                 </span>
               </a>
+              ${waNumber(t.phone) ? html`<a class="tenant-card__call tenant-card__wa" href="${waLink(t.phone, `Hello ${greetingName(t.type === 'company' ? t.contactName || t.name : t.name)}. `)}" target="_blank" rel="noopener" aria-label="WhatsApp ${t.name}">${icon('message', 16)}</a>` : ''}
               ${t.phone ? html`<a class="tenant-card__call" href="tel:${t.phone.replace(/\s/g, '')}" aria-label="Call ${t.name}">${icon('phone', 16)}</a>` : ''}
             </li>`)}
         </ul>
