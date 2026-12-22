@@ -135,6 +135,24 @@ if (hostel) {
   await repo.setRoomGender(bed.id, { gender: 'female' });
   t('with gender access back, the room changes', bed.gender === 'female');
   s = await repo.getSession(ceo.email);
+
+  // A room's gender follows the tenants on its current leases.
+  const db2 = (await import(P + '/js/services/demoDatabase.js')).db;
+  const beds = db2.units.filter((u) => u.propertyId === hostel.id && u.room === bed.room && !u.archivedAt);
+  const roomOf = async () => (await repo.getUnit(beds[0].id)).roomGender;
+  await repo.setRoomGender(bed.id, { gender: 'male' });
+  t('an empty room keeps its own setting (boys)', await roomOf() === 'male', await roomOf());
+  const today = new Date().toISOString().slice(0, 10);
+  const end = `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`;
+  const efua = await repo.createTenant(org, { type: 'individual', name: 'Efua Gender', phone: '0245550101', gender: 'female' });
+  t('a tenant’s gender is saved', db2.tenants.find((x) => x.id === efua.id).gender === 'female');
+  await repo.createLease(org, { tenantId: efua.id, unitId: beds[0].id, startDate: today, endDate: end, rent: 500, rentFrequency: 'monthly' });
+  t('with a woman living in it, the room is for girls (from its tenants)', await roomOf() === 'female' && (await repo.getUnit(beds[1].id)).genderFromTenants, await repo.getUnit(beds[0].id));
+  const kojo = await repo.createTenant(org, { type: 'individual', name: 'Kojo Gender', phone: '0245550102', gender: 'male' });
+  await repo.createLease(org, { tenantId: kojo.id, unitId: beds[1].id, startDate: today, endDate: end, rent: 500, rentFrequency: 'monthly' });
+  t('a woman and a man in one room: mixed', await roomOf() === 'mixed', await roomOf());
+  const anon = await repo.createTenant(org, { type: 'individual', name: 'No Gender', phone: '0245550103' });
+  t('gender is optional', db2.tenants.find((x) => x.id === anon.id).gender === '');
 } else t('a hostel exists in the demo team data', false);
 
 console.log(`\n${ok} ok, ${bad} failed`);

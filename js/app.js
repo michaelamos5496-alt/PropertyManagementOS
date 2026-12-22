@@ -457,6 +457,7 @@ repo.onDataChange((event) => {
   if (event.persistenceError && !isCloud) toast({ title: 'Not saved in this browser', text: event.persistenceError, tone: 'warning', duration: 8000 });
   // Company details (logo, contacts) can change while signed in: keep the session's copy current.
   if (session?.organisations) session.organisations = session.organisations.map((o) => ({ ...o, ...(repo.companyProfile(o.id) || {}) }));
+  rememberCompanyBrand();
   if (event.external) return showExternalChange();
   refreshChrome();
   router.reload();
@@ -544,6 +545,14 @@ mqMobile.addEventListener('change', () => {
 const SIGNED_IN_AS = 'fie.signed-in-as';
 function signedInAs() { try { return localStorage.getItem(SIGNED_IN_AS) || ''; } catch { return ''; } }
 function setSignedInAs(kind) { try { if (kind) localStorage.setItem(SIGNED_IN_AS, kind); else localStorage.removeItem(SIGNED_IN_AS); } catch { /* private mode */ } }
+
+/** This device's sign-in screens show the company's logo and name (not for a demo company). */
+function rememberCompanyBrand() {
+  if (!isCloud || cloud.currentCompany()?.isDemo) return;
+  const id = cloud.currentCompany()?.id;
+  const p = id && repo.companyProfile(id);
+  if (p?.name) cloudAuth.rememberBrand({ companyId: id, name: p.name, logo: p.logo });
+}
 
 async function cloudSignOut() {
   try { await cloud.flush(); } catch { /* signing out anyway */ }
@@ -708,6 +717,7 @@ async function bootCloud() {
   document.documentElement.dataset.environment = environment.name;
   applyOrganisation(companyId);
   applyShellState();
+  rememberCompanyBrand();
   await refreshChrome();
   await firstPage();
   // The splash or the sign-in screen stays until the first page is drawn,

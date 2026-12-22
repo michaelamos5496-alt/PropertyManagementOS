@@ -95,15 +95,33 @@ function leaseRentOf(unit) {
   return lease && lease.rentFrequency === unit.rentFrequency ? Number(lease.rent) || 0 : null;
 }
 
+/** The genders of the tenants on a room's current leases (every bed of the room): a Set of 'female' / 'male'. */
+export function occupantGenders(unit) {
+  const beds = unit.room
+    ? new Set(db.units.filter((u) => u.propertyId === unit.propertyId && u.room === unit.room && isLive(u)).map((u) => u.id))
+    : new Set([unit.id]);
+  const genders = new Set();
+  for (const lease of db.leases) {
+    if (!beds.has(lease.unitId) || !isCurrentLease(lease)) continue;
+    const g = byId(db.tenants, lease.tenantId)?.gender;
+    if (g === 'female' || g === 'male') genders.add(g);
+  }
+  return genders;
+}
+
 /**
- * Hostels: who a room is for, its own setting or else the hostel's.
- * { roomGender: 'female'|'male'|'mixed', roomGenderLabel, genderOwn } or {} outside hostels.
+ * Hostels: who a room is for. While tenants with a recorded gender live in it,
+ * it follows them: all women → girls, all men → boys, both → mixed. Empty, it
+ * is its own setting or else the hostel's.
+ * { roomGender: 'female'|'male'|'mixed', roomGenderLabel, genderOwn, genderFromTenants } or {} outside hostels.
  */
 export function roomGenderOf(unit) {
   const property = byId(db.properties, unit.propertyId);
   if (!PROPERTY_TYPES[property?.type]?.byBed) return {};
-  const key = HOSTEL_GENDERS[unit.gender] ? unit.gender : HOSTEL_GENDERS[property.gender] ? property.gender : 'mixed';
-  return { roomGender: key, roomGenderLabel: HOSTEL_GENDERS[key].room, genderOwn: Boolean(HOSTEL_GENDERS[unit.gender]) };
+  const set = HOSTEL_GENDERS[unit.gender] ? unit.gender : HOSTEL_GENDERS[property.gender] ? property.gender : 'mixed';
+  const living = occupantGenders(unit);
+  const key = living.size === 2 ? 'mixed' : living.size === 1 ? [...living][0] : set;
+  return { roomGender: key, roomGenderLabel: HOSTEL_GENDERS[key].room, genderOwn: Boolean(HOSTEL_GENDERS[unit.gender]), genderFromTenants: living.size > 0, genderSet: set };
 }
 
 /* ---- Variants ----------------------------------------------------------- */

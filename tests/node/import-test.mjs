@@ -209,3 +209,7 @@ const csvOnly = readNewProperty(await readWorkbook(new TextEncoder().encode('Uni
 t('a file without a Property sheet takes the name from the file name', !csvOnly.found && csvOnly.details.name === 'Oak Villas' && csvOnly.rows.length === 2, csvOnly);
 const created = await repo.createProperty(org, { ...np.details, ...checkNewProperty(org, np.details), setup: { layout: 'empty' } });
 t('the property is created from the details', db.properties.some((p) => p.id === created.id && p.name === 'Kasoa Courts' && p.type === 'apartments'));
+
+// ---- 7. Tenant gender
+const { parseGender } = await import(P + '/js/services/importService.js');
+t('gender is read from F / Male / girl / boy; empty is fine; anything else is a problem', parseGender('F') === 'female' && parseGender('Male') === 'male' && parseGender('girl') === 'female' && parseGender('') === '' && parseGender('x') === null);

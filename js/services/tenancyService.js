@@ -251,8 +251,11 @@ function tenantFields(input, orgId, existing = null) {
   const sameEmail = email && others.find((t) => (t.email || '').toLowerCase() === email);
   if (sameEmail) fail(`This email belongs to ${sameEmail.name}.`, 'email');
 
+  // Individuals: female or male (optional). Hostel rooms take their gender from their tenants.
+  const gender = type === 'individual' && ['female', 'male'].includes(input.gender) ? input.gender : (type === 'individual' && input.gender === undefined ? existing?.gender || '' : '');
+
   return {
-    type, name, contactName, phone, altPhone, email, idType, idNumber,
+    type, name, contactName, phone, altPhone, email, idType, idNumber, gender,
     occupation: text(input.occupation, 80),
     employer: text(input.employer, 80),
     nationality: type === 'company' ? '' : text(input.nationality, 40),

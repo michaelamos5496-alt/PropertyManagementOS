@@ -25,7 +25,7 @@ import { icon } from './icons.js';
 import * as sb from '../services/supabase.js';
 import { environment } from '../services/environment.js';
 import { publicAccess } from '../services/cloudWorkspace.js';
-import { brandLogo } from './brand.js';
+import { brandLogo, brandWord } from './brand.js';
 import { sweepIn, sweepSwap } from './rowSweep.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -75,6 +75,33 @@ function close() {
 
 const brandSmall = () => html`<div class="signin__brand signin__brand--small">${brandLogo()}</div>`;
 
+/*
+ * The company this device signs in to: remembered once someone has signed in
+ * here (logo and name only), so the sign-in screens carry its branding. Not
+ * shown when requesting access or on the demo.
+ */
+const BRAND_KEY = 'fie.company-brand';
+const savedBrand = () => { try { return JSON.parse(localStorage.getItem(BRAND_KEY) || 'null'); } catch { return null; } };
+/** Called by the app once a company's workspace is open (and when its details change). */
+export function rememberBrand(company) {
+  try {
+    if (!company?.companyId || !company.name) return;
+    const value = JSON.stringify({ companyId: company.companyId, name: company.name, logo: company.logo || '' });
+    if (localStorage.getItem(BRAND_KEY) !== value) localStorage.setItem(BRAND_KEY, value);
+  } catch { /* full or private: no branding next time */ }
+}
+const initialsOf = (name) => String(name || '?').replace(/\(.*?\)/g, '').split(/\s+/).filter((w) => /^[A-Za-z0-9]/.test(w) && !/^(ltd|limited|plc|inc|llc|co|the|and|&)$/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+/** The company's logo and name at the top of a sign-in card, or FIE's (companyId: only for that company). */
+function brandHead(companyId = null) {
+  const b = savedBrand();
+  if (!b || (companyId && b.companyId !== companyId)) return brandSmall();
+  return html`
+    <div class="signin__company">
+      <span class="signin__company-mark ${b.logo ? 'has-logo' : ''}">${b.logo ? html`<img src="${b.logo}" alt="">` : initialsOf(b.name)}</span>
+      <span class="signin__company-name"><b>${b.name}</b><span>on ${brandWord({ label: 'FIE' })}</span></span>
+    </div>`;
+}
+
 /** Wire a form: error display, busy state, and submit → handler. */
 function wire(form, onSubmit) {
   const error = form.querySelector('.signin__error');
@@ -122,7 +149,7 @@ export function signIn({ notice = '', email = '', console: forConsole = false } 
   return new Promise((resolve) => {
     const r = shell(html`
       <form class="signin__card" novalidate>
-        ${brandSmall()}
+        ${forConsole ? brandSmall() : brandHead()}
         <h2 class="signin__title">${forConsole ? 'FIE Console' : 'Sign in'}</h2>
         <p class="signin__lede">${forConsole ? 'Developer sign-in. Company accounts can’t open the console.' : 'Welcome to FIE. Sign in with the email your invitation was sent to.'}</p>
         <p class="signin__note" role="status" ${notice ? '' : 'hidden'}>${notice}</p>
@@ -240,7 +267,7 @@ export function teamSignIn({ notice = '' } = {}) {
   return new Promise((resolve) => {
     const r = shell(html`
       <form class="signin__card" novalidate>
-        ${brandSmall()}
+        ${brandHead()}
         <h2 class="signin__title">Sign in</h2>
         <p class="signin__lede">Enter your company’s name. You’ll pick your name next, then your PIN.</p>
         <p class="signin__note" role="status" ${notice ? '' : 'hidden'}>${notice}</p>
@@ -276,7 +303,7 @@ function pickPerson(found) {
     const people = found.members || [];
     const r = shell(html`
       <div class="signin__card signin__card--wide">
-        ${brandSmall()}
+        ${brandHead(found.companyId)}
         <h2 class="signin__title">Who’s signing in?</h2>
         <p class="signin__lede">${found.name}</p>
         ${people.length > 6 ? html`
@@ -333,7 +360,7 @@ function enterPin(found, person) {
   return new Promise((resolve) => {
     const r = shell(html`
       <form class="signin__card" novalidate>
-        ${brandSmall()}
+        ${brandHead(found.companyId)}
         <h2 class="signin__title">Hello, ${first}</h2>
         <p class="signin__lede">${found.name}</p>
         ${pinInput('pin', 'Your 6-digit PIN', 'current-password')}
@@ -402,7 +429,7 @@ function setUpPin(found, person) {
   return new Promise((resolve) => {
     const r = shell(html`
       <form class="signin__card" novalidate>
-        ${brandSmall()}
+        ${brandHead(found.companyId)}
         <h2 class="signin__title">Set up your PIN</h2>
         <p class="signin__lede">${person.label} · ${found.name}. Enter the setup code you were given, then choose a 6-digit PIN only you know.</p>
         <label class="signin__field">
@@ -604,7 +631,7 @@ export function forgot(email = '') {
   return new Promise((resolve) => {
     const r = shell(html`
       <form class="signin__card" novalidate>
-        ${brandSmall()}
+        ${brandHead()}
         <h2 class="signin__title">Reset your password</h2>
         <p class="signin__lede">Enter your email. We’ll send you a link to choose a new password.</p>
         <label class="signin__field">

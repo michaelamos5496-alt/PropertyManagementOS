@@ -851,6 +851,7 @@ await step('sign out', async () => {
   await menuItem('signout');
   await until(`document.querySelector('.signin form [name=password]')`, 'sign-in after sign-out', 15000);
   check('signing out returns to the sign-in screen', true);
+  check('the sign-in screen carries the company’s name this device signs in to', /Kwahu Lettings/.test(await text('.signin__company')));
   check('no session or company data is left in storage', await ev(`!localStorage.getItem('fie.auth') && !sessionStorage.getItem('fie.auth') && !JSON.stringify(localStorage).includes('Osu Court')`));
   await shot('10-signin-phone');
   check('sign-in fits a phone', !(await overflow()));

@@ -81,6 +81,7 @@ export function openTenantForm({ orgId, tenant = null, onSaved }) {
 
         ${section('Identification', html`
           <div class="form-grid">
+            <div data-when="individual">${field({ name: 'gender', label: 'Gender', optional: true, hint: 'In a hostel, a room’s girls / boys / mixed follows its tenants.', control: html`<select class="input" name="gender"><option value="">Not recorded</option>${options([['female', 'Female'], ['male', 'Male']], t.gender || '')}</select>` })}</div>
             ${field({ name: 'idType', label: 'ID type', optional: true, control: html`<select class="input" name="idType"><option value="">Not recorded</option>${options(Object.entries(TENANT_ID_TYPES), t.idType)}</select>` })}
             ${field({ name: 'idNumber', label: 'ID number', optional: true, hint: 'Ghana Card: GHA-123456789-0', control: html`<input class="input input--caps num" name="idNumber" value="${t.idNumber || ''}" maxlength="40" autocomplete="off">` })}
             ${field({ name: 'occupation', label: html`<span data-when="individual">Occupation</span><span data-when="company">Business sector</span>`, optional: true, control: html`<input class="input" name="occupation" value="${t.occupation || ''}" maxlength="80" autocomplete="off">` })}

@@ -38,6 +38,7 @@ export const IMPORT_COLUMNS = [
   ['leaseRent', 'Lease rent', 'The rent the tenant pays each period. Empty means the unit rent.', ['tenant rent', 'agreed rent', 'rent paid', 'lease amount']],
   ['deposit', 'Deposit', 'Optional. The deposit agreed in the lease.', ['security deposit', 'deposit amount']],
   ['paidUpTo', 'Rent paid up to', 'Optional. The last day the tenant has already paid for. FIE tracks rent from the day after; empty means from the lease start.', ['paid up to', 'paid until', 'paid to', 'rent paid until']],
+  ['gender', 'Tenant gender', 'Optional: Female or Male. In a hostel, a room’s girls / boys / mixed follows its tenants.', ['gender', 'sex']],
 ];
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -121,7 +122,7 @@ export function importTemplate(propertyId) {
     || a.label.localeCompare(b.label, undefined, { numeric: true }));
   const rows = [IMPORT_COLUMNS.map(([, header]) => header)];
   for (const u of units) {
-    rows.push([byId(db.buildings, u.buildingId)?.name || '', floorName(byId(db.floors, u.floorId)), u.label, UNIT_TYPES[u.type]?.label || '', '', '', '', '', '', '', '', '', '', '', '']);
+    rows.push([byId(db.buildings, u.buildingId)?.name || '', floorName(byId(db.floors, u.floorId)), u.label, UNIT_TYPES[u.type]?.label || '', '', '', '', '', '', '', '', '', '', '', '', '']);
   }
   const help = [
     ['How to fill in the import sheet'],
@@ -136,10 +137,10 @@ export function importTemplate(propertyId) {
     [''],
     ['Example'],
     IMPORT_COLUMNS.map(([, header]) => header),
-    ['Block A', 'Ground floor', 'A-101', 'Apartment', '1500', 'Monthly', 'Ama Boateng', '024 412 3456', 'ama@example.com', '', '01/09/2026', '31/08/2027', '1500', '3000', '30/11/2026'],
+    ['Block A', 'Ground floor', 'A-101', 'Apartment', '1500', 'Monthly', 'Ama Boateng', '024 412 3456', 'ama@example.com', '', '01/09/2026', '31/08/2027', '1500', '3000', '30/11/2026', 'Female'],
   ];
   return [
-    { name: 'Units and tenants', rows, header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15] },
+    { name: 'Units and tenants', rows, header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15, 13] },
     { name: 'How to fill it in', rows: help, widths: [22, 110] },
   ];
 }
@@ -212,6 +213,14 @@ export function checkNewProperty(orgId, input) {
 /* ---- Planning ------------------------------------------------------------ */
 
 const fail = (row, message) => row.problems.push(message);
+/** Female / Male (F, M, girl, boy, woman, man); '' when empty; null when it can't be read. */
+export function parseGender(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (/^(f|female|woman|women|girl|girls|lady)$/.test(s)) return 'female';
+  if (/^(m|male|man|men|boy|boys|gentleman)$/.test(s)) return 'male';
+  return null;
+}
 
 const FLOOR_WORDS = ['ground', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
 const FLOOR_LABELS = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor', 'Sixth floor'];
@@ -444,7 +453,13 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
           }
           if (useExisting) row.tenant = { action: 'existing', id: useExisting.id, name: useExisting.name, phone: cleanPhone(useExisting.phone) };
           else if (!row.tenant) {
-            const input = { type: 'individual', name: tenantName, phone, email: get(cells, 'email'), idType: ghanaCard ? 'ghana_card' : '', idNumber: ghanaCard };
+            const genderRaw = get(cells, 'gender');
+            const gender = parseGender(genderRaw);
+            if (gender === null) fail(row, `“${genderRaw}” isn’t a gender FIE records. Use Female or Male, or leave it empty.`);
+            // An email another tenant already has can't be used twice: a different person is added without it.
+            const keepEmail = !(lookalike && email && String(lookalike.email || '').toLowerCase() === email);
+            const input = { type: 'individual', name: tenantName, phone, email: keepEmail ? get(cells, 'email') : '', idType: ghanaCard ? 'ghana_card' : '', idNumber: ghanaCard, gender: gender || '' };
+            if (!keepEmail) row.notes.push(`Added without the email ${email}: it belongs to ${lookalike.name}.`);
             try {
               checkTenantInput(orgId, input);
               row.tenant = { action: 'new', name: tenantName, phone, input };
