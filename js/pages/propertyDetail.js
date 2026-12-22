@@ -28,6 +28,7 @@ import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.
 import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
 import { termLabel } from '../services/rentSchedule.js';
 import { sweepPage } from '../components/rowSweep.js';
+import { genderSwitch, genderFilter, GENDER_FILTERS } from '../components/genderControls.js';
 
 // What the signed-in member may change (their role; see services/access.js).
 const canEditProperty = () => repo.can('properties', 'manage');
@@ -287,7 +288,9 @@ function unitTile(p, u) {
  * Tiles for a list of units: a room let by the bed is one tile, its beds
  * small links inside it (each bed keeps its own tenant and lease).
  */
-function unitTiles(p, units) {
+function unitTiles(p, units, gender = 'all') {
+  // Hostels: show only rooms for girls, boys or mixed when filtered.
+  if (gender !== 'all') units = units.filter((u) => u.roomGender === gender);
   const out = [];
   const rooms = new Map();
   for (const u of units) {
@@ -317,6 +320,15 @@ function roomTile(p, room, beds) {
         ${beds.map((b) => html`<span class="bed-chip bed-chip--${b.status}" title="Bed ${b.bed}: ${b.tenantName || UNIT_STATUS[b.status].label}" aria-hidden="true">${b.bed}</span>`)}
       </span>
     </a>`;
+}
+
+/** Hostels: rooms (a room let by the bed counts once) for each gender, and all. */
+function roomGenderCounts(units) {
+  const rooms = new Map();
+  for (const u of units) if (!rooms.has(u.room || u.label)) rooms.set(u.room || u.label, u.roomGender);
+  const counts = { all: rooms.size, female: 0, male: 0, mixed: 0 };
+  for (const g of rooms.values()) if (g in counts) counts[g] += 1;
+  return counts;
 }
 
 /** "4 units" or, with rooms let by the bed, "1 room · 4 beds" */
@@ -366,7 +378,8 @@ function archivedSection(p) {
     </article>`;
 }
 
-function structureTab(p, { showArchived }) {
+function structureTab(p, { showArchived, gender = 'all' }) {
+  const hostel = Boolean(repo.catalog.PROPERTY_TYPES[p.type]?.byBed);
   const archivedTotal = p.archivedStructure.buildings.length + p.archivedStructure.floors.length + p.archivedStructure.units.length;
   const editable = !p.archived && canEditProperty();
   const toolbar = html`
@@ -374,10 +387,7 @@ function structureTab(p, { showArchived }) {
       <div class="legend" aria-label="Unit status legend">
         ${Object.entries(UNIT_STATUS).map(([k, v]) => html`<span class="legend__item"><span class="legend__swatch" style="--swatch:var(--unit-${k})"></span>${v.label}</span>`)}
       </div>
-      ${repo.catalog.PROPERTY_TYPES[p.type]?.byBed ? html`
-        <div class="legend" aria-label="Room gender legend">
-          ${Object.values(repo.catalog.HOSTEL_GENDERS).map((g) => html`<span class="legend__item"><span class="legend__swatch legend__swatch--block" style="--swatch:${g.color}"></span>${g.label}</span>`)}
-        </div>` : ''}
+
       <div class="row gap-2 ml-auto" style="flex-wrap:wrap">
         ${archivedTotal || showArchived ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="toggle-archived" aria-pressed="${showArchived}">${icon('archive', 14)} ${showArchived ? 'Hide' : 'Show'} archived${archivedTotal ? html` <span class="tab__count">${archivedTotal}</span>` : ''}</button>` : ''}
         ${editable ? html`
@@ -385,7 +395,12 @@ function structureTab(p, { showArchived }) {
           <button class="btn btn--secondary btn--sm" type="button" data-action="add-floor">${icon('stairs', 14)} Add floor</button>
           <button class="btn btn--primary btn--sm" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>` : ''}
       </div>
-    </div>`;
+    </div>
+    ${hostel ? html`
+      <div class="toolbar structure-toolbar">
+        <div class="gender-row"><span class="gender-row__label">Show</span>${genderFilter(gender, roomGenderCounts(p.units))}</div>
+        <div class="gender-row ml-auto"><span class="gender-row__label">Hostel for</span>${genderSwitch({ value: p.gender || 'mixed', label: 'Hostel for', disabled: !editable })}</div>
+      </div>` : ''}`;
 
   if (!p.buildings.length && !p.directUnits.length) {
     return html`
@@ -426,7 +441,7 @@ function structureTab(p, { showArchived }) {
                 ${editable ? html`<span class="floor__menu">${menuButton('data-floor-menu', f.id, `Actions for ${b.name}, ${f.name}`)}</span>` : ''}
               </div>
               <div class="unit-tiles">
-                ${unitTiles(p, f.units)}
+                ${unitTiles(p, f.units, gender)}
                 ${editable ? addTile(`data-add-unit-floor="${f.id}" data-building="${b.id}"`, `Add a unit to ${b.name}, ${f.name}`, repo.catalog.PROPERTY_TYPES[p.type]?.byBed ? 'Add room' : 'Add unit') : ''}
               </div>
             </div>`)
@@ -445,7 +460,7 @@ function structureTab(p, { showArchived }) {
             </div>
           </div>
           <div class="unit-tiles">
-            ${unitTiles(p, p.directUnits)}
+            ${unitTiles(p, p.directUnits, gender)}
             ${editable ? addTile('data-add-unit-direct', 'Add a room directly under the property') : ''}
           </div>
         </article>` : ''}
@@ -533,10 +548,12 @@ function variantsTab(p) {
 /* Units table                                                             */
 /* ---------------------------------------------------------------------- */
 
-function unitsTable(p, filter, q) {
+function unitsTable(p, filter, q, gender = 'all') {
   const needle = q.trim().toLowerCase();
+  const hostel = Boolean(repo.catalog.PROPERTY_TYPES[p.type]?.byBed);
   const rows = p.units
     .filter((u) => filter === 'all' || u.status === filter)
+    .filter((u) => gender === 'all' || u.roomGender === gender)
     .filter((u) => !needle || `${u.label} ${u.typeLabel} ${u.variantName || ''} ${u.placement} ${u.tenantName || ''}`.toLowerCase().includes(needle));
   return html`
     <div class="toolbar">
@@ -550,6 +567,7 @@ function unitsTable(p, filter, q) {
           return html`<button class="segmented__option" type="button" data-unit-filter="${f.id}" aria-pressed="${f.id === filter}">${f.label} <span class="tab__count">${count}</span></button>`;
         })}
       </div>
+      ${hostel ? genderFilter(gender, roomGenderCounts(p.units)) : ''}
       ${p.archived || !canEditProperty() ? '' : html`<button class="btn btn--primary btn--sm ml-auto" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>`}
     </div>
     <div class="card card--flush">
@@ -566,7 +584,7 @@ function unitsTable(p, filter, q) {
                       <a class="table__primary" href="${unitHref(p, u)}">${u.label}</a>
                     </div>
                   </td>
-                  <td>${u.placement}</td>
+                  <td>${u.placement}${u.roomGender ? html`<span class="table__sub"><span class="gender-dot" style="--g:${repo.catalog.HOSTEL_GENDERS[u.roomGender].color};display:inline-block;margin-right:5px"></span>${u.roomGenderLabel}</span>` : ''}</td>
                   <td>${u.variantName || u.typeLabel}${unitSpec(u) ? html`<span class="table__sub">${u.variantName ? `${u.typeLabel} · ` : ''}${unitSpec(u)}</span>` : ''}</td>
                   <td class="is-num">${u.sizeSqm ? `${u.sizeSqm} m²` : '—'}</td>
                   <td class="is-num">${money(u.rent, { whole: true })}<span class="table__sub">${u.frequencyLabel.toLowerCase()}</span></td>
@@ -812,6 +830,7 @@ export default async function propertyDetailPage(ctx) {
     unitQuery: query.uq || '',
     activityFilter: ACTIVITY_FILTERS.some((f) => f.id === query.activity) ? query.activity : 'all',
     showArchived: query.archived === '1',
+    gender: GENDER_FILTERS.includes(query.gender) ? query.gender : 'all',
   };
   const s = p.stats;
   const editable = !p.archived;
@@ -821,7 +840,7 @@ export default async function propertyDetailPage(ctx) {
       case 'details': return detailsTab(p);
       case 'structure': return structureTab(p, state);
       case 'variants': return variantsTab(p, state);
-      case 'units': return unitsTable(p, state.unitFilter, state.unitQuery);
+      case 'units': return unitsTable(p, state.unitFilter, state.unitQuery, state.gender);
       case 'tenants': return tenantsTab(p);
       case 'leases': return leasesTab(p);
       case 'payments': return paymentsTab(p);
@@ -1051,6 +1070,18 @@ export default async function propertyDetailPage(ctx) {
         selectTab(ids[(next + ids.length) % ids.length], { focus: true });
       }));
 
+      cleanup.add(delegate(root, 'click', '[data-gender-filter]', (_e, el) => {
+        state.gender = el.dataset.genderFilter;
+        rerender();
+        ctx.setQuery({ gender: state.gender === 'all' ? null : state.gender });
+      }));
+      cleanup.add(delegate(root, 'click', '[data-set-gender]', async (_e, el) => {
+        if (el.getAttribute('aria-pressed') === 'true') return;
+        try {
+          await repo.setHostelGender(p.id, { gender: el.dataset.setGender });
+          toast({ title: `${p.name} is for ${repo.catalog.HOSTEL_GENDERS[el.dataset.setGender].label.toLowerCase()}`, text: 'Rooms without their own setting follow it.', tone: 'success' });
+        } catch (error) { toast({ title: 'Couldn’t change it', text: error.message, tone: 'danger' }); }
+      }));
       cleanup.add(delegate(root, 'click', '[data-unit-filter]', (_e, el) => {
         state.unitFilter = el.dataset.unitFilter;
         rerender();

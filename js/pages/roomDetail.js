@@ -16,6 +16,8 @@ import {
   UNIT_STATUS, CHARGE_STATUS, MAINTENANCE_STATUS, ACTIVITY_ICONS,
 } from '../components/ui.js';
 import { openActionMenu } from '../components/actionMenu.js';
+import { genderSwitch } from '../components/genderControls.js';
+import { toast } from '../components/toast.js';
 import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref } from '../components/maintenanceViews.js';
 
@@ -167,6 +169,11 @@ export default async function roomDetailPage(ctx) {
           ${fact('sparkle', 'Furnishing', first.furnishingLabel || 'Not recorded')}
           ${fin && owed ? fact('wallet', 'Owed', html`<span class="text-danger num">${money(owed)}</span>`) : ''}
         </div>
+        ${first.roomGender && editable && repo.can('properties', 'manage') ? html`
+          <div class="gender-row" style="margin-top:16px">
+            <span class="gender-row__label">${first.room ? `Room ${first.room} is for` : 'Room for'}</span>
+            ${genderSwitch({ value: first.genderOwn ? first.gender : '', inherit: true, hostelGender: p.gender || 'mixed' })}
+          </div>` : ''}
       </article>
     </section>
 
@@ -298,6 +305,14 @@ export default async function roomDetailPage(ctx) {
       cleanup.add(delegate(root, 'click', '[data-action]', (_e, el) => run[el.dataset.action]?.()));
       cleanup.add(delegate(root, 'click', '[data-bed-lease]', (event, el) => { event.stopPropagation(); run.lease(el.dataset.bedLease); }));
       // Bed rows (and lease rows) open on click through bindLeaseActions.
+      cleanup.add(delegate(root, 'click', '[data-set-gender]', async (_e, el) => {
+        if (el.getAttribute('aria-pressed') === 'true') return;
+        const g = el.dataset.setGender;
+        try {
+          await repo.setRoomGender(first.id, { gender: g });
+          toast({ title: `${first.room ? `Room ${first.room}` : `Unit ${first.label}`} is ${g ? `for ${repo.catalog.HOSTEL_GENDERS[g].label.toLowerCase()}` : 'as the hostel'}`, tone: 'success' });
+        } catch (error) { toast({ title: 'Couldn’t change it', text: error.message, tone: 'danger' }); }
+      }));
       bindLeaseActions(root, cleanup, (id) => leaseHistory.find((l) => l.id === id));
       return cleanup.run;
     },

@@ -1072,6 +1072,42 @@ export async function updateUnit(unitId, input) {
   return clone(describeUnit(unit));
 }
 
+/**
+ * Hostels: who a room is for. Set on one unit; a room let by the bed changes
+ * for all of its beds. gender: 'female' | 'male' | 'mixed', or '' to follow the hostel.
+ */
+export async function setRoomGender(unitId, input) {
+  await latency(60);
+  const unit = requireLive(byId(db.units, unitId), 'Unit');
+  const property = requireLive(scopeProperty(unit.propertyId), 'Property');
+  if (!PROPERTY_TYPES[property.type]?.byBed) fail('Room gender applies to hostels only.');
+  const gender = input?.gender ?? '';
+  if (gender !== '' && !HOSTEL_GENDERS[gender]) fail('Choose girls, boys, mixed or the hostel’s setting.', 'gender');
+  const units = unit.room ? liveUnitsOf(property.id).filter((u) => u.room === unit.room) : [unit];
+  const now = new Date().toISOString();
+  for (const u of units) Object.assign(u, { gender, updatedAt: now });
+  const name = unit.room ? `Room ${unit.room}` : `Unit ${unit.label}`;
+  logActivity({
+    organisationId: property.organisationId, propertyId: property.id, unitId, type: 'unit', title: 'Room gender changed',
+    detail: `${name} · ${gender ? HOSTEL_GENDERS[gender].label : `as the hostel (${HOSTEL_GENDERS[property.gender]?.label || 'Mixed'})`}`,
+  });
+  commit({ type: 'unit:updated', id: unitId });
+  return clone(describeUnit(unit));
+}
+
+/** Hostels: who the hostel is for ('female' | 'male' | 'mixed'). Rooms without their own setting follow it. */
+export async function setHostelGender(propertyId, input) {
+  await latency(60);
+  const property = requireLive(scopeProperty(propertyId), 'Property');
+  if (!PROPERTY_TYPES[property.type]?.byBed) fail('Gender applies to hostels only.');
+  const gender = input?.gender;
+  if (!HOSTEL_GENDERS[gender]) fail('Choose girls, boys or mixed.', 'gender');
+  Object.assign(property, { gender, updatedAt: new Date().toISOString() });
+  logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'property', title: 'Hostel gender changed', detail: `${property.name} · ${HOSTEL_GENDERS[gender].label}` });
+  commit({ type: 'property:updated', id: property.id });
+  return clone(describeProperty(property));
+}
+
 export async function archiveUnit(unitId) {
   await latency(180);
   const unit = requireLive(byId(db.units, unitId), 'Unit');

@@ -15,6 +15,8 @@ import {
   UNIT_STATUS, LEASE_STATUS, CHARGE_STATUS, MAINTENANCE_STATUS, ACTIVITY_ICONS,
 } from '../components/ui.js';
 import { openActionMenu } from '../components/actionMenu.js';
+import { genderSwitch } from '../components/genderControls.js';
+import { toast } from '../components/toast.js';
 import { openUnitForm, openSplitBedsForm, archiveWithConfirm, restoreArchived } from '../components/structureForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { tenancyCard, leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
@@ -117,6 +119,11 @@ export default async function unitDetailPage(ctx) {
           ${fact('layers', 'Placement', html`<a href="${propertyHref}?tab=structure">${u.placement}</a>`)}
           ${specs}
         </div>
+        ${u.roomGender && editUnit ? html`
+          <div class="gender-row" style="margin-top:16px">
+            <span class="gender-row__label">${u.room ? `Room ${u.room} is for` : 'Room for'}</span>
+            ${genderSwitch({ value: u.genderOwn ? u.gender : '', inherit: true, hostelGender: p.gender || 'mixed' })}
+          </div>` : ''}
         ${let_ ? html`<div class="notice" style="margin-top:16px">${icon('key', 16)}<span>Let to ${u.tenant?.name || 'a tenant'}. Availability changes through the lease.</span></div>` : ''}
       </article>
     </section>
@@ -274,6 +281,14 @@ export default async function unitDetailPage(ctx) {
       }));
       cleanup.add(delegate(root, 'click', '[data-action]', (_e, el) => run[el.dataset.action]?.()));
       bindIssueCard(root, cleanup);
+      cleanup.add(delegate(root, 'click', '[data-set-gender]', async (_e, el) => {
+        if (el.getAttribute('aria-pressed') === 'true') return;
+        const g = el.dataset.setGender;
+        try {
+          await repo.setRoomGender(u.id, { gender: g });
+          toast({ title: `${u.room ? `Room ${u.room}` : `Unit ${u.label}`} is ${g ? `for ${repo.catalog.HOSTEL_GENDERS[g].label.toLowerCase()}` : 'as the hostel'}`, tone: 'success' });
+        } catch (error) { toast({ title: 'Couldn’t change it', text: error.message, tone: 'danger' }); }
+      }));
       bindLeaseActions(root, cleanup, (id) => [u.lease, u.upcomingLease, ...u.leaseHistory].find((l) => l?.id === id));
       return cleanup.run;
     },

@@ -516,3 +516,10 @@ a.kpi:hover { background: rgba(255, 255, 255, 0.1); }
 }
 .briefing-kpis > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .upcoming-card__later { margin-top: auto; padding-top: var(--space-3); }
+
+/* Hostel gender switches and filters (js/components/genderControls.js) */
+.segmented--gender { flex-wrap: wrap; max-width: 100%; }
+.segmented--gender .segmented__option { display: inline-flex; align-items: center; gap: 6px; }
+.gender-dot { flex: none; width: 9px; height: 9px; border-radius: 3px; background: var(--g); }
+.gender-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.gender-row__label { font-size: var(--text-sm); color: var(--color-ink-3); }
