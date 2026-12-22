@@ -466,3 +466,5 @@ a.unit-tile { color: inherit; text-decoration: none; }
 /* Import: suggested fixes under a problem */
 .import-fixes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px 19px; }
 .btn--xs { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 999px; }
+.import-tidied { display: flex; gap: var(--space-2); align-items: flex-start; margin: 0 0 2px; color: var(--color-success, var(--color-accent-strong)); font-size: var(--text-sm); }
+.import-tidied svg { flex: none; margin-top: 2px; }

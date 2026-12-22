@@ -300,3 +300,23 @@ t('applying the suggested fixes leaves only the row that needs a person', mp.cou
 t('…with the values fixed in the sheet', mp.rows[0].unit.type === 'room' && mp.rows[0].unit.rent === 1200 && mp.rows[0].lease && mp.rows[1].lease.input.deposit === 500, mp.rows[0]);
 const left = applyImportFix(messy, 3, null);
 t('a row can be left out', planImport(varP.id, left, { today }).rows.every((r) => r.line !== 3));
+const odd = planImport(varP.id, [H,
+  row({ unit: 'N-01', category: 'Room', rent: '900', tenant: 'Kofi Odd', phone: '0244123470', email: 'Kofi@Gmail .com', idNumber: 'GHA 123456789 0', start: '31/08/2027', end: '01/09/2026' }),
+  row({ unit: 'N-02', category: 'Room', rent: '900', tenant: 'Yaw Odd', phone: '0244123471', start: '01/09/2026', end: '31/08/2027', leaseRent: '' }),
+], { today });
+const oddFix = odd.rows[0].problemFixes.flat().map((f) => f.label);
+t('more fixes: a badly typed email, swapped lease dates', oddFix.includes('Use “kofi@gmail.com”') && oddFix.some((l) => /^Swap the dates/.test(l)), [odd.rows[0].problems, oddFix]);
+const card = planImport(varP.id, [H, row({ unit: 'N-03', category: 'Room', rent: '900', tenant: 'Esi Card', phone: '0244123472', idNumber: 'GHA 123456789 0' })], { today });
+t('…and a Ghana Card typed with spaces', card.rows[0].problemFixes.flat().some((f) => f.label === 'Use “GHA-123456789-0”'), card.rows[0].problemFixes);
+t('every problem has at least one way round it', odd.rows.every((r) => r.problems.every((_p, i) => r.problemFixes[i].length)), odd.rows.map((r) => r.problemFixes));
+// ---- 11. Any kind of ID, not just the Ghana Card
+const { parseIdType } = await import(P + '/js/services/importService.js');
+t('ID types read any common way', parseIdType('Voters ID') === 'voter_id' && parseIdType('passport') === 'passport' && parseIdType('NHIS') === 'nhis' && parseIdType("Driver's license") === 'drivers_licence' && parseIdType('') === '' && parseIdType('library card') === null);
+const ids = planImport(varP.id, [H,
+  row({ unit: 'P-01', category: 'Room', rent: '900', tenant: 'Pass Port', phone: '0244123480', idType: 'Passport', idNumber: 'G1234567' }),
+  row({ unit: 'P-02', category: 'Room', rent: '900', tenant: 'Card Only', phone: '0244123481', idNumber: 'GHA-123456789-1' }),
+  row({ unit: 'P-03', category: 'Room', rent: '900', tenant: 'Odd Id', phone: '0244123482', idType: 'Pasport', idNumber: 'X1' }),
+], { today });
+t('a passport is recorded as a passport', ids.rows[0].tenant?.input.idType === 'passport' && ids.rows[0].tenant.input.idNumber === 'G1234567', ids.rows[0]);
+t('a GHA- number with no type is a Ghana Card', ids.rows[1].tenant?.input.idType === 'ghana_card', ids.rows[1]);
+t('a misspelt ID type is fixed to the closest', ids.rows[2].problemFixes?.flat().some((f) => f.label === 'Use “Passport”'), ids.rows[2]);

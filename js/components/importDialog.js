@@ -8,7 +8,7 @@
 import { html, mount } from '../utils/dom.js';
 import { money, pluralize, date } from '../utils/format.js';
 import * as repo from '../services/repository.js';
-import { importTemplate, planImport, IMPORT_COLUMNS, newPropertyTemplate, readNewProperty, checkNewProperty, applyImportFix } from '../services/importService.js';
+import { importTemplate, planImport, IMPORT_COLUMNS, newPropertyTemplate, readNewProperty, checkNewProperty, applyImportFix, cellOf } from '../services/importService.js';
 import { readSpreadsheet, readWorkbook, writeXlsx } from '../utils/xlsx.js';
 import { PROPERTY_TYPES, REGIONS } from '../data/catalog.js';
 import { field, readForm, applyServerError, formErrorBanner } from './formKit.js';
@@ -48,6 +48,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
   let busy = false;
   let onlyProblems = false;
   let choices = {}; // duplicate rows: what to do with each ({ [row]: option })
+  let tidied = new Map(); // row → what FIE reformatted in it when the file was read
 
   const dialog = openModal({
     title: newProperty ? 'New property from Excel' : 'Import from Excel',
@@ -100,6 +101,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
     try {
       const buffer = await file.arrayBuffer();
       choices = {};
+      tidied = new Map();
       if (newProperty) {
         const read = readNewProperty(await readWorkbook(buffer, file.name), file.name);
         sheet = read.rows;
@@ -111,6 +113,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
       plan = planImport(target(), sheet, { choices });
       if (plan.error) { showStart(plan.error); return; }
       if (!plan.rows.length) { showStart('The sheet has no rows under its headings.'); return; }
+      tidy();
       showPreview();
     } catch (e) {
       showStart(e?.message || 'FIE couldn’t read that file. Save it as .xlsx or .csv and try again.');
@@ -153,6 +156,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
       property = { id: null, organisationId: orgId, name: clean.name, type: clean.type };
       plan = sheet.length ? planImport(target(), sheet, { choices }) : { rows: [], missing: [], counts: { ready: 0, problems: 0, duplicates: 0 } };
       if (plan.error) { showStart(plan.error); return; }
+      if (sheet.length) tidy();
       showPreview();
     } catch (e) { showDetails({ details, found: true }, e); }
   }
@@ -162,6 +166,21 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
   // "Apply all" makes only real corrections, never leaving data out (fallbacks are for the user to choose).
   const firstFixes = () => plan.rows.flatMap((r) => (r.problemFixes || []).map((list) => list?.find((f) => !f.fallback)).map((f) => f && { line: r.line, set: f.set }).filter(Boolean));
   const fixable = () => firstFixes().length;
+  const headerOf = (key) => IMPORT_COLUMNS.find(([k]) => k === key)?.[1] || key;
+  // Reformat what FIE safely can as the file is read: a few rounds, since one fix can make another possible.
+  const tidy = () => {
+    for (let round = 0; round < 4; round += 1) {
+      const all = firstFixes();
+      if (!all.length) break;
+      for (const f of all) {
+        const notes = tidied.get(f.line) || [];
+        for (const [key, value] of Object.entries(f.set)) notes.push(`${headerOf(key)}: “${cellOf(sheet, f.line, key) || 'empty'}” → “${value}”`);
+        tidied.set(f.line, notes);
+        sheet = applyImportFix(sheet, f.line, f.set);
+      }
+      plan = planImport(target(), sheet, { choices });
+    }
+  };
   const replan = () => { plan = planImport(target(), sheet, { choices }); showPreview(); };
   const statusOf = (r) => (r.problems.length ? ['danger', 'Fix'] : r.skip ? ['plain', 'Skipped'] : r.duplicate ? ['warning', 'Duplicate'] : ['success', 'Ready']);
   const unitCell = (r) => (r.unit ? html`<b>${r.unit.label}</b><small>${r.unit.action === 'new' ? (r.unit.bedSpaces ? `New room ${r.unit.room} · ${r.unit.bedSpaces} beds · ${r.unit.placement}` : `New · ${r.unit.placement}`) : r.unit.action === 'bed' ? `Bed in new room ${r.unit.room} (row ${r.unit.line})` : r.unit.action === 'same' ? `Same as row ${r.unit.line}` : r.unit.placement}</small>` : r.label ? html`<b>${r.label}</b>` : html`<small class="meta">—</small>`);
@@ -192,6 +211,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
       <div class="import-summary">
         <span class="badge badge--success">${c.ready} ready</span>
         ${c.problems ? html`<span class="badge badge--danger">${c.problems} to fix</span>` : ''}
+        ${tidied.size ? html`<span class="badge badge--info">${pluralize([...tidied.values()].flat().length, 'value')} reformatted</span>` : ''}
         ${fixable() ? html`<button class="btn btn--primary btn--xs" type="button" data-fix-all>${icon('check', 13)} Apply ${pluralize(fixable(), 'suggested fix', 'suggested fixes')}</button>` : ''}
         ${c.duplicates ? html`<span class="badge badge--warning">${pluralize(c.duplicates, 'duplicate')}</span>` : ''}
         ${c.skipped ? html`<span class="meta">${pluralize(c.skipped, 'row')} with nothing to do</span>` : ''}
@@ -225,13 +245,14 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
                   <td>${leaseCell(r)}</td>
                   <td><span class="badge badge--${tone}">${label}</span></td>
                 </tr>
-                ${r.problems.length || r.notes.length || r.duplicate ? html`
+                ${r.problems.length || r.notes.length || r.duplicate || tidied.has(r.line) ? html`
                   <tr class="import-notes ${r.problems.length ? 'is-problem' : r.duplicate ? 'is-duplicate' : ''}"><td></td><td colspan="4">
                     ${r.duplicate ? dupBox(r) : ''}
                     ${r.problems.map((p, pi) => html`
                       <p class="import-problem">${icon('alert', 13)} ${p}</p>
                       ${r.problemFixes?.[pi]?.length ? html`<div class="import-fixes"><span class="meta">Fix:</span>${r.problemFixes[pi].map((f, fi) => html`<button class="btn btn--secondary btn--xs" type="button" data-fix="${r.line}|${pi}|${fi}">${f.label}</button>`)}</div>` : ''}`)}
                     ${r.problems.length ? html`<div class="import-fixes"><button class="btn btn--ghost btn--xs" type="button" data-fix-skip="${r.line}">Leave this row out</button></div>` : ''}
+                    ${(tidied.get(r.line) || []).map((n) => html`<p class="import-tidied">${icon('check', 13)} Reformatted ${n}</p>`)}
                     ${r.notes.map((n) => html`<p class="meta">${n}</p>`)}
                   </td></tr>` : ''}`;
             })}

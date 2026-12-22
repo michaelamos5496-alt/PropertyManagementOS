@@ -18,7 +18,7 @@ import { pricesLocked, checkPropertyInput, BED_LETTERS } from './portfolioServic
 import { rentPeriods } from './rentSchedule.js';
 import { can } from './access.js';
 import { genderFromName } from '../data/firstNames.js';
-import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES, REGIONS } from '../data/catalog.js';
+import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES, REGIONS, TENANT_ID_TYPES } from '../data/catalog.js';
 import { ymd, addDays, isDay } from '../utils/dates.js';
 import { sumMinor, fromMinor } from '../utils/money.js';
 
@@ -33,7 +33,8 @@ export const IMPORT_COLUMNS = [
   ['tenant', 'Tenant name', 'The tenant’s full name, or a company’s name.', ['tenant', 'name', 'full name', 'occupant', 'tenant full name']],
   ['phone', 'Tenant phone', 'Needed with a tenant: 024 412 3456 or +233 24 412 3456. A tenant already in FIE is matched by phone.', ['phone', 'phone number', 'mobile', 'mobile number', 'contact', 'telephone', 'tel']],
   ['email', 'Tenant email', 'Optional.', ['email', 'e-mail', 'email address']],
-  ['ghanaCard', 'Ghana Card number', 'Optional. Like GHA-123456789-0.', ['ghana card', 'id number', 'national id', 'card number']],
+  ['idType', 'ID type', `Optional. One of: ${Object.values(TENANT_ID_TYPES).join(', ')}. Empty with a GHA- number means Ghana Card.`, ['id type', 'identification type', 'type of id', 'id kind', 'document type']],
+  ['idNumber', 'ID number', 'Optional, with its type. A Ghana Card looks like GHA-123456789-0.', ['id number', 'id no', 'ghana card', 'ghana card number', 'national id', 'card number', 'identification number', 'passport number']],
   ['start', 'Lease start', 'The day the lease started, like 01/09/2026. Needed for a lease.', ['start', 'start date', 'from', 'move in', 'move in date', 'lease start date']],
   ['end', 'Lease end', 'The day the lease ends.', ['end', 'end date', 'to', 'until', 'expiry', 'expiry date', 'lease end date']],
   ['leaseRent', 'Lease rent', 'The rent the tenant pays each period. Empty means the unit rent.', ['tenant rent', 'agreed rent', 'rent paid', 'lease amount']],
@@ -44,6 +45,8 @@ export const IMPORT_COLUMNS = [
 ];
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+/** A template row from { column key: value }. */
+const byKeys = (o) => IMPORT_COLUMNS.map(([key]) => o[key] ?? '');
 
 /** Which column holds what: { key: index }. Matches the template's headings and common alternatives. */
 function headerMap(row) {
@@ -92,6 +95,16 @@ export function parseAmount(value) {
   return /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : null;
 }
 
+/** "Ghana card", "passport", "Voters ID", "NHIS" → its key; '' when empty, null when unknown. */
+export function parseIdType(value) {
+  const n = norm(value);
+  if (!n) return '';
+  const aliases = { ghanacard: 'ghana_card', nationalid: 'ghana_card', nia: 'ghana_card', voters: 'voter_id', votersid: 'voter_id', votersidcard: 'voter_id', voterid: 'voter_id', driverslicense: 'drivers_licence', driverslicence: 'drivers_licence', drivinglicence: 'drivers_licence', drivinglicense: 'drivers_licence', license: 'drivers_licence', licence: 'drivers_licence', nhis: 'nhis', nhiscard: 'nhis', healthinsurance: 'nhis', ssnit: 'ssnit', ssnitcard: 'ssnit', noncitizen: 'non_citizen_card', noncitizencard: 'non_citizen_card', residencepermit: 'residence_permit', permit: 'residence_permit', ecowas: 'ecowas_card', ecowascard: 'ecowas_card', studentid: 'student_id', student: 'student_id', staffid: 'staff_id', workid: 'staff_id', businessregistration: 'business_registration', companyregistration: 'business_registration', other: 'other' };
+  if (aliases[n]) return aliases[n];
+  const hit = Object.entries(TENANT_ID_TYPES).find(([key, label]) => norm(key) === n || norm(label) === n);
+  return hit ? hit[0] : null;
+}
+
 function parseCategory(value) {
   const n = norm(value);
   if (!n) return '';
@@ -124,7 +137,7 @@ export function importTemplate(propertyId) {
     || a.label.localeCompare(b.label, undefined, { numeric: true }));
   const rows = [IMPORT_COLUMNS.map(([, header]) => header)];
   for (const u of units) {
-    rows.push([byId(db.buildings, u.buildingId)?.name || '', floorName(byId(db.floors, u.floorId)), u.label, UNIT_TYPES[u.type]?.label || '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+    rows.push(byKeys({ building: byId(db.buildings, u.buildingId)?.name || '', floor: floorName(byId(db.floors, u.floorId)), unit: u.label, category: UNIT_TYPES[u.type]?.label || '' }));
   }
   const help = [
     ['How to fill in the import sheet'],
@@ -139,7 +152,7 @@ export function importTemplate(propertyId) {
     [''],
     ['Example'],
     IMPORT_COLUMNS.map(([, header]) => header),
-    ['Block A', 'Ground floor', 'A-101', 'Apartment', '1500', 'Monthly', 'Ama Boateng', '024 412 3456', 'ama@example.com', '', '01/09/2026', '31/08/2027', '1500', '3000', '30/11/2026', '', 'Female'],
+    byKeys({ building: 'Block A', floor: 'Ground floor', unit: 'A-101', category: 'Apartment', rent: '1500', rentPer: 'Monthly', tenant: 'Ama Boateng', phone: '024 412 3456', email: 'ama@example.com', idType: 'Ghana Card', idNumber: 'GHA-123456789-0', start: '01/09/2026', end: '31/08/2027', leaseRent: '1500', deposit: '3000', paidUpTo: '30/11/2026', gender: 'Female' }),
   ];
   return [
     { name: 'Units and tenants', rows, header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15, 11, 13] },
@@ -231,7 +244,7 @@ const suggest = (row, fixes) => {
 };
 const use = (key, value, label) => (value ? { label: label || `Use “${value}”`, set: { [key]: String(value) } } : null);
 const NO_LEASE = { start: '', end: '', leaseRent: '', deposit: '', paidUpTo: '' };
-const NO_TENANT = { tenant: '', phone: '', email: '', ghanaCard: '', gender: '', ...NO_LEASE };
+const NO_TENANT = { tenant: '', phone: '', email: '', idType: '', idNumber: '', gender: '', ...NO_LEASE };
 
 /** The choice closest to what was written (a typo, a short form, extra words). */
 function closestLabel(raw, labels) {
@@ -275,6 +288,43 @@ function lenientDate(raw) {
   if (m && +m[2] > 12 && +m[1] <= 12) return parseDate(`${m[2]}/${m[1]}/${m[3]}`); // month first
   return null;
 }
+/** "Ama@Gmail .com", "ama(at)gmail,com" → "ama@gmail.com". */
+function emailFix(raw) {
+  const v = String(raw || '').trim().toLowerCase().replace(/\s+/g, '').replace(/\(at\)|\[at\]/g, '@').replace(/,/g, '.').replace(/\.+$/, '');
+  return v && v !== String(raw).trim() && /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(v) ? v : null;
+}
+
+/** "GHA 123456789 0", "123456789-0" → "GHA-123456789-0". */
+function ghanaCardFix(raw) {
+  const d = String(raw || '').replace(/\D/g, '');
+  return d.length === 10 ? `GHA-${d.slice(0, 9)}-${d[9]}` : null;
+}
+
+/** Fixes for a tenant FIE won't accept, by the field it objects to. */
+function tenantFixes(e, { get, phoneRaw }) {
+  switch (e?.field) {
+    case 'name': return [{ fallback: true, label: `Name them “Tenant ${phoneRaw}” for now`, set: { tenant: `Tenant ${phoneRaw}` } }];
+    case 'email': return [use('email', emailFix(get('email'))), { fallback: true, label: 'Leave the email out', set: { email: '' } }];
+    case 'idNumber': case 'idType': return [use('idNumber', ghanaCardFix(get('idNumber'))), { fallback: true, label: 'Leave the ID out', set: { idType: '', idNumber: '' } }];
+    case 'phone': return [use('phone', phoneFix(phoneRaw))];
+    default: return [];
+  }
+}
+
+/** Fixes for lease terms FIE won't accept. */
+function leaseFixes(e, { startDate, endDate }) {
+  const msg = String(e?.message || '');
+  if (e?.field === 'endDate' && startDate && endDate && endDate < startDate) {
+    return [
+      { label: `Swap the dates: ${toDMY(endDate)} to ${toDMY(startDate)}`, set: { start: toDMY(endDate), end: toDMY(startDate) } },
+      use('end', toDMY(endFromStart(startDate)), `End ${toDMY(endFromStart(startDate))}, a year after the start`),
+    ];
+  }
+  if (e?.field === 'endDate' && startDate) return [use('end', toDMY(endFromStart(startDate)), `End ${toDMY(endFromStart(startDate))}, a year after the start`)];
+  if (e?.field === 'paidUpTo') return [{ fallback: true, label: /whole lease/.test(msg) ? 'Leave “paid up to” empty' : 'Charge rent from the lease start', set: { paidUpTo: '' } }];
+  if (e?.field === 'deposit') return [{ fallback: true, label: 'No deposit', set: { deposit: '' } }];
+  return [];
+}
 const toDMY = (day) => (day ? `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}` : '');
 const yearOn = (day, n) => { const v = `${Number(day.slice(0, 4)) + n}${day.slice(4)}`; return isDay(v) ? v : `${Number(day.slice(0, 4)) + n}${day.slice(4, 8)}28`; };
 const endFromStart = (day) => addDays(yearOn(day, 1), -1);
@@ -286,6 +336,13 @@ const nextFreeBed = (g) => { const used = new Set([...g.taken.keys(), ...g.lette
  * `line`; a column the sheet doesn't have is added. Returns a new sheet.
  * set === null leaves the row out (it is emptied).
  */
+/** The text in column `key` of the spreadsheet's row `line` ('' if the sheet has no such column). */
+export function cellOf(sheetRows, line, key) {
+  const headerAt = sheetRows.findIndex((r) => 'unit' in headerMap(r));
+  const map = headerAt < 0 ? {} : headerMap(sheetRows[headerAt]);
+  return key in map ? String(sheetRows[line - 1]?.[map[key]] ?? '').trim() : '';
+}
+
 export function applyImportFix(sheetRows, line, set) {
   const rows = sheetRows.map((r) => [...r]);
   if (!rows[line - 1]) return rows;
@@ -475,6 +532,7 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
     const line = headerAt + i + 2; // the spreadsheet's own row number
     if (!cells.some((c) => String(c || '').trim())) return;
     const row = { line, unit: null, tenant: null, lease: null, problems: [], notes: [] };
+    Object.defineProperty(row, 'cells', { value: cells, enumerable: false });
     out.push(row);
     const label = get(cells, 'unit');
     row.label = label;
@@ -606,7 +664,7 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
     }
 
     // The tenant: matched by phone, or new.
-    const hasTenant = tenantName || phoneRaw || get(cells, 'email') || get(cells, 'ghanaCard');
+    const hasTenant = tenantName || phoneRaw || get(cells, 'email') || get(cells, 'idNumber');
     if (hasTenant) {
       const phone = cleanPhone(phoneRaw);
       if (!phone) (fail(row, 'The tenant’s phone number is missing.'), suggest(row, [{ fallback: true, label: 'Import the unit without the tenant', set: NO_TENANT }]));
@@ -614,7 +672,11 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       else {
         const known = tenants.find((t) => cleanPhone(t.phone) === phone);
         const earlier = fileTenants.get(phone);
-        const ghanaCard = get(cells, 'ghanaCard').toUpperCase().replace(/\s+/g, '');
+        // Identification: the type named, or a Ghana Card when the number looks like one.
+        const idNumber = get(cells, 'idNumber').toUpperCase().replace(/\s+/g, ' ').trim();
+        const idTypeRaw = get(cells, 'idType');
+        const idType = parseIdType(idTypeRaw) || (idNumber && /^GHA/i.test(idNumber.replace(/\W/g, '')) ? 'ghana_card' : '') || (idNumber ? 'other' : '');
+        const ghanaCard = idType === 'ghana_card' ? idNumber.replace(/\s+/g, '') : '';
         const email = get(cells, 'email').toLowerCase();
         // Someone already in FIE with this email or Ghana Card, under another phone number.
         const lookalike = !known && !earlier && tenants.find((t) => !t.archivedAt && ((email && String(t.email || '').toLowerCase() === email) || (ghanaCard && String(t.idNumber || '').toUpperCase().replace(/\s+/g, '') === ghanaCard)));
@@ -661,18 +723,19 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
           }
           if (useExisting) row.tenant = { action: 'existing', id: useExisting.id, name: useExisting.name, phone: cleanPhone(useExisting.phone) };
           else if (!row.tenant) {
+            if (parseIdType(idTypeRaw) === null) (fail(row, `“${idTypeRaw}” isn’t a kind of ID FIE knows. Use one of: ${Object.values(TENANT_ID_TYPES).join(', ')}.`), suggest(row, [use('idType', closestLabel(idTypeRaw, Object.values(TENANT_ID_TYPES))), use('idType', 'Other ID')]));
             const genderRaw = get(cells, 'gender');
             const gender = parseGender(genderRaw);
             if (gender === null) (fail(row, `“${genderRaw}” isn’t a gender FIE records. Use Female or Male, or leave it empty.`), suggest(row, [use('gender', { female: 'Female', male: 'Male' }[genderFromName(tenantName)], `${{ female: 'Female', male: 'Male' }[genderFromName(tenantName)]} (from the name)`), { fallback: true, label: 'Leave it empty', set: { gender: '' } }]));
             // An email another tenant already has can't be used twice: a different person is added without it.
             const keepEmail = !(lookalike && email && String(lookalike.email || '').toLowerCase() === email);
-            const input = { type: 'individual', name: tenantName, phone, email: keepEmail ? get(cells, 'email') : '', idType: ghanaCard ? 'ghana_card' : '', idNumber: ghanaCard, gender: gender || '' };
+            const input = { type: 'individual', name: tenantName, phone, email: keepEmail ? get(cells, 'email') : '', idType, idNumber: idType === 'ghana_card' ? ghanaCard : idNumber, gender: gender || '' };
             if (!keepEmail) row.notes.push(`Added without the email ${email}: it belongs to ${lookalike.name}.`);
             try {
               checkTenantInput(orgId, input);
               row.tenant = { action: 'new', name: tenantName, phone, input };
               fileTenants.set(phone, { line, name: tenantName, input });
-            } catch (e) { fail(row, errorText(e)); }
+            } catch (e) { fail(row, errorText(e)); suggest(row, tenantFixes(e, { get: (k) => get(cells, k), phoneRaw })); }
             if (!canTenants) fail(row, 'Your role can’t add tenants.');
           }
         }
@@ -725,13 +788,24 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
           };
           if (terms.endDate < today) row.notes.push('This lease has already ended; it’s added as history.');
           if (terms.deposit > 0) row.notes.push('The deposit is recorded as agreed. If you already hold it, record it as received on the Deposits page.');
-        } catch (e) { fail(row, errorText(e)); }
+        } catch (e) { fail(row, errorText(e)); suggest(row, leaseFixes(e, { startDate, endDate })); }
       }
       if (!canLeases) fail(row, 'Your role can’t sign leases.');
     }
     if (!row.problems.length && ['existing', 'same'].includes(row.unit?.action) && !row.tenant && !row.lease) row.skip = true;
     if (!row.problems.length && row.unit?.action === 'bed' && !row.tenant && !row.lease) row.skip = true; // an empty bed: made with its room
   });
+
+  for (const r of out) {
+    r.problems.forEach((_p, i) => {
+      if (r.problemFixes?.[i]?.length) return;
+      const has = (k) => k in map && String(r.cells[map[k]] ?? '').trim();
+      const ways = [];
+      if (has('start') || has('end')) ways.push({ fallback: true, label: 'Import without the lease', set: NO_LEASE });
+      if (has('tenant') || has('phone')) ways.push({ fallback: true, label: 'Import the unit without the tenant', set: NO_TENANT });
+      (r.problemFixes ||= [])[i] = ways;
+    });
+  }
 
   const ready = out.filter((r) => !r.problems.length && !r.skip);
   const usedNew = (r) => !r.problems.length && !r.skip && r.unit?.action === 'new';

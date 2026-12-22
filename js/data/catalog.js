@@ -154,7 +154,15 @@ export const TENANT_ID_TYPES = {
   passport: 'Passport',
   voter_id: 'Voter ID',
   drivers_licence: 'Driver’s licence',
+  nhis: 'NHIS card',
+  ssnit: 'SSNIT card',
+  non_citizen_card: 'Non-citizen Ghana Card',
+  residence_permit: 'Residence permit',
+  ecowas_card: 'ECOWAS ID card',
+  student_id: 'Student ID',
+  staff_id: 'Staff / work ID',
   business_registration: 'Business registration',
+  other: 'Other ID',
 };
 
 export const TENANT_TYPES = { individual: 'Individual', company: 'Company' };
