@@ -259,7 +259,7 @@ function moneyFields({ rent = '', rentFrequency = 'monthly', deposit = '', payme
     <div class="form-grid form-grid--3">
       ${field({ name: 'rent', label: `Rent (${sym})`, control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="${rent}" inputmode="decimal">` })}
       ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), rentFrequency)}</select>` })}
-      ${field({ name: 'deposit', label: `Deposit (${sym})`, optional: true, control: html`<input class="input num" name="deposit" type="number" min="0" step="50" value="${deposit}" inputmode="decimal">` })}
+      ${field({ name: 'deposit', label: `Security deposit (${sym})`, optional: true, control: html`<input class="input num" name="deposit" type="number" min="0" step="50" value="${deposit}" inputmode="decimal">` })}
     </div>
     <div class="form-grid">
       ${field({ name: 'paymentDay', label: 'Rent due on day', hint: 'Day of the month rent is expected, 1–28.', control: html`<input class="input num" name="paymentDay" type="number" min="1" max="28" value="${paymentDay}" inputmode="numeric">` })}
@@ -268,7 +268,7 @@ function moneyFields({ rent = '', rentFrequency = 'monthly', deposit = '', payme
 
 const moneyRules = {
   rent: rules.number('Rent', { min: 1, max: 10_000_000, optional: false }),
-  deposit: rules.number('Deposit', { min: 0, max: 100_000_000 }),
+  deposit: rules.number('Security deposit', { min: 0, max: 100_000_000 }),
   paymentDay: rules.number('Payment day', { min: 1, max: 28, integer: true, optional: false }),
 };
 
@@ -378,7 +378,7 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
           <div class="form-grid form-grid--3">${termFields({ start, end: endOfTerm(start, 12) })}</div>
           <div class="notice" data-availability aria-live="polite" hidden></div>`)}
 
-        ${section('Rent & deposit', html`${moneyFields({})}<p class="meta" data-deposit-hint aria-live="polite"></p>`, { lede: 'Filled in from the unit’s asking rent; agree the actual figures with the tenant.' })}
+        ${section('Rent & security deposit', html`${moneyFields({})}<p class="meta" data-deposit-hint aria-live="polite"></p>`, { lede: 'Filled in from the unit’s asking rent; agree the actual figures with the tenant.' })}
         ${section('Notes', field({ name: 'notes', label: 'Notes', full: true, optional: true, control: html`<textarea class="input" name="notes" maxlength="1000" placeholder="Special terms, guarantor, inventory notes…"></textarea>` }))}
         ${demoNotice()}
       </form>`,
@@ -412,7 +412,7 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
     const term = form.elements.termMonths?.value;
     const months = /^\d+$/.test(term || '') ? Number(term) : term === 'academic' ? RENT_FREQUENCIES.academic.months : leaseMonths(form.elements.startDate?.value, form.elements.endDate?.value);
     const byPct = depositFromPercent({ percent: pct, rent, rentFrequency: freq, months });
-    if (depositHint) depositHint.textContent = pct != null ? `This property’s deposit is ${pct}% of the lease’s rent${byPct != null ? `: ${money(byPct)}` : ''}.` : '';
+    if (depositHint) depositHint.textContent = pct != null ? `This property’s security deposit is ${pct}% of the lease’s rent${byPct != null ? `: ${money(byPct)}` : ''}.` : '';
     if (form.elements.deposit.dataset.touched) return;
     if (byPct != null) { form.elements.deposit.value = byPct; return; }
     const monthly = rent / (RENT_FREQUENCIES[freq]?.months || 1);
@@ -530,7 +530,7 @@ export function openRenewLeaseForm({ lease, onSaved }) {
             ${nightsField(stay)}
           </div>
           <div class="notice" data-availability aria-live="polite" hidden></div>`)}
-        ${section('Rent & deposit', moneyFields({ rent: lease.rent, rentFrequency: lease.rentFrequency, deposit: lease.deposit, paymentDay: lease.paymentDay }), { lede: 'Change the rent here if it is being reviewed.' })}
+        ${section('Rent & security deposit', moneyFields({ rent: lease.rent, rentFrequency: lease.rentFrequency, deposit: lease.deposit, paymentDay: lease.paymentDay }), { lede: 'Change the rent here if it is being reviewed.' })}
         ${section('Notes', field({ name: 'notes', label: 'Notes', full: true, optional: true, control: html`<textarea class="input" name="notes" maxlength="1000" placeholder="Rent review, changed terms…"></textarea>` }))}
         <p class="meta" data-rent-change aria-live="polite"></p>
         ${demoNotice()}
@@ -639,7 +639,7 @@ export function openLeaseTermsForm({ lease, onSaved }) {
         ${formErrorBanner()}
         <p class="meta">Dates and rent are fixed once signed: renew the lease to change them, or end it early.</p>
         <div class="form-grid">
-          ${field({ name: 'deposit', label: `Deposit held (${currency().symbol})`, control: html`<input class="input num" name="deposit" type="number" min="0" step="50" value="${lease.deposit}" inputmode="decimal">` })}
+          ${field({ name: 'deposit', label: `Security deposit held (${currency().symbol})`, control: html`<input class="input num" name="deposit" type="number" min="0" step="50" value="${lease.deposit}" inputmode="decimal">` })}
           ${field({ name: 'paymentDay', label: 'Rent due on day', control: html`<input class="input num" name="paymentDay" type="number" min="1" max="28" value="${lease.paymentDay || 1}" inputmode="numeric">` })}
           ${field({ name: 'notes', label: 'Notes', full: true, optional: true, control: html`<textarea class="input" name="notes" maxlength="1000">${lease.notes || ''}</textarea>` })}
         </div>
