@@ -139,6 +139,14 @@ export function createAccess(env = process.env, fetchImpl = fetch) {
     if (!EMAIL.test(form.email)) return json(400, { error: 'invalid_email', field: 'email' });
     if (form.phone && !/^\+?[\d\s-]{7,20}$/.test(form.phone)) return json(400, { error: 'invalid_request', field: 'phone' });
     if (await limited('register', headers, 5, 3600)) return json(429, { error: 'too_many_attempts' });
+    // One email, one company: an email already in a company is turned back
+    // here so the person can use another (the owner's choice over not
+    // revealing it; requests are rate-limited above). A trial's CEO buying
+    // with the same email is the upgrade, so that one goes through.
+    const used = await call(`/rest/v1/company_members?email=eq.${encodeURIComponent(form.email)}&select=authority,companies(is_demo,trial_until)`);
+    const inCompany = (used.ok && Array.isArray(used.data) ? used.data : []).filter((m) => m.companies && !m.companies.is_demo);
+    const upgrade = input.kind !== 'demo' && inCompany.some((m) => m.authority === 'ceo' && m.companies.trial_until);
+    if (inCompany.length && !upgrade) return json(409, { error: 'email_in_use', field: 'email' });
     const r = await svc('svc_register', {
       p_company_name: form.companyName, p_city: form.city, p_currency: form.currency, p_ceo_name: form.ceoName,
       p_email: form.email, p_phone: form.phone, p_estimate: form.estimate, p_message: form.message,

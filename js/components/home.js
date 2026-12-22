@@ -27,7 +27,7 @@ const PLANS = [
   {
     name: 'FIE Licence', for: 'Everything FIE does, for landlords and property companies',
     price: 'GH₵ 15,000', alt: '', per: 'One payment · 3-year licence', featured: true,
-    features: ['Unlimited staff accounts', 'Price fixed for the 3 years', 'Rent tracking and reports', 'Receipts and statements', 'WhatsApp receipts and reminders', 'Import from Excel', 'Your logo and company name', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup'],
+    features: ['Unlimited staff accounts', 'Price fixed for the 3 years', 'Rent tracking and reports', 'Receipts and statements', 'WhatsApp receipts and reminders', 'Import from Excel', 'Your logo and company name', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup', 'Free 15-day trial first'],
   },
 ];
 
@@ -51,7 +51,7 @@ const CONTACT = { company: '', email: '', phone: '', whatsapp: '', location: '' 
 
 
 const STEPS = [
-  ['Request a demo', 'Tell us about your company. The FIE team gets in touch, shows you FIE and sets up your workspace.'],
+  ['Try it free, or buy', 'Request a demo for a free 15-day trial with your own company, or request access to buy FIE straight away. The FIE team gets in touch and sets up your workspace.'],
   ['Set up your buildings', 'Add each building floor by floor, or import your rooms from Excel. Same rooms on every floor? Set one and copy it up.'],
   ['Add tenants and leases', 'Register tenants and their leases, or bring them in from the same spreadsheet. FIE schedules every rent date for the whole lease.'],
   ['Record rent, FIE does the rest', 'Payments, receipts, balances, arrears and reports stay up to date on their own.'],
@@ -79,8 +79,11 @@ const FAQ = [
   ['Which currency does FIE use?', 'Each company chooses its own currency when its workspace is set up, and all of its rent, payments and reports use it.'],
   ['Can I let a room by the bed?', 'Yes. A room can be split into beds, and each bed is let on its own lease to its own tenant, with its own rent.'],
   ['Is my company’s data private?', 'Yes. Each company has its own workspace that other companies cannot see, and within it people see only what their role allows. Every change is recorded with who made it and when.'],
+  ['Is my data backed up?', 'Yes. Each company is backed up separately: FIE keeps automatic restore points as you work, kept for 30 days, and the FIE team can take a copy at any time and restore one company without touching any other.'],
+  ['Can one email run two companies?', 'No. Each email belongs to one company on FIE, so every account clearly belongs to one business. If an email is already in use, the request form asks you to use another one. The one exception is a trial: buy FIE with the same email and your trial company simply carries on.'],
   ['Can I try FIE first?', 'Yes. Request a demo and, once the FIE team approves it, you get your own company free for 15 days. After that it locks until you buy FIE; everything you entered is kept, and buying opens it again exactly as you left it.'],
-  ['How do I get started?', 'Request a demo with your company’s details. The FIE team gets in touch to show you FIE; once your request is approved, you get an email to set your password and open your company’s workspace.'],
+  ['How do I get started?', 'Choose “Free 15-day trial” to try FIE with your own company, or “Buy FIE” to start for real. The FIE team gets in touch; once your request is approved, you get a link to set your password and open your company’s workspace.'],
+  ['What happens when the trial ends?', 'On day 16 the trial company locks, but nothing is deleted. Request access with the same email to buy FIE: once it is approved, your company opens again exactly as you left it, with every property, tenant and payment you entered.'],
   ['Who sets everything up?', 'You choose: set it up yourself or with free guidance from the FIE team, or have the team enter all your properties, tenants and leases for you as a paid service.'],
   ['Can I bring in my existing records?', 'Yes. Download FIE’s Excel template, or use your own sheet, and import your units, tenants and leases in one go, or create a whole new property from a spreadsheet. FIE previews everything before saving, tidies dates, phone numbers and amounts, and suggests a fix for anything it can’t read.'],
   ['Can I send receipts on WhatsApp?', 'Yes. Receipts, tenant and deposit statements and balance reminders open in WhatsApp with the message already typed, from your own number. Nothing is sent until you press Send, and there is no SMS account to pay for.'],
@@ -315,7 +318,7 @@ export function showHome({ signedIn = false, who = '' } = {}) {
                   <h2 class="home-plan__price" id="pricing-title"><span class="home-gradient">${p.price}</span></h2>
                   <p class="home-plan__alt">${p.alt ? `${p.alt} · ` : ''}${p.per}</p>` : html`
                   <h2 class="home-plan__price" id="pricing-title"><span class="home-gradient">Everything included</span></h2>
-                  <p class="home-plan__alt">Request a demo and the FIE team will get back to you about pricing.</p>`}
+                  <p class="home-plan__alt">Try it free for 15 days, or request access and the FIE team will get back to you about pricing.</p>`}
                 <p class="home-plan__for">${p.for}.</p>
                 <ul class="home-plan__list">${p.features.map((f) => html`<li>${icon('checkCircle', 20)}<span>${f}</span></li>`)}</ul>
                 ${MONTHLY.length ? html`
@@ -357,7 +360,7 @@ export function showHome({ signedIn = false, who = '' } = {}) {
         <section class="home-final">
           <div class="home-wrap">
             <h2 class="home-final__title">Run your properties<br><span class="home-gradient">from one calm place.</span></h2>
-            <p class="home-final__sub">${contacts.length ? 'Get started, or get in touch.' : 'Request a demo with your company’s details and the FIE team will get back to you.'}</p>
+            <p class="home-final__sub">${contacts.length ? 'Start a free 15-day trial, buy FIE, or get in touch.' : 'Start a free 15-day trial with your own company, or buy FIE. The FIE team will get back to you.'}</p>
             ${contacts.length ? html`<ul class="home-final__contact">${contacts}</ul>` : ''}
             <div class="home-final__cta">${cta('pill--lg pill--on-dark')}</div>
           </div>

@@ -61,6 +61,22 @@ t('the reply never contains the service key', !JSON.stringify(r).includes(SERVIC
 reset({ svc_register: { duplicate: false } });
 r = await post({ action: 'register', companyName: 'Spam', ceoName: 'Bot', email: 'bot@example.com', website: 'http://x' });
 t('the spam trap answers OK and stores nothing', r.status === 200 && calls.length === 0);
+{
+  const members = (rows) => async (url, init) => (url.includes('/rest/v1/company_members') ? reply(200, rows) : fakeFetch(url, init));
+  const ask = (rows, body) => createAccess({ SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: SERVICE }, members(rows))({ method: 'POST', headers: { 'x-forwarded-for': '10.0.0.9' }, body: { action: 'register', companyName: 'Kwahu Lettings', ceoName: 'Ama Mensah', email: 'ama@example.com', ...body } });
+  reset({ svc_register: { duplicate: false }, svc_owner_emails: [] });
+  let x = await ask([{ authority: 'manager', companies: { is_demo: false, trial_until: null } }], {});
+  t('an email already in a company is turned back, pointing at the email field', x.status === 409 && x.body.error === 'email_in_use' && x.body.field === 'email' && !calls.some((c) => c.path.endsWith('svc_register')));
+  reset({ svc_register: { duplicate: false }, svc_owner_emails: [] });
+  x = await ask([{ authority: 'ceo', companies: { is_demo: false, trial_until: '2027-01-01T00:00:00Z' } }], { kind: 'access' });
+  t('a trial CEO buying with the same email goes through (the upgrade)', x.status === 200 && calls.some((c) => c.path.endsWith('svc_register')));
+  reset({ svc_register: { duplicate: false }, svc_owner_emails: [] });
+  x = await ask([{ authority: 'ceo', companies: { is_demo: false, trial_until: '2027-01-01T00:00:00Z' } }], { kind: 'demo' });
+  t('…but the same trial CEO can’t start a second trial', x.status === 409 && x.body.error === 'email_in_use');
+  reset({ svc_register: { duplicate: false }, svc_owner_emails: [] });
+  x = await ask([{ authority: 'owner', companies: { is_demo: true, trial_until: null } }], {});
+  t('being in the shared demo company doesn’t count', x.status === 200);
+}
 reset();
 t('a bad email is refused', (await post({ action: 'register', companyName: 'Kwahu', ceoName: 'Ama', email: 'nope' })).body.error === 'invalid_email');
 t('a missing company name is refused', (await post({ action: 'register', companyName: 'K', ceoName: 'Ama', email: 'a@example.com' })).body.field === 'companyName');
