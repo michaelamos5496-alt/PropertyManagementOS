@@ -110,6 +110,7 @@ export default async function unitDetailPage(ctx) {
         <p class="eyebrow">Rent</p>
         <div class="unit-rent__amount figure num">${money(u.rent, { whole: u.rent % 1 === 0 })}</div>
         <p class="meta">${u.room ? 'per bed, ' : ''}per ${u.rentPer}${u.rentFrequency !== 'monthly' ? ` · ${money(u.monthlyRent, { whole: true })} a month` : ''}</p>
+        ${u.status === 'occupied' && u.leaseRent != null && Number(u.leaseRent) !== Number(u.rent) ? html`<p class="meta" data-old-rent>The current lease is at ${money(u.leaseRent, { whole: true })} until renewal; new leases use the rent above.</p>` : ''}
         ${u.room ? html`<p class="meta">Room ${u.room}: ${u.roomRentEven ? `${u.roomBeds} beds × ${money(u.rent, { whole: true })} = ` : `${u.roomBeds} beds, `}<strong class="num">${money(u.roomRent, { whole: true })}</strong>${u.roomRentEven ? '' : ' in total'} ${repo.catalog.perPeriod(u.rentPer)}</p>` : ''}
         <div class="unit-facts">
           ${fact('door', 'Category', u.typeLabel)}

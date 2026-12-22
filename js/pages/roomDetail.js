@@ -77,6 +77,8 @@ export default async function roomDetailPage(ctx) {
   const even = beds.every((b) => bedRent(b) === bedRent(first));
   // What the let beds bring in, against what the room brings in when full.
   const earned = beds.filter((b) => b.status === 'occupied').reduce((sum, b) => sum + bedRent(b), 0);
+  // Let beds whose lease rent differs from today's asking rent (e.g. after a variant price change).
+  const onOldRent = beds.filter((b) => b.status === 'occupied' && b.leaseRent != null && Number(b.leaseRent) !== Number(b.rent));
   const per = repo.catalog.perPeriod(first.rentPer);
   const owed = beds.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
 
@@ -162,6 +164,7 @@ export default async function roomDetailPage(ctx) {
         <p class="eyebrow">Rent from let beds</p>
         <div class="unit-rent__amount figure num">${money(earned, { whole: earned % 1 === 0 })}<span class="unit-rent__of"> / ${money(total, { whole: total % 1 === 0 })}</span></div>
         <p class="meta">${per} · ${even ? `${let_} of ${beds.length} beds let × ${money(bedRent(first), { whole: true })} a bed` : `${let_} of ${beds.length} beds let`}</p>
+        ${onOldRent.length ? html`<p class="meta" data-old-rent>Asking rent now ${money(Number(first.rent) || 0, { whole: true })} a bed. ${onOldRent.length === 1 ? '1 let bed pays' : `${onOldRent.length} let beds pay`} the rent in ${onOldRent.length === 1 ? 'its lease' : 'their leases'} until renewal.</p>` : ''}
         <p class="meta">${let_ === beds.length ? 'Every bed is let: the room brings in its full rent.' : `${money(total - earned, { whole: true })} more ${per} when ${beds.length - let_ === 1 ? 'the last bed is' : `the other ${beds.length - let_} beds are`} let.`}</p>
         <div class="unit-facts">
           ${fact('door', 'Category', first.typeLabel)}
