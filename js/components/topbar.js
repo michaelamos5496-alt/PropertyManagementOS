@@ -3,6 +3,7 @@
  * profile / organisation switcher.
  */
 
+import { canGoBack, canGoForward, goBack, goForward } from '../utils/historyNav.js';
 import { html, mount, $ } from '../utils/dom.js';
 import { store } from '../utils/store.js';
 import { timeAgo, money } from '../utils/format.js';
@@ -33,6 +34,11 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
       <button class="icon-btn topbar__menu" type="button" data-action="open-nav" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="${store.get().navOpen}">
         ${icon('menu', 19)}
       </button>
+
+      <div class="topbar__history" role="group" aria-label="Page history">
+        <button class="icon-btn topbar__nav-btn" type="button" data-action="back" aria-label="Back" title="Back" ${canGoBack() ? '' : 'disabled'}>${icon('chevronLeft', 18)}</button>
+        <button class="icon-btn topbar__nav-btn" type="button" data-action="forward" aria-label="Forward" title="Forward" ${canGoForward() ? '' : 'disabled'}>${icon('chevronRight', 18)}</button>
+      </div>
 
       <div class="topbar__context">
         <nav aria-label="Breadcrumb">
@@ -230,6 +236,8 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
     const action = event.target.closest('[data-action]')?.dataset.action;
     const pageAction = event.target.closest('[data-page-action]')?.dataset.pageAction;
     if (pageAction) onPageAction(pageAction, event.target.closest('[data-page-action]'));
+    if (action === 'back') goBack();
+    if (action === 'forward') goForward();
     if (action === 'search') onSearch();
     if (action === 'theme') {
       const next = toggleTheme();

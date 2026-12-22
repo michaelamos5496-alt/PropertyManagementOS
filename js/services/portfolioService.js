@@ -1182,6 +1182,72 @@ export async function splitIntoBeds(unitId, input) {
   return clone({ ...describeUnit(unit), bedsCreated: beds - 1 });
 }
 
+/** "Z-01-2" → "Z-01": the name an older import numbered on for each extra person. */
+const stripCopyNumber = (label) => String(label || '').replace(/-[1-9]\d?$/, '');
+
+/**
+ * Units that could join this one as beds of a single room: the property's other
+ * ordinary units (not beds already), those that look like the same room first.
+ */
+export async function roomCandidates(unitId) {
+  await latency(40);
+  const unit = requireLive(byId(db.units, unitId), 'Unit');
+  const pool = liveUnitsOf(unit.propertyId).filter((u) => !u.room && !u.archivedAt);
+  // The room is the shared start of the numbered copies, when another unit shares it.
+  const stem = stripCopyNumber(unit.label);
+  const shared = stem !== unit.label && pool.some((u) => u.id !== unit.id && (u.label === stem || stripCopyNumber(u.label) === stem));
+  const room = shared ? stem : unit.label;
+  const same = (u) => u.label === room || stripCopyNumber(u.label) === room;
+  const units = pool
+    .map((u) => {
+      const lease = u.leaseId ? byId(db.leases, u.leaseId) : null;
+      const tenant = lease ? byId(db.tenants, lease.tenantId) : null;
+      return { id: u.id, label: u.label, status: u.status, tenantName: tenant?.name || null, placement: placementOf(u).placement, suggested: u.id === unit.id || same(u) };
+    })
+    .sort((a, b) => Number(b.suggested) - Number(a.suggested) || a.label.localeCompare(b.label, undefined, { numeric: true }));
+  return clone({ room, units });
+}
+
+/**
+ * Put several separate units together as the beds of one room, e.g. four rooms
+ * an older import made for four people sharing Z-01 become beds Z-01-A … D.
+ * Every unit keeps its id, so its tenant, lease, rent, payments and history stay
+ * with it. All move to the first unit's floor. input: { unitIds, room }
+ */
+export async function combineIntoRoom(unitId, input) {
+  await latency(200);
+  const first = requireLive(byId(db.units, unitId), 'Unit');
+  const property = requireLive(scopeProperty(first.propertyId), 'Property');
+  const ids = [...new Set([unitId, ...(Array.isArray(input.unitIds) ? input.unitIds : [])])];
+  if (ids.length < 2) fail('Choose at least one more unit to put in this room.', 'unitIds');
+  if (ids.length > BED_LETTERS.length) fail(`A room can hold up to ${BED_LETTERS.length} beds.`, 'unitIds');
+  const units = ids.map((id) => {
+    const u = byId(db.units, id);
+    if (!u || u.archivedAt || u.propertyId !== property.id) fail('One of the chosen units is no longer in this property.', 'unitIds');
+    if (u.room) fail(`${u.label} is already a bed in room ${u.room}.`, 'unitIds');
+    return u;
+  });
+  const room = text(input.room).replace(/\s+/g, ' ');
+  if (!room) fail('Enter the room’s name.', 'room');
+  if (room.length > 21) fail('Keep the room’s name under 22 characters (each bed adds “-A”, “-B” …).', 'room');
+  // Beds follow the units' own order: Z-01 → A, Z-01-2 → B …
+  const ordered = [first, ...units.filter((u) => u.id !== first.id).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))];
+  const labels = ordered.map((_u, i) => `${room}-${BED_LETTERS[i]}`);
+  const chosen = new Set(ids);
+  const used = new Set(liveUnitsOf(property.id).filter((u) => !chosen.has(u.id)).flatMap((u) => [u.label, u.room].filter(Boolean).map((l) => l.toLowerCase())));
+  const clash = [room, ...labels].find((l) => used.has(l.toLowerCase()));
+  if (clash) fail(`${clash} is already used in this property. Choose another name or rename that unit first.`, 'room');
+  const at = new Date().toISOString();
+  const was = ordered.map((u) => u.label);
+  ordered.forEach((u, i) => Object.assign(u, {
+    label: labels[i], room, bed: BED_LETTERS[i], buildingId: first.buildingId, floorId: first.floorId,
+    gender: first.gender ?? u.gender, updatedAt: at,
+  }));
+  logActivity({ organisationId: property.organisationId, propertyId: property.id, unitId, type: 'unit', title: 'Units combined into one room', detail: `${was.join(', ')} → room ${room} with ${ordered.length} beds (${labels[0]} to ${labels.at(-1)})` });
+  commit({ type: 'unit:combined', id: unitId });
+  return clone({ ...describeUnit(first), beds: ordered.length, room });
+}
+
 export async function updateUnit(unitId, input) {
   await latency(200);
   const unit = requireLive(byId(db.units, unitId), 'Unit');

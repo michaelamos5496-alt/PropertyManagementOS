@@ -142,6 +142,7 @@ if (hostel) {
   const roomOf = async () => (await repo.getUnit(beds[0].id)).roomGender;
   await repo.setRoomGender(bed.id, { gender: 'male' });
   t('an empty room keeps its own setting (boys)', await roomOf() === 'male', await roomOf());
+  await repo.setRoomGender(bed.id, { gender: '' });
   const today = new Date().toISOString().slice(0, 10);
   const end = `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`;
   const efua = await repo.createTenant(org, { type: 'individual', name: 'Efua Gender', phone: '0245550101', gender: 'female' });
@@ -151,8 +152,27 @@ if (hostel) {
   const kojo = await repo.createTenant(org, { type: 'individual', name: 'Kojo Gender', phone: '0245550102', gender: 'male' });
   await repo.createLease(org, { tenantId: kojo.id, unitId: beds[1].id, startDate: today, endDate: end, rent: 500, rentFrequency: 'monthly' });
   t('a woman and a man in one room: mixed', await roomOf() === 'mixed', await roomOf());
+  await repo.setRoomGender(bed.id, { gender: 'female' });
+  t('a gender chosen by hand wins over the tenants', await roomOf() === 'female' && !(await repo.getUnit(beds[0].id)).genderFromTenants, await roomOf());
+  await repo.setRoomGender(bed.id, { gender: '' });
+  t('…and back on automatic it follows them again', await roomOf() === 'mixed', await roomOf());
   const anon = await repo.createTenant(org, { type: 'individual', name: 'No Gender', phone: '0245550103' });
   t('gender is optional', db2.tenants.find((x) => x.id === anon.id).gender === '');
+  // Worked out from the name when not set by hand; a choice by hand always wins.
+  const { genderFromName } = await import(P + '/js/data/firstNames.js');
+  const names = [['Akosua Mensah', 'female'], ['Kwame Boateng', 'male'], ['Mrs. Owusu', 'female'], ['Alhaji Seidu Issah', 'male'], ['Grace Ama Asante', 'female'], ['Michael Kofi Amos', 'male'], ['Nana Yeboah', ''], ['Selorm Agbeko', ''], ['Esi Kwame Tetteh', ''], ['Zainab', 'female']];
+  const wrongName = names.find(([n, g]) => genderFromName(n) !== g);
+  t('gender from the name: day names, English and Muslim names, titles; unclear names left out', !wrongName, wrongName);
+  const abena = await repo.createTenant(org, { type: 'individual', name: 'Abena Gender', phone: '0245550104' });
+  t('a tenant left on “from the name” stores nothing, but shows Female', db2.tenants.find((x) => x.id === abena.id).gender === '' && (await repo.getTenant(abena.id)).genderInUse === 'female' && (await repo.getTenant(abena.id)).genderFromName);
+  const kofiRoomBeds = beds.slice(2);
+  if (kofiRoomBeds.length) {
+    await repo.createLease(org, { tenantId: abena.id, unitId: kofiRoomBeds[0].id, startDate: today, endDate: end, rent: 500, rentFrequency: 'monthly' });
+  }
+  await repo.updateTenant(abena.id, { ...(await repo.getTenant(abena.id)), gender: 'male' });
+  t('choosing a gender by hand wins over the name', (await repo.getTenant(abena.id)).genderInUse === 'male' && !(await repo.getTenant(abena.id)).genderFromName);
+  await repo.updateTenant(abena.id, { ...(await repo.getTenant(abena.id)), gender: 'unknown' });
+  t('“don’t record” stops FIE guessing from the name', (await repo.getTenant(abena.id)).genderInUse === '');
 } else t('a hostel exists in the demo team data', false);
 
 console.log(`\n${ok} ok, ${bad} failed`);

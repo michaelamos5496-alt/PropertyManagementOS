@@ -57,7 +57,7 @@ export function createRouter(routes, { onRoute, onNotFound }) {
       const next = { ...query, ...patch };
       Object.keys(next).forEach((k) => (next[k] === null || next[k] === undefined || next[k] === '') && delete next[k]);
       const qs = new URLSearchParams(next).toString();
-      history.replaceState(null, '', `#${path}${qs ? `?${qs}` : ''}`);
+      history.replaceState(history.state, '', `#${path}${qs ? `?${qs}` : ''}`); // keeps back/forward numbering
     },
     reload: resolve,
   };

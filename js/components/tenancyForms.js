@@ -17,6 +17,7 @@ import {
 import * as repo from '../services/repository.js';
 import { statusBadge, LEASE_STATUS } from './ui.js';
 import { stayNights } from '../services/rentSchedule.js';
+import { genderFromName } from '../data/firstNames.js';
 
 const { RENT_FREQUENCIES, TENANT_ID_TYPES, TERMINATION_REASONS, UNIT_TYPES, HOSTEL_GENDERS } = repo.catalog;
 
@@ -81,7 +82,7 @@ export function openTenantForm({ orgId, tenant = null, onSaved }) {
 
         ${section('Identification', html`
           <div class="form-grid">
-            <div data-when="individual">${field({ name: 'gender', label: 'Gender', optional: true, hint: 'In a hostel, a room’s girls / boys / mixed follows its tenants.', control: html`<select class="input" name="gender"><option value="">Not recorded</option>${options([['female', 'Female'], ['male', 'Male']], t.gender || '')}</select>` })}</div>
+            <div data-when="individual">${field({ name: 'gender', label: 'Gender', optional: true, hint: 'Left on “From the name”, FIE works it out from the first names. Choose Female or Male to set it yourself.', control: html`<select class="input" name="gender"><option value="" data-gender-auto>From the name</option>${options([['female', 'Female'], ['male', 'Male'], ['unknown', 'Don’t record']], t.gender || '')}</select>` })}</div>
             ${field({ name: 'idType', label: 'ID type', optional: true, control: html`<select class="input" name="idType"><option value="">Not recorded</option>${options(Object.entries(TENANT_ID_TYPES), t.idType)}</select>` })}
             ${field({ name: 'idNumber', label: 'ID number', optional: true, hint: 'Ghana Card: GHA-123456789-0', control: html`<input class="input input--caps num" name="idNumber" value="${t.idNumber || ''}" maxlength="40" autocomplete="off">` })}
             ${field({ name: 'occupation', label: html`<span data-when="individual">Occupation</span><span data-when="company">Business sector</span>`, optional: true, control: html`<input class="input" name="occupation" value="${t.occupation || ''}" maxlength="80" autocomplete="off">` })}
@@ -107,6 +108,15 @@ export function openTenantForm({ orgId, tenant = null, onSaved }) {
   });
 
   const form = $('#tenant-form', dialog.element);
+  // "From the name" shows what FIE reads from the name as it's typed.
+  const autoGender = $('[data-gender-auto]', form);
+  const showAutoGender = () => {
+    if (!autoGender) return;
+    const g = genderFromName(form.elements.name.value);
+    autoGender.textContent = g ? `From the name: ${g === 'female' ? 'Female' : 'Male'}` : 'From the name (not clear yet)';
+  };
+  showAutoGender();
+  form.elements.name?.addEventListener('input', showAutoGender);
   const submit = $('[data-submit]', dialog.element);
   const syncType = () => {
     const type = form.elements.type.value;

@@ -178,3 +178,19 @@ const handBed = db.units.find((u) => u.propertyId === prop.id && u.label === 'RX
 handBed.status = 'maintenance';
 syncTenancies();
 t('a bed taken off the market by hand stays off', handBed.status === 'maintenance');
+
+// ---- Combining separate units (one per person, from an older import) into one room with beds
+const sepA = await repo.createUnit(prop.id, { label: 'Q-01', type: 'room', rent: 300, rentFrequency: 'monthly', status: 'vacant' });
+const sepB = await repo.createUnit(prop.id, { label: 'Q-01-2', type: 'room', rent: 300, rentFrequency: 'monthly', status: 'vacant' });
+const sepC = await repo.createUnit(prop.id, { label: 'Q-01-3', type: 'room', rent: 300, rentFrequency: 'monthly', status: 'vacant' });
+const sepTenant = await repo.createTenant(org, { type: 'individual', name: 'Sharer Two', phone: '0244000388' });
+const sepLease = await repo.createLease(org, { tenantId: sepTenant.id, unitId: sepB.id, startDate: today, termMonths: 12, rent: 300, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 });
+const cand = await repo.roomCandidates(sepA.id);
+t('the room name suggested from Q-01-2 style labels is Q-01, with those units ticked', cand.room === 'Q-01' && cand.units.filter((u) => u.suggested).map((u) => u.label).join(',') === 'Q-01,Q-01-2,Q-01-3', cand);
+await throws('combining needs at least two units', () => repo.combineIntoRoom(sepA.id, { room: 'Q-01', unitIds: [] }), /at least one more/, 'unitIds');
+await throws('a name already used by another unit is refused', () => repo.combineIntoRoom(sepA.id, { room: 'R-50', unitIds: [sepB.id] }), /already used/, 'room');
+await throws('a bed already in a room can’t be combined again', () => repo.combineIntoRoom(sepA.id, { room: 'Q-01', unitIds: [db.units.find((u) => u.room === 'R-50').id] }), /already a bed/, 'unitIds');
+const combined = await repo.combineIntoRoom(sepA.id, { room: 'Q-01', unitIds: [sepB.id, sepC.id] });
+const qBeds = db.units.filter((u) => u.propertyId === prop.id && u.room === 'Q-01').sort((a, b) => a.bed.localeCompare(b.bed));
+t('three separate units become room Q-01 with beds A, B, C', combined.beds === 3 && qBeds.map((u) => u.label).join(',') === 'Q-01-A,Q-01-B,Q-01-C', qBeds.map((u) => u.label));
+t('…keeping their records, so the tenant and lease stay on their bed', qBeds[1].id === sepB.id && db.leases.find((l) => l.id === sepLease.id).unitId === sepB.id && qBeds[1].status === 'occupied');

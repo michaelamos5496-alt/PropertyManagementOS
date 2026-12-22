@@ -10,6 +10,7 @@ import { visible } from './access.js';
 import { PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, OWNERSHIP_TYPES, FURNISHING, HOSTEL_GENDERS } from '../data/catalog.js';
 import { occupancyOf, monthlyRentOf, isCurrentLease, monthlyLeaseRent } from './metrics.js';
 import { outstandingOfCharges } from './ledger.js';
+import { genderFromName } from '../data/firstNames.js';
 
 export const DIRECT_PLACEMENT = 'Directly under property';
 
@@ -95,6 +96,18 @@ function leaseRentOf(unit) {
   return lease && lease.rentFrequency === unit.rentFrequency ? Number(lease.rent) || 0 : null;
 }
 
+/**
+ * A tenant's gender as FIE uses it: the one chosen on the tenant, else worked
+ * out from the name ('' when the name doesn't make it clear, or the tenant is
+ * set to "don't record"). Companies have none.
+ */
+export function tenantGender(tenant) {
+  if (!tenant || tenant.type !== 'individual') return '';
+  if (tenant.gender === 'female' || tenant.gender === 'male') return tenant.gender;
+  if (tenant.gender === 'unknown') return '';
+  return genderFromName(tenant.name);
+}
+
 /** The genders of the tenants on a room's current leases (every bed of the room): a Set of 'female' / 'male'. */
 export function occupantGenders(unit) {
   const beds = unit.room
@@ -103,7 +116,7 @@ export function occupantGenders(unit) {
   const genders = new Set();
   for (const lease of db.leases) {
     if (!beds.has(lease.unitId) || !isCurrentLease(lease)) continue;
-    const g = byId(db.tenants, lease.tenantId)?.gender;
+    const g = tenantGender(byId(db.tenants, lease.tenantId));
     if (g === 'female' || g === 'male') genders.add(g);
   }
   return genders;
@@ -118,10 +131,13 @@ export function occupantGenders(unit) {
 export function roomGenderOf(unit) {
   const property = byId(db.properties, unit.propertyId);
   if (!PROPERTY_TYPES[property?.type]?.byBed) return {};
-  const set = HOSTEL_GENDERS[unit.gender] ? unit.gender : HOSTEL_GENDERS[property.gender] ? property.gender : 'mixed';
-  const living = occupantGenders(unit);
-  const key = living.size === 2 ? 'mixed' : living.size === 1 ? [...living][0] : set;
-  return { roomGender: key, roomGenderLabel: HOSTEL_GENDERS[key].room, genderOwn: Boolean(HOSTEL_GENDERS[unit.gender]), genderFromTenants: living.size > 0, genderSet: set };
+  // A gender chosen for the room by hand wins. Otherwise (automatic) it follows the
+  // tenants living there, and an empty room follows the hostel.
+  const own = HOSTEL_GENDERS[unit.gender] ? unit.gender : null;
+  const set = own || (HOSTEL_GENDERS[property.gender] ? property.gender : 'mixed');
+  const living = own ? new Set() : occupantGenders(unit);
+  const key = own || (living.size === 2 ? 'mixed' : living.size === 1 ? [...living][0] : set);
+  return { roomGender: key, roomGenderLabel: HOSTEL_GENDERS[key].room, genderOwn: Boolean(own), genderFromTenants: living.size > 0, genderSet: set };
 }
 
 /* ---- Variants ----------------------------------------------------------- */

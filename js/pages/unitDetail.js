@@ -17,7 +17,7 @@ import {
 import { openActionMenu } from '../components/actionMenu.js';
 import { genderSwitch } from '../components/genderControls.js';
 import { toast } from '../components/toast.js';
-import { openUnitForm, openSplitBedsForm, archiveWithConfirm, restoreArchived } from '../components/structureForms.js';
+import { openUnitForm, openSplitBedsForm, openCombineRoomForm, archiveWithConfirm, restoreArchived } from '../components/structureForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { tenancyCard, leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
@@ -113,7 +113,7 @@ export default async function unitDetailPage(ctx) {
         ${u.room ? html`<p class="meta">Room ${u.room}: ${u.roomRentEven ? `${u.roomBeds} beds × ${money(u.rent, { whole: true })} = ` : `${u.roomBeds} beds, `}<strong class="num">${money(u.roomRent, { whole: true })}</strong>${u.roomRentEven ? '' : ' in total'} ${repo.catalog.perPeriod(u.rentPer)}</p>` : ''}
         <div class="unit-facts">
           ${fact('door', 'Category', u.typeLabel)}
-          ${u.roomGender ? fact('users', 'Room for', `${repo.catalog.HOSTEL_GENDERS[u.roomGender].label}${u.genderFromTenants ? ' (from its tenants)' : u.genderOwn ? '' : ' (as the hostel)'}`) : ''}
+          ${u.roomGender ? fact('users', 'Room for', `${repo.catalog.HOSTEL_GENDERS[u.roomGender].label}${u.genderFromTenants ? ' (automatic, from its tenants)' : u.genderOwn ? ' (set by hand)' : ' (automatic, as the hostel)'}`) : ''}
           ${u.room ? fact('users', 'Shared room', html`Bed ${u.bed} of <a href="${roomHref}">room ${u.room}</a>, let on its own lease`) : ''}
           ${u.variantName ? fact('layers', 'Variant', html`<a href="${propertyHref}?tab=variants">${u.variantName}</a>`) : ''}
           ${fact('layers', 'Placement', html`<a href="${propertyHref}?tab=structure">${u.placement}</a>`)}
@@ -218,6 +218,7 @@ export default async function unitDetailPage(ctx) {
   const run = {
     edit: () => openUnitForm({ property: p, unit: u }),
     beds: () => openSplitBedsForm({ unit: u, onSaved: (r) => ctx.navigate(`${propertyHref}/units/${r.id}`) }),
+    combine: () => openCombineRoomForm({ unit: u, onSaved: (r) => ctx.navigate(`${propertyHref}/units/${r.id}`) }),
     issue: () => actions.logMaintenance({ propertyId: p.id, unitId: u.id }),
     payment: () => actions.recordPayment(u.openChargeId),
     lease: () => actions.newLease({ propertyId: p.id, unitId: u.id }),
@@ -244,7 +245,7 @@ export default async function unitDetailPage(ctx) {
           { id: 'lease', label: u.lease || u.upcomingLease ? 'Sign the next lease' : 'Let this unit', icon: 'lease', disabled: u.status === 'maintenance', hint: u.status === 'maintenance' ? 'Under maintenance' : '' },
           { id: 'issue', label: 'Log maintenance issue', icon: 'wrench' },
           { id: 'payment', label: 'Record payment', icon: 'wallet', disabled: !u.openChargeId, hint: u.openChargeId ? '' : 'No rent outstanding' },
-          ...(u.room ? [] : [{ id: 'beds', label: 'Let by the bed (split into beds)', icon: 'users' }]),
+          ...(u.room ? [] : [{ id: 'beds', label: 'Let by the bed (split into beds)', icon: 'users' }, { id: 'combine', label: 'Combine with other units into one room', icon: 'layers' }]),
           'divider',
           { id: 'archive', label: 'Archive unit', icon: 'archive', danger: true, disabled: let_ || Boolean(u.upcomingLease), hint: let_ || u.upcomingLease ? 'Let or pre-let units can’t be archived' : '' },
           { id: 'delete', label: 'Delete unit', icon: 'trash', danger: true },
@@ -287,7 +288,7 @@ export default async function unitDetailPage(ctx) {
         const g = el.dataset.setGender;
         try {
           await repo.setRoomGender(u.id, { gender: g });
-          toast({ title: `${u.room ? `Room ${u.room}` : `Unit ${u.label}`} is ${g ? `for ${repo.catalog.HOSTEL_GENDERS[g].label.toLowerCase()}` : 'as the hostel'}`, tone: 'success' });
+          toast({ title: `${u.room ? `Room ${u.room}` : `Unit ${u.label}`} is ${g ? `for ${repo.catalog.HOSTEL_GENDERS[g].label.toLowerCase()}` : 'set to automatic: it follows its tenants'}`, tone: 'success' });
         } catch (error) { toast({ title: 'Couldn’t change it', text: error.message, tone: 'danger' }); }
       }));
       bindLeaseActions(root, cleanup, (id) => [u.lease, u.upcomingLease, ...u.leaseHistory].find((l) => l?.id === id));

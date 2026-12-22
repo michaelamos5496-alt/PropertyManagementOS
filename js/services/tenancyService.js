@@ -21,7 +21,7 @@
  */
 
 import { db, byId, isLive, latency, clone, newId, commit, logActivity } from './demoDatabase.js';
-import { enrich, ofOrg, ofOrgAll, roomGenderOf } from './relations.js';
+import { enrich, ofOrg, ofOrgAll, roomGenderOf, tenantGender } from './relations.js';
 import {
   leaseStatus, isCurrentLease, ENDED_LEASE_STATUSES, leaseLastDay, rangesOverlap, monthlyLeaseRent, daysUntil,
 } from './metrics.js';
@@ -198,6 +198,8 @@ export function describeTenant(tenant, now = new Date()) {
     status,
     archived: Boolean(tenant.archivedAt),
     typeLabel: TENANT_TYPES[tenant.type] || tenant.type,
+    genderInUse: tenantGender(tenant),
+    genderFromName: tenant.type === 'individual' && !['female', 'male', 'unknown'].includes(tenant.gender) && Boolean(tenantGender(tenant)),
     idTypeLabel: TENANT_ID_TYPES[tenant.idType] || '',
     leaseCount: live.length,
     currentLeaseCount: currentLeases.length,
@@ -287,8 +289,9 @@ function tenantFields(input, orgId, existing = null) {
   const sameEmail = email && others.find((t) => (t.email || '').toLowerCase() === email);
   if (sameEmail) fail(`This email belongs to ${sameEmail.name}.`, 'email');
 
-  // Individuals: female or male (optional). Hostel rooms take their gender from their tenants.
-  const gender = type === 'individual' && ['female', 'male'].includes(input.gender) ? input.gender : (type === 'individual' && input.gender === undefined ? existing?.gender || '' : '');
+  // Individuals: female or male, or 'unknown' (don't record or guess it); left empty,
+  // FIE works it out from the name (relations.tenantGender). Hostel rooms follow their tenants.
+  const gender = type === 'individual' && ['female', 'male', 'unknown'].includes(input.gender) ? input.gender : (type === 'individual' && input.gender === undefined ? existing?.gender || '' : '');
 
   return {
     type, name, contactName, phone, altPhone, email, idType, idNumber, gender,

@@ -12,14 +12,14 @@ import * as repo from '../services/repository.js';
 const dot = (color) => html`<span class="gender-dot" style="--g:${color}" aria-hidden="true"></span>`;
 
 /**
- * value: the current setting ('female' | 'male' | 'mixed', or '' = as the hostel).
- * inherit: offer "As hostel" (rooms); hostelGender: the hostel's own setting, for its label.
+ * value: the current setting ('female' | 'male' | 'mixed', or '' = automatic).
+ * inherit: offer "Automatic" (rooms: from its tenants, an empty room as the hostel); hostelGender: the hostel's own setting.
  */
 export function genderSwitch({ value = '', inherit = false, hostelGender = 'mixed', label = 'Room for', disabled = false } = {}) {
   const G = repo.catalog.HOSTEL_GENDERS;
   const choices = [
     ...Object.entries(G).map(([k, g]) => [k, g.label, g.color]),
-    ...(inherit ? [['', `As hostel (${G[hostelGender]?.label || 'Mixed'})`, G[hostelGender]?.color || G.mixed.color]] : []),
+    ...(inherit ? [['', 'Automatic', G[hostelGender]?.color || G.mixed.color]] : []),
   ];
   return html`
     <div class="segmented segmented--gender" role="group" aria-label="${label}">

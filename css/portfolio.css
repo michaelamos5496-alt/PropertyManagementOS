@@ -451,3 +451,10 @@ a.unit-tile { color: inherit; text-decoration: none; }
 .profile-logo__pick { position: relative; overflow: hidden; cursor: pointer; }
 .profile-logo__pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .settings-logo { display: block; width: 56px; height: 56px; object-fit: contain; border: 1px solid var(--color-line); border-radius: var(--radius-md); background: #fff; }
+
+/* Combine units into one room: a ticked list of the property's separate units */
+.combine-list { display: grid; gap: 2px; max-height: 280px; overflow: auto; padding: var(--space-1); border: 1px solid var(--color-border); border-radius: var(--radius-md, 10px); }
+.combine-row { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); border-radius: 8px; cursor: pointer; }
+.combine-row:hover { background: var(--color-surface-2, rgba(0,0,0,.04)); }
+.combine-row__label { font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+.combine-row .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -255,6 +255,12 @@
 
 .topbar .topbar__menu { display: none; }
 
+/* Back / forward, like a browser's: two small round buttons before the breadcrumbs. */
+.topbar__history { display: flex; align-items: center; gap: 2px; flex: none; margin-right: var(--space-2); }
+.topbar__nav-btn { width: 32px; height: 32px; color: inherit; }
+.topbar__nav-btn:disabled { opacity: .35; cursor: default; pointer-events: none; }
+@media (max-width: 640px) { .topbar__history { margin-right: 0; } .topbar__nav-btn { width: 30px; height: 30px; } }
+
 .topbar__context {
   display: flex;
   flex-direction: column;

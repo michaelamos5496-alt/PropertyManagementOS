@@ -165,7 +165,7 @@ export default async function roomDetailPage(ctx) {
         <p class="meta">${let_ === beds.length ? 'Every bed is let: the room brings in its full rent.' : `${money(total - earned, { whole: true })} more ${per} when ${beds.length - let_ === 1 ? 'the last bed is' : `the other ${beds.length - let_} beds are`} let.`}</p>
         <div class="unit-facts">
           ${fact('door', 'Category', first.typeLabel)}
-          ${first.roomGender ? fact('users', 'Room for', `${repo.catalog.HOSTEL_GENDERS[first.roomGender].label}${first.genderFromTenants ? ' (from its tenants)' : first.genderOwn ? '' : ' (as the hostel)'}`) : ''}
+          ${first.roomGender ? fact('users', 'Room for', `${repo.catalog.HOSTEL_GENDERS[first.roomGender].label}${first.genderFromTenants ? ' (automatic, from its tenants)' : first.genderOwn ? ' (set by hand)' : ' (automatic, as the hostel)'}`) : ''}
           ${fact('users', 'Beds', html`${beds.map((b) => html`<a class="bed-chip bed-chip--${b.status}" href="${bedHref(b)}" title="Bed ${b.bed}: ${b.tenant?.name || UNIT_STATUS[b.status].label}">${b.bed}</a>`)} <span class="meta">${let_} let${vacantBeds.length ? `, ${vacantBeds.length} vacant` : ''}</span>`)}
           ${first.variantName ? fact('layers', 'Variant', html`<a href="${propertyHref}?tab=variants">${first.variantName}</a>`) : ''}
           ${fact('layers', 'Placement', html`<a href="${propertyHref}?tab=structure">${first.placement}</a>`)}
@@ -325,7 +325,7 @@ export default async function roomDetailPage(ctx) {
         const g = el.dataset.setGender;
         try {
           await repo.setRoomGender(first.id, { gender: g });
-          toast({ title: `${first.room ? `Room ${first.room}` : `Unit ${first.label}`} is ${g ? `for ${repo.catalog.HOSTEL_GENDERS[g].label.toLowerCase()}` : 'as the hostel'}`, tone: 'success' });
+          toast({ title: `${first.room ? `Room ${first.room}` : `Unit ${first.label}`} is ${g ? `for ${repo.catalog.HOSTEL_GENDERS[g].label.toLowerCase()}` : 'set to automatic: it follows its tenants'}`, tone: 'success' });
         } catch (error) { toast({ title: 'Couldn’t change it', text: error.message, tone: 'danger' }); }
       }));
       bindLeaseActions(root, cleanup, (id) => leaseHistory.find((l) => l.id === id));

@@ -228,6 +228,64 @@ export function openSplitBedsForm({ unit, onSaved }) {
   });
 }
 
+/**
+ * Put separate units together as the beds of one room (e.g. four rooms an older
+ * import made for four people sharing Z-01). Tenants, leases and payments stay.
+ */
+export async function openCombineRoomForm({ unit, onSaved }) {
+  const letters = 'ABCDEFGHJKLMNPQRSTUV';
+  const { room, units } = await repo.roomCandidates(unit.id);
+  const others = units.filter((u) => u.id !== unit.id);
+  const row = (u) => html`
+    <label class="combine-row">
+      <input type="checkbox" name="unitIds" value="${u.id}" ${u.suggested ? 'checked' : ''}>
+      <span class="combine-row__label">${u.label}</span>
+      <span class="meta">${u.tenantName || (u.status === 'vacant' ? 'Vacant' : u.status)} · ${u.placement}</span>
+    </label>`;
+  const dialog = openModal({
+    title: `Combine into one room`,
+    subtitle: 'The units you tick become beds of one room. Everyone keeps their lease, rent and payments.',
+    body: html`
+      <form class="form" id="combine-room-form" novalidate>
+        ${formErrorBanner()}
+        <div class="form-grid">
+          ${field({ name: 'room', label: 'Room name', hint: 'Each bed adds “-A”, “-B” …', control: html`<input class="input" name="room" maxlength="21" value="${room}" autocomplete="off" autofocus>` })}
+        </div>
+        <p class="field__label">Put these in the room with ${unit.label}</p>
+        ${others.length ? html`<div class="combine-list">${others.map(row)}</div>`
+          : html`<p class="meta">There are no other separate units in this property to combine.</p>`}
+        <p class="meta" data-combine-summary aria-live="polite"></p>
+        ${demoNotice()}
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="combine-room-form" data-submit>Combine</button>`,
+  });
+  const form = $('#combine-room-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  const picked = () => [...form.querySelectorAll('input[name="unitIds"]:checked')].map((i) => i.value);
+  const summary = () => {
+    const n = picked().length + 1;
+    const name = form.elements.room.value.trim().replace(/\s+/g, ' ');
+    $('[data-combine-summary]', form).textContent = n < 2 ? 'Tick at least one unit to put in this room.'
+      : n > letters.length ? `A room can hold up to ${letters.length} beds.`
+        : `Room ${name || '…'} with ${n} beds: ${name}-A to ${name}-${letters[n - 1]}. Units on other floors move to ${unit.label}’s floor.`;
+    submit.disabled = n < 2 || n > letters.length;
+  };
+  summary();
+  form.addEventListener('input', summary);
+  form.addEventListener('change', summary);
+  const validate = bindValidation(form, { room: rules.required('Room name') });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    save(form, submit, () => repo.combineIntoRoom(unit.id, { room: form.elements.room.value, unitIds: picked() }), {
+      dialog, onSaved,
+      success: (r) => ({ title: `Room ${r.room} now has ${r.beds} beds`, text: 'Tenants, leases and payments moved with their beds.' }),
+    });
+  });
+}
+
 /** Copy a floor's rooms to new floors above the building's top floor. */
 export function openCopyFloorForm({ property, floor, onSaved }) {
   const units = floor.units || [];
