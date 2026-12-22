@@ -26,6 +26,7 @@ import {
   formErrorBanner, setBusy, demoNotice, rules,
 } from './formKit.js';
 import * as repo from '../services/repository.js';
+import { openImportDialog, canImport } from './importDialog.js';
 
 const { PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, OWNERSHIP_TYPES, PROPERTY_AMENITIES, REGIONS, DOCUMENT_CATEGORIES, PHOTO_LIBRARY, HOSTEL_GENDERS } = repo.catalog;
 
@@ -112,6 +113,12 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
     body: html`
       <form class="form" id="property-form" novalidate>
         ${formErrorBanner()}
+        ${!editing && canImport() ? html`
+          <div class="notice notice--import">
+            ${icon('upload', 16)}
+            <span>Already have the property in Excel? Import it with its blocks, floors, rooms, tenants and leases in one go.</span>
+            <button class="btn btn--secondary btn--sm" type="button" data-import-excel>${icon('upload', 14)} Import from Excel</button>
+          </div>` : ''}
         ${section('Property', html`
           <div class="form-grid">
             ${field({ name: 'name', label: 'Property name', full: true, control: html`<input class="input" name="name" value="${p.name || ''}" autocomplete="off" placeholder="e.g. Dzorwulu Heights" maxlength="80" autofocus>` })}
@@ -443,4 +450,12 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
     const discard = await confirmDialog({ title: 'Discard changes?', text: 'What you have entered in this form will be lost.', confirmLabel: 'Discard', tone: 'danger' });
     if (discard) { dirty = false; dialog.close(); }
   }, { capture: true }));
+
+  // Switch to importing the property from Excel instead (asks first if the form was changed).
+  $('[data-import-excel]', form)?.addEventListener('click', async () => {
+    if (dirty && !(await confirmDialog({ title: 'Import from Excel instead?', text: 'What you have entered in this form will be lost.', confirmLabel: 'Import instead', tone: 'danger' }))) return;
+    dirty = false;
+    dialog.close();
+    openImportDialog({ newProperty: true, orgId, onDone: () => {} });
+  });
 }
