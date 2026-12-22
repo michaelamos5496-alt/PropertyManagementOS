@@ -147,6 +147,37 @@ export function importTemplate(propertyId) {
 /* ---- Planning ------------------------------------------------------------ */
 
 const fail = (row, message) => row.problems.push(message);
+
+const FLOOR_WORDS = ['ground', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+const FLOOR_LABELS = ['Ground floor', 'First floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor', 'Sixth floor'];
+/** A floor written in a sheet ("Ground", "G", "1", "First floor", "Level 3", "Basement") → { level, name }, or null. */
+export function parseFloor(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const low = s.toLowerCase();
+  let level = null;
+  if (/^(g|gf|ground)\b/.test(low) || low === '0') level = 0;
+  else if (/^basement\b|^b\d?$/.test(low)) level = -(Number(low.match(/\d+/)?.[0]) || 1);
+  else if (/^-?\d+/.test(low.replace(/^(level|floor|lvl|l)\s*/, ''))) level = Number(low.replace(/^(level|floor|lvl|l)\s*/, '').match(/^-?\d+/)[0]);
+  else { const i = FLOOR_WORDS.findIndex((w) => low.startsWith(w)); if (i >= 0) level = i; }
+  if (level === null || level < -5 || level > 99) return null;
+  const standard = level < 0 ? (level === -1 ? 'Basement' : `Basement ${-level}`) : FLOOR_LABELS[level] || `Level ${level}`;
+  // Everyday ways of writing a floor get FIE's usual name; anything else (e.g. "Penthouse 7") is kept as written.
+  const plain = new RegExp(`^(g|gf|ground|basement|b\\d?|(level|floor|lvl|l)?\\s*-?\\d+(st|nd|rd|th)?|${FLOOR_WORDS.join('|')})(\\s*(floor|level|fl))?$`).test(low);
+  const name = plain ? standard : s.slice(0, 60);
+  return { level, name };
+}
+
+/*
+ * Duplicates are flagged with the ways out; the first option is what FIE
+ * does unless the person picks another in the preview (choices: { [row]: id }).
+ */
+function flag(row, choices, kind, text, options) {
+  const pick = options.find((o) => o.id === choices?.[row.line]) || options[0];
+  row.duplicate = { kind, text, options, choice: pick.id };
+  return pick.id;
+}
+const cellsKey = (cells) => cells.map((c) => String(c ?? '').trim().toLowerCase()).join('\u0001');
 const errorText = (e) => e?.message || String(e);
 
 /**
@@ -154,7 +185,7 @@ const errorText = (e) => e?.message || String(e);
  * the headings (blank rows above it are ignored). Saves nothing.
  * Returns { columns: [keys found], missing: [headers], rows: [...], counts }.
  */
-export function planImport(propertyId, sheetRows, { today = ymd() } = {}) {
+export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} } = {}) {
   const property = byId(db.properties, propertyId);
   if (!property || !isLive(property)) throw new Error('Property not found.');
   const orgId = property.organisationId;
@@ -179,6 +210,10 @@ export function planImport(propertyId, sheetRows, { today = ymd() } = {}) {
   const locked = pricesLocked();
 
   const newLabels = new Map(); // label → line that creates it
+  const newBuildings = new Map(); // norm(name) → { name, line, floors: Map(level → name) }
+  const newFloors = new Map(); // `${buildingId}|${level}` → { name, line } (a new floor in a building already in FIE)
+  const seenRows = new Map(); // the row's cells → line (an exact copy of an earlier row)
+  const takenLabels = new Set(units.map((u) => u.label.toLowerCase()));
   const fileTenants = new Map(); // phone → { line, name }
   const fileLeases = []; // { label, start, end, line }
   const out = [];
@@ -189,36 +224,86 @@ export function planImport(propertyId, sheetRows, { today = ymd() } = {}) {
     const row = { line, unit: null, tenant: null, lease: null, problems: [], notes: [] };
     out.push(row);
     const label = get(cells, 'unit');
+    row.label = label;
     const tenantName = get(cells, 'tenant');
     const phoneRaw = get(cells, 'phone');
     const start = get(cells, 'start');
+    const key = cellsKey(cells);
+    if (seenRows.has(key)) {
+      flag(row, choices, 'copy', `Row ${row.line} is an exact copy of row ${seenRows.get(key)}.`, [{ id: 'skip', label: 'Skip this copy' }]);
+      row.skip = true;
+      return;
+    }
+    seenRows.set(key, line);
     if (!label) { fail(row, 'The unit or room is missing.'); return; }
     if (label.length > 24) { fail(row, `“${label}” is longer than 24 characters.`); return; }
 
     // The unit: one already in FIE, or a new one.
     const rentPer = parseFrequency(get(cells, 'rentPer'));
     if (rentPer === null) fail(row, `“${get(cells, 'rentPer')}” isn’t a rent period FIE knows. Use Monthly, Quarterly, Every 6 months, Yearly or Academic year.`);
-    const existing = unitByLabel.get(label.toLowerCase());
-    if (existing) {
+    let existing = unitByLabel.get(label.toLowerCase());
+    let newLabel = label;
+    let sharesRow = null; // a later row for a unit another row creates
+    if (!existing && newLabels.has(label.toLowerCase())) {
+      const first = newLabels.get(label.toLowerCase());
+      let n = 2;
+      while (takenLabels.has(`${label}-${n}`.toLowerCase())) n += 1;
+      const renamed = `${label}-${n}`;
+      const hasPeople = Boolean(tenantName || phoneRaw || start);
+      const pick = flag(row, choices, 'unit', `${label} is also on row ${first}.`, [
+        { id: 'skip', label: 'Skip this row' },
+        ...(hasPeople ? [{ id: 'share', label: `Same unit: add this tenant to ${label} (row ${first})` }] : []),
+        { id: 'rename', label: `Different unit: add it as ${renamed}` },
+      ]);
+      if (pick === 'skip') { row.skip = true; return; }
+      if (pick === 'rename') newLabel = renamed;
+      else sharesRow = first;
+    }
+    if (sharesRow) {
+      const firstRow = out.find((r) => r.line === sharesRow);
+      row.unit = { ...(firstRow?.unit || {}), action: 'same', line: sharesRow, label };
+      if (firstRow?.problems.length) fail(row, `Row ${sharesRow}, which adds ${label}, needs fixing first.`);
+    } else if (existing) {
       row.unit = { action: 'existing', id: existing.id, label: existing.label, placement: placementOf(existing).placement };
     } else if (roomNames.has(label.toLowerCase())) {
       fail(row, `${label} is let by the bed. Put the bed instead, like ${label}-A.`);
       return;
-    } else if (newLabels.has(label.toLowerCase())) {
-      fail(row, `${label} is already created by row ${newLabels.get(label.toLowerCase())}. Put each new unit on one row.`);
-      return;
     } else {
-      const unit = { action: 'new', label, buildingId: null, floorId: null, placement: 'Directly under the property' };
+      const unit = { action: 'new', label: newLabel, buildingId: null, floorId: null, placement: 'Directly under the property' };
       const bName = get(cells, 'building');
       const fName = get(cells, 'floor');
       if (bName) {
         const b = buildings.find((x) => norm(x.name) === norm(bName) || norm(x.code) === norm(bName));
-        if (!b) fail(row, `There’s no building called “${bName}” in this property. Add it in Structure first, or leave Building empty.`);
-        else {
+        const wanted = fName ? parseFloor(fName) : null;
+        if (fName && !wanted && !b) fail(row, `“${fName}” isn’t a floor FIE understands. Write it like Ground, 1, First floor or Basement.`);
+        else if (!b) {
+          // A building the sheet names but the property doesn't have yet: it is created.
+          if (bName.trim().length < 2) fail(row, 'A building name needs at least 2 characters.');
+          else {
+            const k = norm(bName);
+            const nb = newBuildings.get(k) || { name: bName.trim().slice(0, 80), line, floors: new Map() };
+            newBuildings.set(k, nb);
+            const floor = wanted || { level: 0, name: 'Ground floor' };
+            if (!nb.floors.has(floor.level)) nb.floors.set(floor.level, floor.name);
+            const floorName = nb.floors.get(floor.level);
+            Object.assign(unit, { newBuilding: nb.name, newFloor: { level: floor.level, name: floorName }, placement: `${nb.name} · ${floorName}` });
+            if (nb.line === line) row.notes.push(`New building: ${nb.name} will be added to the property.`);
+            if (!fName) row.notes.push(`Floor not given: ${label} goes on the ground floor of ${nb.name}.`);
+          }
+        } else {
           const floors = liveFloorsOf(b.id);
-          const f = floors.find((x) => norm(x.name) === norm(fName) || String(x.level) === fName.trim()) || (!fName && floors.length === 1 ? floors[0] : null);
-          if (!f) fail(row, fName ? `${b.name} has no floor called “${fName}”.` : `Say which floor of ${b.name} ${label} is on.`);
-          else Object.assign(unit, { buildingId: b.id, floorId: f.id, placement: `${b.name} · ${f.name}` });
+          const f = floors.find((x) => norm(x.name) === norm(fName) || String(x.level) === fName.trim() || (wanted && x.level === wanted.level)) || (!fName && floors.length === 1 ? floors[0] : null);
+          if (f) Object.assign(unit, { buildingId: b.id, floorId: f.id, placement: `${b.name} · ${f.name}` });
+          else if (!fName) fail(row, `Say which floor of ${b.name} ${label} is on.`);
+          else if (!wanted) fail(row, `${b.name} has no floor called “${fName}”, and FIE can’t tell its level. Write it like Ground, 1, First floor or Basement.`);
+          else {
+            // A floor the building doesn't have yet: it is created.
+            const k = `${b.id}|${wanted.level}`;
+            const nf = newFloors.get(k) || { name: wanted.name, line };
+            newFloors.set(k, nf);
+            Object.assign(unit, { buildingId: b.id, newFloor: { level: wanted.level, name: nf.name }, placement: `${b.name} · ${nf.name}` });
+            if (nf.line === line) row.notes.push(`New floor: ${nf.name} will be added to ${b.name}.`);
+          }
         }
       } else if (fName) fail(row, 'A floor needs its building too.');
       const category = parseCategory(get(cells, 'category'));
@@ -233,7 +318,8 @@ export function planImport(propertyId, sheetRows, { today = ymd() } = {}) {
       if (locked && rent) row.notes.push('Only the CEO sets unit prices: the new unit’s rent is left at 0.');
       if (!canUnits) fail(row, 'Your role can’t add units.');
       row.unit = unit;
-      newLabels.set(label.toLowerCase(), line);
+      newLabels.set(newLabel.toLowerCase(), line);
+      takenLabels.add(newLabel.toLowerCase());
     }
 
     // The tenant: matched by phone, or new.
@@ -245,22 +331,61 @@ export function planImport(propertyId, sheetRows, { today = ymd() } = {}) {
       else {
         const known = tenants.find((t) => cleanPhone(t.phone) === phone);
         const earlier = fileTenants.get(phone);
+        const ghanaCard = get(cells, 'ghanaCard').toUpperCase().replace(/\s+/g, '');
+        const email = get(cells, 'email').toLowerCase();
+        // Someone already in FIE with this email or Ghana Card, under another phone number.
+        const lookalike = !known && !earlier && tenants.find((t) => !t.archivedAt && ((email && String(t.email || '').toLowerCase() === email) || (ghanaCard && String(t.idNumber || '').toUpperCase().replace(/\s+/g, '') === ghanaCard)));
+        const fileLookalike = !known && !earlier && !lookalike && [...fileTenants.entries()].find(([, v]) => (email && String(v.input.email || '').toLowerCase() === email) || (ghanaCard && v.input.idNumber === ghanaCard));
         if (known) {
           if (known.archivedAt) fail(row, `${known.name} (${phoneRaw}) is archived in FIE. Restore them first.`);
+          if (tenantName && norm(tenantName) !== norm(known.name)) {
+            const pick = flag(row, choices, 'tenant', `${phoneRaw} already belongs to ${known.name} in FIE, but this row says ${tenantName}.`, [
+              { id: 'existing', label: `Same person: use ${known.name}` },
+              { id: 'skip', label: 'Skip this row' },
+            ]);
+            if (pick === 'skip') { row.skip = true; return; }
+          }
           row.tenant = { action: 'existing', id: known.id, name: known.name, phone };
-          if (tenantName && norm(tenantName) !== norm(known.name)) row.notes.push(`${phoneRaw} belongs to ${known.name} in FIE, so this row uses ${known.name}.`);
         } else if (earlier) {
+          if (tenantName && norm(tenantName) !== norm(earlier.name)) {
+            const pick = flag(row, choices, 'tenant', `${phoneRaw} is used for ${earlier.name} on row ${earlier.line}, but this row says ${tenantName}. One phone number is one tenant.`, [
+              { id: 'skip', label: 'Skip this row' },
+              { id: 'same', label: `Same person: use ${earlier.name} (row ${earlier.line})` },
+            ]);
+            if (pick === 'skip') { row.skip = true; return; }
+          }
           row.tenant = { action: 'same', name: earlier.name, phone, line: earlier.line, input: earlier.input };
-          if (tenantName && norm(tenantName) !== norm(earlier.name)) fail(row, `${phoneRaw} is used for ${earlier.name} on row ${earlier.line}. One phone number, one tenant.`);
         } else {
-          const ghanaCard = get(cells, 'ghanaCard').toUpperCase().replace(/\s+/g, '');
-          const input = { type: 'individual', name: tenantName, phone, email: get(cells, 'email'), idType: ghanaCard ? 'ghana_card' : '', idNumber: ghanaCard };
-          try {
-            checkTenantInput(orgId, input);
-            row.tenant = { action: 'new', name: tenantName, phone, input };
-            fileTenants.set(phone, { line, name: tenantName, input });
-          } catch (e) { fail(row, errorText(e)); }
-          if (!canTenants) fail(row, 'Your role can’t add tenants.');
+          let useExisting = null;
+          if (lookalike) {
+            const what = email && String(lookalike.email || '').toLowerCase() === email ? `email ${email}` : `Ghana Card ${ghanaCard}`;
+            const pick = flag(row, choices, 'tenant', `${lookalike.name} in FIE already has the ${what}, with the phone ${lookalike.phone}.`, [
+              { id: 'existing', label: `Same person: use ${lookalike.name}` },
+              { id: 'new', label: `Different person: add ${tenantName || 'them'} as a new tenant` },
+              { id: 'skip', label: 'Skip this row' },
+            ]);
+            if (pick === 'skip') { row.skip = true; return; }
+            if (pick === 'existing') useExisting = lookalike;
+          } else if (fileLookalike) {
+            const [, v] = fileLookalike;
+            const pick = flag(row, choices, 'tenant', `Row ${v.line} (${v.name}) has the same ${email && String(v.input.email || '').toLowerCase() === email ? 'email' : 'Ghana Card'} with another phone number.`, [
+              { id: 'skip', label: 'Skip this row' },
+              { id: 'same', label: `Same person: use ${v.name} (row ${v.line})` },
+              { id: 'new', label: `Different person: add ${tenantName || 'them'} as a new tenant` },
+            ]);
+            if (pick === 'skip') { row.skip = true; return; }
+            if (pick === 'same') { row.tenant = { action: 'same', name: v.name, phone: v.input.phone, line: v.line, input: v.input }; }
+          }
+          if (useExisting) row.tenant = { action: 'existing', id: useExisting.id, name: useExisting.name, phone: cleanPhone(useExisting.phone) };
+          else if (!row.tenant) {
+            const input = { type: 'individual', name: tenantName, phone, email: get(cells, 'email'), idType: ghanaCard ? 'ghana_card' : '', idNumber: ghanaCard };
+            try {
+              checkTenantInput(orgId, input);
+              row.tenant = { action: 'new', name: tenantName, phone, input };
+              fileTenants.set(phone, { line, name: tenantName, input });
+            } catch (e) { fail(row, errorText(e)); }
+            if (!canTenants) fail(row, 'Your role can’t add tenants.');
+          }
         }
       }
     }
@@ -290,10 +415,19 @@ export function planImport(propertyId, sheetRows, { today = ymd() } = {}) {
           const terms = checkLeaseTerms({ startDate, endDate, rent, rentFrequency, deposit: deposit || 0, paidUpTo: paidUpTo || '' });
           if (existing?.status === 'maintenance') fail(row, `${existing.label} is under maintenance. Change its availability first.`);
           const clash = existing && conflictOn(existing.id, terms.startDate, terms.endDate);
-          if (clash) fail(row, `${existing.label} already has a lease for ${byId(db.tenants, clash.tenantId)?.name || 'another tenant'} over these dates.`);
-          const twin = fileLeases.find((l) => l.label === label.toLowerCase() && l.start <= terms.endDate && terms.startDate <= l.end);
-          if (twin) fail(row, `Row ${twin.line} already lets ${label} over these dates.`);
-          fileLeases.push({ label: label.toLowerCase(), start: terms.startDate, end: terms.endDate, line });
+          const unitKey = (row.unit?.label || label).toLowerCase();
+          const twin = fileLeases.find((l) => l.label === unitKey && l.start <= terms.endDate && terms.startDate <= l.end);
+          if (clash || twin) {
+            const who = clash ? `${byId(db.tenants, clash.tenantId)?.name || 'another tenant'} in FIE` : `row ${twin.line}`;
+            const pick = flag(row, choices, 'lease', `${row.unit?.label || label} is already let to ${who} over these dates.`, [
+              { id: 'skip', label: 'Skip this row' },
+              ...(row.tenant ? [{ id: 'tenant', label: 'Add the tenant only, without this lease' }] : []),
+            ]);
+            if (pick === 'skip') { row.skip = true; return; }
+            row.notes.push('Added without a lease: sign one from the tenant’s page when the unit is free.');
+            return;
+          }
+          fileLeases.push({ label: unitKey, start: terms.startDate, end: terms.endDate, line });
           const due = rentPeriods({ ...terms, createdAt: `${today}T00:00:00Z`, billingFrom: terms.billingFrom }, { currency }).filter((p) => p.dueDate <= today);
           row.lease = {
             input: { startDate: terms.startDate, endDate: terms.endDate, rent: terms.rent, rentFrequency: terms.rentFrequency, deposit: terms.deposit, paidUpTo: paidUpTo || '' },
@@ -306,10 +440,13 @@ export function planImport(propertyId, sheetRows, { today = ymd() } = {}) {
       }
       if (!canLeases) fail(row, 'Your role can’t sign leases.');
     }
-    if (!row.problems.length && row.unit?.action === 'existing' && !row.tenant && !row.lease) row.skip = true;
+    if (!row.problems.length && ['existing', 'same'].includes(row.unit?.action) && !row.tenant && !row.lease) row.skip = true;
   });
 
   const ready = out.filter((r) => !r.problems.length && !r.skip);
+  const usedNew = (r) => !r.problems.length && !r.skip && r.unit?.action === 'new';
+  const buildingsMade = new Set(out.filter((r) => usedNew(r) && r.unit.newBuilding).map((r) => norm(r.unit.newBuilding)));
+  const floorsMade = new Set(out.filter((r) => usedNew(r) && r.unit.newFloor).map((r) => `${r.unit.buildingId || norm(r.unit.newBuilding)}|${r.unit.newFloor.level}`));
   return {
     columns: Object.keys(map),
     missing: IMPORT_COLUMNS.filter(([key]) => !(key in map) && ['unit', 'tenant', 'phone', 'start', 'end'].includes(key)).map(([, h]) => h),
@@ -318,7 +455,10 @@ export function planImport(propertyId, sheetRows, { today = ymd() } = {}) {
       rows: out.length,
       ready: ready.length,
       problems: out.filter((r) => r.problems.length).length,
-      skipped: out.filter((r) => r.skip).length,
+      skipped: out.filter((r) => r.skip && !r.duplicate).length,
+      duplicates: out.filter((r) => r.duplicate).length,
+      newBuildings: buildingsMade.size,
+      newFloors: floorsMade.size,
       newUnits: ready.filter((r) => r.unit?.action === 'new').length,
       newTenants: ready.filter((r) => r.tenant?.action === 'new').length,
       leases: ready.filter((r) => r.lease).length,

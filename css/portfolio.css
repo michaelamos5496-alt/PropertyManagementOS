@@ -421,6 +421,15 @@ a.unit-tile { color: inherit; text-decoration: none; }
 .import-table .import-due { color: var(--color-warning); }
 .import-table tr.is-problem td { background: color-mix(in srgb, var(--color-danger-soft) 45%, transparent); }
 .import-table tr.import-notes td { padding-top: 0; border-top: 0; }
+.import-table tr.is-duplicate td { background: color-mix(in srgb, var(--color-warning-soft) 50%, transparent); }
+.import-will--dup { display: flex; gap: var(--space-2); align-items: flex-start; }
+.import-will--dup svg { flex: none; margin-top: 3px; color: var(--color-warning); }
+.import-dup { display: grid; gap: var(--space-2); margin-bottom: var(--space-2); }
+.import-dup__text { display: flex; gap: var(--space-2); align-items: flex-start; color: #6E4A12; font-size: var(--text-sm); }
+[data-theme="dark"] .import-dup__text { color: var(--color-warning); }
+.import-dup__text svg { flex: none; margin-top: 2px; color: var(--color-warning); }
+.import-dup__pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.import-dup__pick select { width: auto; max-width: 100%; min-width: 0; }
 .import-table tr.import-notes p + p { margin-top: 2px; }
 .import-foot { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; width: 100%; }
 .import-foot [data-again] { margin-right: auto; }

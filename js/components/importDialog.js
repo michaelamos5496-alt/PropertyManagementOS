@@ -36,6 +36,7 @@ export function openImportDialog({ property, orgId, onDone }) {
   let fileName = '';
   let busy = false;
   let onlyProblems = false;
+  let choices = {}; // duplicate rows: what to do with each ({ [row]: option })
 
   const dialog = openModal({
     title: 'Import from Excel',
@@ -85,7 +86,8 @@ export function openImportDialog({ property, orgId, onDone }) {
     mount(body, html`<p class="import-loading">${icon('refresh', 18)} Reading ${file.name}…</p>`);
     try {
       sheet = await readSpreadsheet(await file.arrayBuffer(), file.name);
-      plan = planImport(property.id, sheet);
+      choices = {};
+      plan = planImport(property.id, sheet, { choices });
       if (plan.error) { showStart(plan.error); return; }
       if (!plan.rows.length) { showStart('The sheet has no rows under its headings.'); return; }
       showPreview();
@@ -95,8 +97,15 @@ export function openImportDialog({ property, orgId, onDone }) {
   }
 
   /* ---- Step 2: preview ---- */
-  const statusOf = (r) => (r.problems.length ? ['danger', 'Fix'] : ['success', 'Ready']);
-  const unitCell = (r) => (r.unit ? html`<b>${r.unit.label}</b><small>${r.unit.action === 'new' ? `New · ${r.unit.placement}` : r.unit.placement}</small>` : '');
+  const statusOf = (r) => (r.problems.length ? ['danger', 'Fix'] : r.skip ? ['plain', 'Skipped'] : r.duplicate ? ['warning', 'Duplicate'] : ['success', 'Ready']);
+  const unitCell = (r) => (r.unit ? html`<b>${r.unit.label}</b><small>${r.unit.action === 'new' ? `New · ${r.unit.placement}` : r.unit.action === 'same' ? `Same as row ${r.unit.line}` : r.unit.placement}</small>` : r.label ? html`<b>${r.label}</b>` : html`<small class="meta">—</small>`);
+  const dupBox = (r) => html`
+    <div class="import-dup">
+      <p class="import-dup__text">${icon('alert', 13)} ${r.duplicate.text}</p>
+      ${r.duplicate.options.length > 1
+        ? html`<label class="import-dup__pick"><span class="meta">What to do</span><select class="input input--sm" data-dup="${r.line}">${r.duplicate.options.map((o) => html`<option value="${o.id}" ${o.id === r.duplicate.choice ? 'selected' : ''}>${o.label}</option>`)}</select></label>`
+        : html`<p class="meta">${r.duplicate.options[0].label}.</p>`}
+    </div>`;
   const tenantCell = (r) => {
     if (!r.tenant) return html`<small class="meta">—</small>`;
     const how = { new: 'New tenant', existing: 'Already in FIE', same: `Same as row ${r.tenant.line}` }[r.tenant.action];
@@ -111,21 +120,25 @@ export function openImportDialog({ property, orgId, onDone }) {
   function showPreview() {
     const c = plan.counts;
     // Rows with nothing to do (a unit listed in the template, left empty) are counted, not listed.
-    const rows = plan.rows.filter((r) => (onlyProblems ? r.problems.length : !r.skip));
+    const rows = plan.rows.filter((r) => (onlyProblems ? r.problems.length || r.duplicate : !r.skip || r.duplicate));
     mount(body, html`
       <div class="import-summary">
         <span class="badge badge--success">${c.ready} ready</span>
         ${c.problems ? html`<span class="badge badge--danger">${c.problems} to fix</span>` : ''}
+        ${c.duplicates ? html`<span class="badge badge--warning">${pluralize(c.duplicates, 'duplicate')}</span>` : ''}
         ${c.skipped ? html`<span class="meta">${pluralize(c.skipped, 'row')} with nothing to do</span>` : ''}
         <span class="meta import-file">${fileName}</span>
       </div>
       ${c.ready ? html`<p class="import-will">Importing will add ${[
+        c.newBuildings && pluralize(c.newBuildings, 'building'),
+        c.newFloors && pluralize(c.newFloors, 'floor'),
         c.newUnits && pluralize(c.newUnits, 'unit'),
         c.newTenants && pluralize(c.newTenants, 'tenant'),
         c.leases && pluralize(c.leases, 'lease'),
       ].filter(Boolean).join(', ') || 'nothing new'}.${c.dueNow ? html` <b>${money(c.dueNow)}</b> of rent will show as already due: check “Rent paid up to” if some of it is paid.` : ''}</p>` : ''}
       ${plan.missing.length ? html`<p class="meta">Columns not found: ${plan.missing.join(', ')}.</p>` : ''}
-      ${c.problems ? html`<label class="check import-filter"><input type="checkbox" data-only-problems ${onlyProblems ? 'checked' : ''}> Show only rows to fix</label>` : ''}
+      ${c.duplicates ? html`<p class="import-will import-will--dup">${icon('alert', 14)} ${pluralize(c.duplicates, 'row')} ${c.duplicates === 1 ? 'looks' : 'look'} like ${c.duplicates === 1 ? 'a duplicate' : 'duplicates'}. Check each one below and choose what to do.</p>` : ''}
+      ${c.problems || c.duplicates ? html`<label class="check import-filter"><input type="checkbox" data-only-problems ${onlyProblems ? 'checked' : ''}> Show only rows to fix or check</label>` : ''}
       ${rows.length ? '' : html`<p class="meta import-empty">No rows to import yet: fill in tenants or new units in the sheet.</p>`}
       <div class="table-wrap import-table" ${rows.length ? '' : 'hidden'}>
         <table class="table">
@@ -134,15 +147,16 @@ export function openImportDialog({ property, orgId, onDone }) {
             ${rows.map((r) => {
               const [tone, label] = statusOf(r);
               return html`
-                <tr class="${r.problems.length ? 'is-problem' : ''}">
+                <tr class="${r.problems.length ? 'is-problem' : r.duplicate ? 'is-duplicate' : ''}">
                   <td class="meta">${r.line}</td>
                   <td>${unitCell(r)}</td>
                   <td>${tenantCell(r)}</td>
                   <td>${leaseCell(r)}</td>
                   <td><span class="badge badge--${tone}">${label}</span></td>
                 </tr>
-                ${r.problems.length || r.notes.length ? html`
-                  <tr class="import-notes ${r.problems.length ? 'is-problem' : ''}"><td></td><td colspan="4">
+                ${r.problems.length || r.notes.length || r.duplicate ? html`
+                  <tr class="import-notes ${r.problems.length ? 'is-problem' : r.duplicate ? 'is-duplicate' : ''}"><td></td><td colspan="4">
+                    ${r.duplicate ? dupBox(r) : ''}
                     ${r.problems.map((p) => html`<p class="import-problem">${icon('alert', 13)} ${p}</p>`)}
                     ${r.notes.map((n) => html`<p class="meta">${n}</p>`)}
                   </td></tr>` : ''}`;
@@ -170,17 +184,38 @@ export function openImportDialog({ property, orgId, onDone }) {
     busy = true;
     const ready = plan.rows.filter((r) => !r.problems.length && !r.skip);
     const made = new Map(); // phone → tenant id created in this import
-    const done = { units: 0, tenants: 0, leases: 0, rows: 0 };
+    const madeUnits = new Map(); // row → unit id created in this import
+    const madeBuildings = new Map(); // building name → id created in this import
+    const madeFloors = new Map(); // `${buildingId}|${level}` → floor id created in this import
+    const done = { buildings: 0, floors: 0, units: 0, tenants: 0, leases: 0, rows: 0 };
+    const placeOf = async (u) => {
+      let buildingId = u.buildingId || '';
+      if (!buildingId && u.newBuilding) {
+        const k = u.newBuilding.toLowerCase();
+        if (!madeBuildings.has(k)) { madeBuildings.set(k, (await repo.createBuilding(property.id, { name: u.newBuilding, floors: 0 })).id); done.buildings += 1; }
+        buildingId = madeBuildings.get(k);
+      }
+      let floorId = u.floorId || '';
+      if (!floorId && u.newFloor && buildingId) {
+        const k = `${buildingId}|${u.newFloor.level}`;
+        if (!madeFloors.has(k)) { madeFloors.set(k, (await repo.createFloor({ buildingId, level: u.newFloor.level, name: u.newFloor.name })).id); done.floors += 1; }
+        floorId = madeFloors.get(k);
+      }
+      return { buildingId, floorId };
+    };
     const failed = [];
     mount(foot, '');
     for (let i = 0; i < ready.length; i += 1) {
       const r = ready[i];
       mount(body, html`<div class="import-progress"><p>Importing row ${i + 1} of ${ready.length}…</p><span class="import-progress__bar"><i style="width:${Math.round((i / ready.length) * 100)}%"></i></span></div>`);
       try {
-        let unitId = r.unit.id;
+        let unitId = r.unit.action === 'same' ? madeUnits.get(r.unit.line) : r.unit.id;
+        if (r.unit.action === 'same' && !unitId) throw new Error(`Row ${r.unit.line}, which adds ${r.unit.label}, wasn’t imported.`);
         if (r.unit.action === 'new') {
-          const u = await repo.createUnit(property.id, { label: r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', buildingId: r.unit.buildingId || '', floorId: r.unit.floorId || '' });
+          const place = await placeOf(r.unit);
+          const u = await repo.createUnit(property.id, { label: r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', ...place });
           unitId = u.id;
+          madeUnits.set(r.line, u.id);
           r.unit = { ...r.unit, action: 'existing', id: u.id };
           done.units += 1;
         }
@@ -207,7 +242,7 @@ export function openImportDialog({ property, orgId, onDone }) {
       <div class="import-done">
         <span class="import-done__icon">${icon('checkCircle', 28)}</span>
         <h3>Imported ${pluralize(done.rows, 'row')}</h3>
-        <p class="meta">${[pluralize(done.units, 'unit'), pluralize(done.tenants, 'tenant'), pluralize(done.leases, 'lease')].join(' · ')} added to ${property.name}.</p>
+        <p class="meta">${[done.buildings && pluralize(done.buildings, 'building'), done.floors && pluralize(done.floors, 'floor'), pluralize(done.units, 'unit'), pluralize(done.tenants, 'tenant'), pluralize(done.leases, 'lease')].filter(Boolean).join(' · ')} added to ${property.name}.</p>
         ${failed.length ? html`<div class="import-failed">${failed.map((f) => html`<p class="import-problem">${icon('alert', 13)} Row ${f.line}: ${f.why}</p>`)}</div>` : ''}
         ${toFix.length ? html`<p class="meta">${pluralize(toFix.length, 'row')} still ${toFix.length === 1 ? 'needs' : 'need'} fixing. Download them, correct them and import that file.</p>` : ''}
       </div>`);
@@ -234,6 +269,11 @@ export function openImportDialog({ property, orgId, onDone }) {
   dialog.element.addEventListener('change', (event) => {
     if (event.target.matches('[data-file]')) takeFile(event.target.files?.[0]);
     else if (event.target.matches('[data-only-problems]')) { onlyProblems = event.target.checked; showPreview(); }
+    else if (event.target.matches('[data-dup]')) {
+      choices[event.target.dataset.dup] = event.target.value;
+      plan = planImport(property.id, sheet, { choices });
+      showPreview();
+    }
   });
   dialog.element.addEventListener('dragover', (event) => {
     if (!event.target.closest('[data-drop]')) return;

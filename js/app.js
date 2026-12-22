@@ -535,9 +535,17 @@ mqMobile.addEventListener('change', () => {
 /* Real accounts (Supabase mode)                                           */
 /* ---------------------------------------------------------------------- */
 
+/** Which kind of account is signed in on this device, so the website can say what its button opens. */
+const SIGNED_IN_AS = 'fie.signed-in-as';
+function signedInAs() { try { return localStorage.getItem(SIGNED_IN_AS) || ''; } catch { return ''; } }
+function setSignedInAs(kind) { try { if (kind) localStorage.setItem(SIGNED_IN_AS, kind); else localStorage.removeItem(SIGNED_IN_AS); } catch { /* private mode */ } }
+
 async function cloudSignOut() {
   try { await cloud.flush(); } catch { /* signing out anyway */ }
   await sb.signOut();
+  setSignedInAs(null);
+  // From the FIE Console, back to the website (not the console's own sign-in).
+  if (/^\/admin\/?$/.test(location.pathname)) { location.replace('/'); return; }
   location.hash = '#/';
   location.reload();
 }
@@ -580,7 +588,14 @@ async function bootCloud() {
   if (document.documentElement.hasAttribute('data-home')) {
     window.__fieBooted = true; // waiting for the visitor is not a failure to start
     const { showHome } = await import('./components/home.js');
-    homeChoice = await showHome({ signedIn: sb.hasStoredSession() });
+    const signedInHere = sb.hasStoredSession();
+    homeChoice = await showHome({ signedIn: signedInHere, who: signedInHere ? signedInAs() : '' });
+    if (homeChoice === 'signout') {
+      try { await sb.signOut(); } catch { /* signed out locally anyway */ }
+      setSignedInAs(null);
+      location.replace('/');
+      return;
+    }
     // Inside the app from here on: reloading keeps you in, not on the website.
     history.replaceState(null, '', `${location.pathname}${location.search}#/`);
     restartSplash();
@@ -629,6 +644,7 @@ async function bootCloud() {
   // The developer (platform owner) account belongs to no company: it opens the
   // FIE Console, never a company workspace (migration 0011).
   const developer = Boolean(ctx?.isAdmin) && !(ctx.companies || []).some((c) => !c.isDemo);
+  setSignedInAs(developer ? 'console' : 'company');
   if (developer && !atConsole) { location.replace('/admin'); return; }
   if (atConsole) {
     window.__fieBooted = true;

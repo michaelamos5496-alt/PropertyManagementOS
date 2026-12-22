@@ -111,13 +111,17 @@ t('…with a note about the deposit', at(3).notes.some((n) => /deposit/i.test(n)
 t('a new unit is placed on the named building and floor', at(4).unit.action === 'new' && at(4).unit.type === 'shop' && at(4).unit.placement === 'Block A · First floor' && !at(4).problems.length, at(4));
 t('…and its lease from the start shows all rent so far as due', at(4).lease.dueNow.count === 6, at(4).lease.dueNow);
 t('a room let by the bed asks for the bed', /let by the bed/.test(at(5).problems[0]), at(5).problems);
-t('an unknown building is a problem', /no building called “Block Z”/.test(at(6).problems.join()), at(6).problems);
-t('a tenant already in FIE is matched by phone, with a note', at(7).tenant.action === 'existing' && at(7).tenant.id === existingTenant.id && at(7).notes.some((n) => /belongs to Yaw Owusu/.test(n)), at(7));
-t('two leases on the same unit and dates: the second is refused', /Row 3 already lets/.test(at(8).problems.join()), at(8).problems);
-t('one phone number, one tenant', /One phone number, one tenant/.test(at(9).problems.join()), at(9).problems);
+t('a building the property doesn’t have is created, ground floor by default', at(6).unit.newBuilding === 'Block Z' && at(6).unit.newFloor?.level === 0 && at(6).unit.placement === 'Block Z · Ground floor' && !at(6).problems.length && at(6).notes.some((n) => /New building/.test(n)), at(6));
+t('a phone already in FIE under another name is flagged; by default the FIE tenant is used', at(7).tenant.action === 'existing' && at(7).tenant.id === existingTenant.id && at(7).duplicate?.kind === 'tenant' && at(7).duplicate.choice === 'existing' && at(7).duplicate.options.some((o) => o.id === 'skip'), at(7));
+t('two leases on the same unit and dates: flagged, skipped unless chosen otherwise', at(8).duplicate?.kind === 'lease' && /row 3/.test(at(8).duplicate.text) && at(8).skip && at(8).duplicate.options.some((o) => o.id === 'tenant'), at(8));
+t('one phone number under two names: flagged, with “same person” as an option', at(9).duplicate?.kind === 'tenant' && at(9).skip && at(9).duplicate.options.some((o) => o.id === 'same'), at(9));
 t('a bad category, phone and date are all reported', at(10).problems.length >= 3 && /Castle/.test(at(10).problems.join()) && /12345/.test(at(10).problems.join()) && /30\/02\/2026/.test(at(10).problems.join()), at(10).problems);
 t('a row with only a new unit is ready', at(11).unit.action === 'new' && !at(11).tenant && !at(11).problems.length, at(11));
-t('the counts add up', plan.counts.ready === 4 && plan.counts.problems === 5 && plan.counts.newUnits === 2 && plan.counts.newTenants === 2 && plan.counts.leases === 3, plan.counts);
+t('the counts add up', plan.counts.ready === 5 && plan.counts.problems === 2 && plan.counts.duplicates === 3 && plan.counts.newUnits === 3 && plan.counts.newBuildings === 1 && plan.counts.newTenants === 2 && plan.counts.leases === 3, plan.counts);
+const chosen = planImport(prop.id, rows, { today, choices: { 8: 'tenant', 9: 'same' } });
+const c8 = chosen.rows.find((r) => r.line === 8), c9 = chosen.rows.find((r) => r.line === 9);
+t('choosing “tenant only” keeps the tenant and drops the lease', !c8.skip && c8.tenant?.action === 'new' && !c8.lease && c8.duplicate.choice === 'tenant', c8);
+t('choosing “same person” uses the tenant from the earlier row', !c9.skip && c9.tenant?.action === 'same' && c9.tenant.line === 3, c9);
 const noUnit = planImport(prop.id, [['Name', 'Phone'], ['Ama', '0244']]);
 t('a sheet without a unit column is explained', /Unit or room/.test(noUnit.error || ''));
 
@@ -126,12 +130,20 @@ const before = { units: db.units.length, tenants: db.tenants.length, leases: db.
 const made = new Map();
 for (const r of plan.rows.filter((x) => !x.problems.length && !x.skip)) {
   let unitId = r.unit.id;
-  if (r.unit.action === 'new') unitId = (await repo.createUnit(prop.id, { label: r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', buildingId: r.unit.buildingId || '', floorId: r.unit.floorId || '' })).id;
+  if (r.unit.action === 'new') {
+    let buildingId = r.unit.buildingId || '';
+    let floorId = r.unit.floorId || '';
+    if (!buildingId && r.unit.newBuilding) buildingId = (await repo.createBuilding(prop.id, { name: r.unit.newBuilding, floors: 0 })).id;
+    if (!floorId && r.unit.newFloor) floorId = (await repo.createFloor({ buildingId, level: r.unit.newFloor.level, name: r.unit.newFloor.name })).id;
+    unitId = (await repo.createUnit(prop.id, { label: r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', buildingId, floorId })).id;
+  }
   let tenantId = r.tenant?.id || made.get(r.tenant?.phone);
   if (r.tenant && !tenantId) { tenantId = (await repo.createTenant(org, r.tenant.input)).id; made.set(r.tenant.phone, tenantId); }
   if (r.lease) await repo.createLease(org, { tenantId, unitId, ...r.lease.input });
 }
-t('saving adds the planned units, tenants and leases', db.units.length === before.units + 2 && db.tenants.length === before.tenants + 2 && db.leases.length === before.leases + 3, { before, after: { units: db.units.length, tenants: db.tenants.length, leases: db.leases.length } });
+const z1 = db.units.find((u) => u.label === 'Z-1');
+t('the new building and its ground floor are made, with the unit on it', z1 && db.buildings.find((b) => b.id === z1.buildingId)?.name === 'Block Z' && db.floors.find((f) => f.id === z1.floorId)?.level === 0, z1);
+t('saving adds the planned units, tenants and leases', db.units.length === before.units + 3 && db.tenants.length === before.tenants + 2 && db.leases.length === before.leases + 3, { before, after: { units: db.units.length, tenants: db.tenants.length, leases: db.leases.length } });
 const lease = db.leases.find((l) => l.unitId === apt.id);
 t('the lease tracks rent from the day after “paid up to”', lease.billingFrom === addDays(paid, 1), lease.billingFrom);
 const owed = db.charges.filter((c) => c.leaseId === lease.id && c.dueDate <= today && !c.cancelledAt);
@@ -139,8 +151,33 @@ t('…so no rent before that is owed', owed.length === 2 && owed.every((c) => c.
 const shop = db.units.find((u) => u.label === 'A-NEW');
 t('the new shop is on Block A’s first floor', shop && db.floors.find((f) => f.id === shop.floorId)?.name === 'First floor' && shop.type === 'shop');
 const again = planImport(prop.id, rows, { today });
-t('importing the same file again refuses the leases already made', /already has a lease/.test(again.rows.find((r) => r.line === 3).problems.join()) && again.rows.find((r) => r.line === 4).unit.action === 'existing', again.rows.find((r) => r.line === 3).problems);
+t('importing the same file again flags the leases already made', again.rows.find((r) => r.line === 3).duplicate?.kind === 'lease' && again.rows.find((r) => r.line === 3).skip && again.rows.find((r) => r.line === 4).unit.action === 'existing', again.rows.find((r) => r.line === 3));
 
 let refused = '';
 try { await repo.createLease(org, { tenantId: existingTenant.id, unitId: db.units.find((u) => u.label === 'D-1').id, startDate: start, endDate: end, rent: 500, paidUpTo: end }); } catch (e) { refused = e.message; }
 t('“paid up to” the end of the lease is refused', /whole lease/.test(refused), refused);
+
+
+// ---- 5. Duplicates and new floors
+const { parseFloor } = await import(P + '/js/services/importService.js');
+t('floors are read from everyday words', parseFloor('Ground')?.level === 0 && parseFloor('G')?.level === 0 && parseFloor('2')?.level === 2 && parseFloor('Third floor')?.level === 3 && parseFloor('Basement')?.level === -1 && parseFloor('Level 4')?.level === 4 && parseFloor('upstairs') === null);
+const dupRows = [
+  H,
+  row({ building: 'Block A', floor: '5', unit: 'A-501', category: 'Shop', rent: '700' }), // 2: a floor Block A doesn't have
+  row({ building: 'Block A', floor: 'Fifth floor', unit: 'A-502', category: 'Shop', rent: '700' }), // 3: the same new floor
+  row({ unit: 'N-1', category: 'Room', rent: '400' }), // 4
+  row({ unit: 'N-1', category: 'Room', rent: '400' }), // 5: exact copy of 4
+  row({ unit: 'N-1', category: 'Room', rent: '450', tenant: 'Efua', phone: '0245550001' }), // 6: the same unit again, with a tenant
+  row({ unit: 'N-7', tenant: 'Esi Look', phone: '0245550009', email: 'yaw@example.com' }), // 7: email of a tenant in FIE
+];
+db.tenants.find((x) => x.id === existingTenant.id).email = 'yaw@example.com';
+const dp = planImport(prop.id, dupRows, { today });
+const d = (line) => dp.rows.find((r) => r.line === line);
+t('a floor the building doesn’t have is created, once', d(2).unit.newFloor?.level === 5 && d(3).unit.newFloor?.level === 5 && dp.counts.newFloors === 1 && !d(2).problems.length, { r2: d(2), counts: dp.counts });
+t('an exact copy of a row is flagged and skipped', d(5).duplicate?.kind === 'copy' && d(5).skip);
+t('the same new unit on two rows is flagged: skip, same unit or a different one', d(6).duplicate?.kind === 'unit' && d(6).skip && ['skip', 'share', 'rename'].every((id) => d(6).duplicate.options.some((o) => o.id === id)), d(6).duplicate);
+const shared = planImport(prop.id, dupRows, { today, choices: { 6: 'share' } }).rows.find((r) => r.line === 6);
+t('“same unit” puts the tenant on the unit the first row adds', !shared.skip && shared.unit.action === 'same' && shared.unit.line === 4 && shared.tenant?.action === 'new', shared);
+const renamed = planImport(prop.id, dupRows, { today, choices: { 6: 'rename' } }).rows.find((r) => r.line === 6);
+t('“different unit” adds it under a free name', !renamed.skip && renamed.unit.action === 'new' && renamed.unit.label === 'N-1-2', renamed.unit);
+t('an email that belongs to a tenant in FIE is flagged, using that tenant by default', d(7).duplicate?.kind === 'tenant' && d(7).tenant?.id === existingTenant.id && d(7).duplicate.options.some((o) => o.id === 'new'), d(7));

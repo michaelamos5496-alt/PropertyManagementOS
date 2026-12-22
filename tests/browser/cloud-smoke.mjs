@@ -677,6 +677,10 @@ await step('pilot admin', async () => {
   check('a CEO who opens /admin is told the console isn’t for company accounts', true);
   await ev(`window.__stale = true`);
   await click('.signin [data-signout]');
+  await until(`!window.__stale && location.pathname === '/' && window.__fieBooted`, 'website after signing out at /admin', 15000);
+  check('signing out at /admin goes back to the website', true);
+  await ev(`window.__stale = true`);
+  await send('Page.navigate', { url: `${BASE}admin` });
   await until(`!window.__stale && document.querySelector('.signin form [name=password]')`, 'console sign-in', 15000);
   check('/admin has its own developer sign-in (no company/PIN sign-in, no access requests)', /FIE Console/.test(await text('.signin')) && await ev(`!document.querySelector('.signin [data-team]') && !document.querySelector('.signin [data-register]')`) && await ev(`location.pathname === '/admin'`));
   await type('[name=email]', 'dev@example.com'); await type('[name=password]', 'Dev-password-2026');
@@ -802,9 +806,11 @@ await step('pilot admin', async () => {
   check('the developer account opening the main address is taken to /admin', true);
   await ev(`window.__stale = true`);
   await click('[data-console=signout]');
-  await until(`!window.__stale && document.querySelector('.signin form [name=password]')`, 'sign-in after console sign-out', 15000);
-  await ev(`window.__stale = true`);
+  await until(`!window.__stale && location.pathname === '/' && !document.querySelector('.console__bar') && (document.querySelector('.home') || document.querySelector('.signin form'))`, 'website after console sign-out', 15000);
+  check('signing out of the FIE Console goes back to the website, signed out', !(await ev(`/Open FIE Console|Open dashboard/.test(document.body.innerText)`)));
   await send('Page.navigate', { url: BASE + '#/' });
+  await ev(`window.__stale = true`);
+  await send('Page.reload');
   await until(`!window.__stale && document.querySelector('.signin form')`, 'main sign-in', 15000);
   if (await ev(`!document.querySelector('.signin form [name=password]')`)) await click('[data-email]');
   await until(`document.querySelector('.signin form [name=password]')`, 'email form');

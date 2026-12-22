@@ -180,18 +180,22 @@ let root = null;
 
 /**
  * Show the website. signedIn: someone is signed in on this device, so the
- * buttons open their dashboard. Resolves with 'signin' or 'request'.
+ * buttons open their dashboard; who: 'console' when that is the FIE
+ * developer account (it opens the FIE Console, not a company). Resolves with
+ * 'signin', 'request' or 'signout'.
  */
-export function showHome({ signedIn = false } = {}) {
+export function showHome({ signedIn = false, who = '' } = {}) {
   return new Promise((resolve) => {
     root = document.createElement('div');
     root.className = 'home';
-    const enter = signedIn ? 'Open dashboard' : 'Log in';
+    const console_ = signedIn && who === 'console';
+    const open = console_ ? 'Open FIE Console' : 'Open dashboard';
+    const enter = signedIn ? open : 'Log in';
     const contacts = contactRows();
     const themeIcon = () => icon(currentTheme() === 'dark' ? 'sun' : 'moon', 18);
     const demo = (tone = '') => html`<a class="pill pill--outline ${tone}" href="/?demo" data-demo>Try the demo</a>`;
     const cta = (tone = '') => signedIn
-      ? html`<button class="pill pill--primary ${tone}" type="button" data-choose="signin">Open dashboard</button>${demo(tone)}`
+      ? html`<button class="pill pill--primary ${tone}" type="button" data-choose="signin">${open}</button>${demo(tone)}`
       : html`<button class="pill pill--primary ${tone}" type="button" data-choose="request">Request a demo</button>${demo(tone)}`;
     mount(root, html`
       <header class="home-nav">
@@ -216,7 +220,9 @@ export function showHome({ signedIn = false } = {}) {
             <h1 class="home-hero__title"><span class="home-line">Every property.</span> <span class="home-line">Every tenant.</span> <span class="home-line"><span class="home-gradient">One calm place.</span></span></h1>
             <p class="home-hero__lede">Buildings, leases, rent, receipts, arrears and repairs, kept up to date for your whole team.</p>
             <div class="home-hero__cta">${cta('pill--lg')}</div>
-            <p class="home-hero__demo">Or <button type="button" data-choose="signin">${signedIn ? 'open your dashboard' : 'log in'}</button>. “Try the demo” needs no account and uses a made-up company.</p>
+            ${signedIn
+              ? html`<p class="home-hero__demo">${console_ ? 'This device is signed in to the FIE developer account.' : 'You’re signed in on this device.'} Not you, or need a company account? <button type="button" data-choose="signout">Sign out</button>.</p>`
+              : html`<p class="home-hero__demo">Or <button type="button" data-choose="signin">log in</button>. “Try the demo” needs no account and uses a made-up company.</p>`}
           </div>
           <div class="home-device-stage">
           <figure class="home-device">
