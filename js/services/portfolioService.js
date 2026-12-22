@@ -577,14 +577,138 @@ export async function createBuilding(propertyId, input) {
   return clone({ ...building, unitsCreated: created });
 }
 
+/* A building's floor plan, read back for editing: its floors from the lowest
+ * level up, and on each how many rooms of each variant (a room let by the
+ * bed counts once). Rooms not made from a variant are counted as `other`;
+ * the plan leaves them as they are. */
+
+/** Rooms on a floor, grouped: [{ key, variantId, units }]. */
+function roomsOnFloor(floorId) {
+  const rooms = new Map();
+  for (const u of db.units) {
+    if (u.floorId !== floorId || !isLive(u)) continue;
+    const key = u.room || u.label;
+    if (!rooms.has(key)) rooms.set(key, { key, variantId: u.variantId || null, units: [] });
+    rooms.get(key).units.push(u);
+  }
+  return [...rooms.values()];
+}
+
+/** A room the plan may take away: never let, no history of any kind, nothing open. */
+function roomIsBlank(room) {
+  return room.units.every((u) => !u.leaseId && u.status !== 'occupied'
+    && !db.leases.some((l) => l.unitId === u.id)
+    && !db.maintenance.some((m) => m.unitId === u.id)
+    && !(db.expenses || []).some((e) => e.unitId === u.id));
+}
+
+export async function getBuildingPlan(buildingId) {
+  await latency(30);
+  const building = requireLive(byId(db.buildings, buildingId), 'Building');
+  scopeProperty(building.propertyId);
+  const variants = liveVariantsOf(building.propertyId);
+  const floors = liveFloorsOf(building.id).sort((a, b) => a.level - b.level);
+  return clone({
+    columns: variants.map((v) => ({ key: v.id, label: v.name, beds: v.bedSpaces || 0 })),
+    floors: floors.map((f) => {
+      const rooms = roomsOnFloor(f.id);
+      const counts = {}; const removable = {};
+      for (const v of variants) {
+        const mine = rooms.filter((r) => r.variantId === v.id);
+        counts[v.id] = mine.length;
+        removable[v.id] = mine.filter(roomIsBlank).length;
+      }
+      return { id: f.id, level: f.level, name: f.name, counts, removable, other: rooms.filter((r) => !variants.some((v) => v.id === r.variantId)).length };
+    }),
+  });
+}
+
+/**
+ * input: { name, code?, description?, floors?, floorPlan? }. With floors and
+ * floorPlan the building is reshaped like a new one: floors are added above
+ * the top floor or the top ones taken away, and each floor gets or loses
+ * rooms of each variant to match the plan. Only blank rooms (never let, no
+ * history) are taken away, newest first; anything else is refused with a
+ * reason before any change is made.
+ */
 export async function updateBuilding(buildingId, input) {
   await latency(180);
   const building = requireLive(byId(db.buildings, buildingId), 'Building');
   const property = scopeProperty(building.propertyId);
-  Object.assign(building, buildingFields(property, input, building));
-  logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Building updated', detail: building.name });
+  const fields = buildingFields(property, input, building);
+
+  const reshape = input.floors !== undefined && input.floors !== '';
+  const steps = { add: [], remove: [], newFloors: 0, dropFloors: [] };
+  if (reshape) {
+    const target = optionalNumber(input.floors, { field: 'floors', label: 'Floors', min: 0, max: 40, integer: true }) ?? 0;
+    const floors = liveFloorsOf(building.id).sort((a, b) => a.level - b.level);
+    const variants = liveVariantsOf(property.id);
+    const plan = Array.isArray(input.floorPlan) && variants.length
+      ? floorPlanOf(input.floorPlan.map((row) => variants.map((v) => row?.[v.id] ?? 0)), target, variants.length)
+      : null;
+    const topLevel = floors.length ? floors.at(-1).level : -1;
+    steps.newFloors = Math.max(0, target - floors.length);
+    for (let i = 0; i < Math.max(target, floors.length); i += 1) {
+      const floor = floors[i] || null;
+      const name = floor?.name || defaultFloorName(topLevel + 1 + (i - floors.length), Math.max(target, 2));
+      const rooms = floor ? roomsOnFloor(floor.id) : [];
+      if (i >= target) {
+        // A floor taken away must be emptied: every room on it blank.
+        const kept = rooms.filter((r) => !roomIsBlank(r));
+        if (kept.length) fail(`${name} can’t be taken away: ${kept.length === 1 ? `room ${kept[0].key} has` : `${kept.length} of its rooms have`} tenants or history. Delete ${kept.length === 1 ? 'it' : 'them'} from the room’s page first, or keep the floor.`, 'floors');
+        if (db.units.some((u) => u.floorId === floor.id && u.archivedAt)) fail(`${name} has archived rooms. Restore or delete them first, or keep the floor.`, 'floors');
+        steps.remove.push(...rooms);
+        steps.dropFloors.push(floor);
+        continue;
+      }
+      if (!plan) continue;
+      variants.forEach((v, c) => {
+        const mine = rooms.filter((r) => r.variantId === v.id);
+        const want = plan[i][c];
+        if (want > mine.length) steps.add.push({ index: i, variant: v, count: want - mine.length });
+        if (want < mine.length) {
+          const blank = mine.filter(roomIsBlank).sort((a, b) => b.key.localeCompare(a.key, undefined, { numeric: true }));
+          const less = mine.length - want;
+          if (blank.length < less) {
+            fail(`${name}: only ${blank.length} of the ${mine.length} “${v.name}” rooms can be taken away. The others have tenants or history: delete them from the room’s page if you mean to.`, 'floorPlan');
+          }
+          steps.remove.push(...blank.slice(0, less));
+        }
+      });
+    }
+    const adding = steps.add.reduce((n, s) => n + s.count, 0);
+    if (adding > 400) fail('Add at most 400 rooms or units at once.', 'floorPlan');
+  }
+
+  // Everything checked: apply.
+  Object.assign(building, fields);
+  let created = 0;
+  let removed = 0;
+  if (reshape) {
+    const removeIds = new Set(steps.remove.flatMap((r) => r.units.map((u) => u.id)));
+    removed = steps.remove.length;
+    for (let i = db.units.length - 1; i >= 0; i -= 1) if (removeIds.has(db.units[i].id)) db.units.splice(i, 1);
+    for (let i = db.activities.length - 1; i >= 0; i -= 1) if (removeIds.has(db.activities[i].unitId)) db.activities.splice(i, 1);
+    const dropIds = new Set(steps.dropFloors.map((f) => f.id));
+    for (let i = db.floors.length - 1; i >= 0; i -= 1) if (dropIds.has(db.floors[i].id)) db.floors.splice(i, 1);
+    const floors = liveFloorsOf(building.id).sort((a, b) => a.level - b.level);
+    const total = floors.length + steps.newFloors;
+    let level = floors.length ? floors.at(-1).level : -1;
+    for (let n = 0; n < steps.newFloors; n += 1) {
+      level += 1;
+      floors.push(addFloorRecord(building, { level, name: defaultFloorName(level, Math.max(total, 2)) }));
+    }
+    for (const s of steps.add) created += addUnitsToFloor(floors[s.index], building, { count: s.count, ...unitSpecFromVariant(s.variant) });
+  }
+  const changes = [
+    steps.newFloors ? `${steps.newFloors} ${steps.newFloors === 1 ? 'floor' : 'floors'} added` : '',
+    steps.dropFloors.length ? `${steps.dropFloors.length} ${steps.dropFloors.length === 1 ? 'floor' : 'floors'} taken away` : '',
+    created ? `${created} ${created === 1 ? 'unit' : 'units'} added` : '',
+    removed ? `${removed} empty ${removed === 1 ? 'room' : 'rooms'} taken away` : '',
+  ].filter(Boolean);
+  logActivity({ organisationId: property.organisationId, propertyId: property.id, type: 'structure', title: 'Building updated', detail: `${building.name}${changes.length ? ` · ${changes.join(', ')}` : ''}` });
   commit({ type: 'building:updated', id: buildingId });
-  return clone(building);
+  return clone({ ...building, unitsCreated: created, roomsRemoved: removed, floorsAdded: steps.newFloors, floorsRemoved: steps.dropFloors.length });
 }
 
 export async function archiveBuilding(buildingId) {

@@ -10,6 +10,7 @@
  *   building  → its floors and units (and their leases)
  *   floor     → its units (and their leases)
  *   unit      → its leases and maintenance requests
+ *   room      → all of its beds (each a unit, as above)
  *   lease     → its rent charges (and adjustments), the payments on the
  *               lease with their allocations, its security deposit and
  *               the deposit's transactions, and arrears notes on them
@@ -67,6 +68,7 @@ const LOCATORS = {
   building: (id) => byId(db.buildings, id),
   floor: (id) => byId(db.floors, id),
   unit: (id) => byId(db.units, id),
+  room: (id) => (byId(db.units, id)?.room ? byId(db.units, id) : null),
   variant: (id) => byId(db.variants, id),
   tenant: (id) => byId(db.tenants, id),
   lease: (id) => byId(db.leases, id),
@@ -74,7 +76,7 @@ const LOCATORS = {
 };
 
 const NOUNS = {
-  property: 'Property', building: 'Building', floor: 'Floor', unit: 'Unit', variant: 'Variant',
+  property: 'Property', building: 'Building', floor: 'Floor', unit: 'Unit', room: 'Room', variant: 'Variant',
   tenant: 'Tenant', lease: 'Lease', maintenance: 'Maintenance request',
 };
 
@@ -111,6 +113,8 @@ function collect(kind, id) {
     db.units.filter((u) => u.floorId === id).forEach((u) => set.units.add(u.id));
   }
   if (kind === 'unit') set.units.add(id);
+  // A room let by the bed: id is any of its beds; every bed goes.
+  if (kind === 'room') db.units.filter((u) => u.propertyId === record.propertyId && u.room === record.room).forEach((u) => set.units.add(u.id));
   if (kind === 'variant') set.variants.add(id);
   if (kind === 'maintenance') set.maintenance.add(id);
   if (kind === 'lease') set.leases.add(id);
@@ -187,6 +191,7 @@ function describeForLog(kind, record) {
     case 'building': return { title: 'Building deleted', detail: record.name, propertyId: record.propertyId };
     case 'floor': return { title: 'Floor deleted', detail: `${byId(db.buildings, record.buildingId)?.name || 'Building'} · ${record.name}`, propertyId: record.propertyId };
     case 'unit': return { title: 'Unit deleted', detail: `Unit ${record.label}`, propertyId: record.propertyId };
+    case 'room': return { title: 'Room deleted', detail: `Room ${record.room} and its beds`, propertyId: record.propertyId };
     case 'variant': return { title: 'Variant deleted', detail: record.name, propertyId: record.propertyId };
     case 'tenant': return { title: 'Tenant deleted', detail: record.name, propertyId: null };
     case 'lease': return {

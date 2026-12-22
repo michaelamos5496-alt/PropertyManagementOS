@@ -116,3 +116,36 @@ t('…so a second tenant can now lease bed B of the same room', secondLease.unit
 await throws('a bed can’t be split again', () => repo.splitIntoBeds(bedA.id, { beds: 2 }), /already a bed/);
 const r80 = await repo.createUnit(prop.id, { label: 'R-80', type: 'room', rent: 300, rentFrequency: 'monthly', status: 'vacant' });
 await throws('splitting needs 2 to 20 beds', () => repo.splitIntoBeds(r80.id, { beds: 1 }), /2 to 20/, 'beds');
+
+// ---- Editing a room as a whole, and deleting it
+const r70Before = db.units.filter((u) => u.room === 'R-70');
+const edited = await repo.updateRoom(prop.id, { room: 'R-70', label: 'R-71', type: 'room', bathrooms: 2, sizeSqm: 22, furnishing: 'furnished', rent: '', rentFrequency: 'monthly' });
+const r71 = db.units.filter((u) => u.room === 'R-71').sort((a, b) => a.label.localeCompare(b.label));
+t('editing a room renames every bed to match', edited.room === 'R-71' && r71.map((u) => u.label).join(',') === 'R-71-A,R-71-B,R-71-C,R-71-D', r71.map((u) => u.label));
+t('…applies the details to every bed', r71.every((u) => u.bathrooms === 2 && u.sizeSqm === 22 && u.furnishing === 'furnished'));
+t('…keeps each bed’s rent when left blank, and every lease', r71.every((u, i) => u.rent === r70Before.find((b) => b.id === u.id).rent) && r71[0].leaseId === firstLease.id && r71[1].leaseId === secondLease.id);
+await throws('a room can’t take a name already used', () => repo.updateRoom(prop.id, { room: 'R-71', label: 'R-80', type: 'room', rentFrequency: 'monthly' }), /already used/, 'label');
+t('…and a refused edit changes nothing', db.units.filter((u) => u.room === 'R-71').length === 4);
+const roomImpact = await repo.deletionImpact('room', r71[2].id);
+t('deleting a room counts all its beds and their leases', roomImpact.units === 4 && roomImpact.leases === 2 && roomImpact.currentLeases === 2 && roomImpact.serious, roomImpact);
+await repo.deleteRecord('room', r71[2].id);
+t('…and removes every bed and its leases, keeping the tenants', !db.units.some((u) => u.room === 'R-71') && !db.leases.some((l) => l.id === firstLease.id || l.id === secondLease.id)
+  && db.tenants.some((x) => x.id === first.id) && db.tenants.some((x) => x.id === second.id));
+t('…without touching other rooms', db.units.some((u) => u.id === r80.id));
+
+// ---- Editing a building like a new one: floors and rooms by kind
+const annexPlan = await repo.getBuildingPlan(b2.id);
+t('a building’s plan reads back its floors and rooms of each kind', annexPlan.floors.length === 2 && annexPlan.floors[0].counts[vApt.id] === 1 && annexPlan.floors[0].counts[vRoom.id] === 2 && annexPlan.floors[1].counts[vApt.id] === 3, annexPlan.floors);
+const grown = await repo.updateBuilding(b2.id, { name: 'Annex', floors: 3, floorPlan: [{ [vApt.id]: 2, [vRoom.id]: 2 }, { [vApt.id]: 3 }, { [vRoom.id]: 2 }] });
+const annexFloors = db.floors.filter((f) => f.buildingId === b2.id && !f.archivedAt).sort((a, b) => a.level - b.level);
+t('raising the floors adds one above the top, with its rooms', grown.floorsAdded === 1 && annexFloors.length === 3 && annexFloors[2].level === 1 + annexFloors[1].level && unitsOn(annexFloors[2].id).length === 8, unitsOn(annexFloors[2].id).map((u) => u.label));
+t('…and a higher number adds rooms of that kind to the floor', unitsOn(annexFloors[0].id).filter((u) => u.variantId === vApt.id).length === 2 && grown.unitsCreated === 9, grown);
+const letApt = unitsOn(annexFloors[1].id).find((u) => u.variantId === vApt.id);
+const annexTenant = await repo.createTenant(org, { type: 'individual', name: 'Annex Tenant', phone: '0244000299' });
+await repo.createLease(org, { tenantId: annexTenant.id, unitId: letApt.id, startDate: today, termMonths: 12, rent: 1500, rentFrequency: 'monthly', deposit: 0, paymentDay: 1 });
+await throws('a let room is never taken away by the plan', () => repo.updateBuilding(b2.id, { name: 'Annex', floors: 3, floorPlan: [{ [vApt.id]: 2, [vRoom.id]: 2 }, { [vApt.id]: 0 }, { [vRoom.id]: 2 }] }), /can be taken away/, 'floorPlan');
+await throws('…nor its floor', () => repo.updateBuilding(b2.id, { name: 'Annex', floors: 1, floorPlan: [{ [vApt.id]: 2, [vRoom.id]: 2 }] }), /can’t be taken away/, 'floors');
+t('…and a refused plan changes nothing', db.floors.filter((f) => f.buildingId === b2.id).length === 3 && db.units.some((u) => u.id === letApt.id));
+const shrunk = await repo.updateBuilding(b2.id, { name: 'Annex B', floors: 2, floorPlan: [{ [vApt.id]: 1, [vRoom.id]: 2 }, { [vApt.id]: 2 }] });
+t('lowering takes away the empty top floor and empty rooms, keeping the let one', shrunk.floorsRemoved === 1 && shrunk.roomsRemoved === 4 && shrunk.name === 'Annex B'
+  && db.units.some((u) => u.id === letApt.id) && unitsOn(annexFloors[1].id).filter((u) => u.variantId === vApt.id).length === 2, shrunk);

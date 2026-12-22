@@ -470,7 +470,7 @@ export const updateMember = audited(null, 'member.updated', cloudUpdateMember);
 export const setMemberStatus = audited(null, 'member.status_changed', cloudSetMemberStatus);
 export const assignProperties = audited(null, 'member.access_changed', team.assignProperties);
 
-const DELETE_MODULE = { property: 'properties', building: 'properties', floor: 'properties', unit: 'properties', variant: 'properties', tenant: 'tenants', lease: 'leases', maintenance: 'maintenance' };
+const DELETE_MODULE = { property: 'properties', building: 'properties', floor: 'properties', unit: 'properties', room: 'properties', variant: 'properties', tenant: 'tenants', lease: 'leases', maintenance: 'maintenance' };
 export const deleteRecord = async (kind, id, ...rest) => {
   assertCan(DELETE_MODULE[kind] || 'team', [id]);
   return deletion.deleteRecord(kind, id, ...rest);

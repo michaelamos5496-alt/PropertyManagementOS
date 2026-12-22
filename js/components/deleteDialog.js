@@ -15,7 +15,7 @@ import { openModal } from './modal.js';
 import { toast } from './toast.js';
 
 const NOUN = {
-  property: 'property', building: 'building', floor: 'floor', unit: 'unit', variant: 'variant',
+  property: 'property', building: 'building', floor: 'floor', unit: 'unit', room: 'room', variant: 'variant',
   tenant: 'tenant', lease: 'lease', maintenance: 'request',
 };
 
@@ -23,7 +23,7 @@ function impactLines(kind, impact) {
   const lines = [];
   if (impact.buildings) lines.push(pluralize(impact.buildings, 'building'));
   if (impact.floors) lines.push(pluralize(impact.floors, 'floor'));
-  if (impact.units) lines.push(pluralize(impact.units, 'room / unit', 'rooms / units'));
+  if (impact.units) lines.push(kind === 'room' ? `${pluralize(impact.units, 'bed')} (${impact.units === 1 ? 'its unit' : 'each its own unit'})` : pluralize(impact.units, 'room / unit', 'rooms / units'));
   if (impact.variants) lines.push(pluralize(impact.variants, 'variant'));
   if (impact.leases) lines.push(`${pluralize(impact.leases, 'lease')}${impact.currentLeases ? ` (${impact.currentLeases} current or upcoming)` : ''}`);
   if (impact.charges) lines.push(pluralize(impact.charges, 'rent charge'));
@@ -40,6 +40,7 @@ const NOTES = {
   building: 'Units directly under the property and in other buildings are not affected.',
   floor: 'Other floors of the building are not affected.',
   unit: 'Its tenants stay in your tenant list; only their tenancies of this unit are removed.',
+  room: 'Its tenants stay in your tenant list; only their tenancies of these beds are removed.',
   variant: 'Units made from this variant keep their details.',
   tenant: 'Units they rented become vacant.',
   lease: 'If the lease is running, the unit becomes vacant. To keep the financial history, end or cancel the lease instead.',

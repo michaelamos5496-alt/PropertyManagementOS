@@ -19,7 +19,7 @@ const openModal = (options) => {
 import { toast } from './toast.js';
 import { icon } from './icons.js';
 import { mountImagePicker } from './imagePicker.js';
-import { createFloorPlan } from './floorPlan.js';
+import { createFloorPlan, floorName } from './floorPlan.js';
 import {
   field, group, section, options, checkboxGroup, readForm, bindValidation, applyServerError,
   formErrorBanner, setBusy, demoNotice, rules,
@@ -61,23 +61,37 @@ async function save(form, submit, run, { success, onSaved, dialog }) {
 /** Unit categories that are rooms, and so can be let by the bed. */
 const ROOM_TYPES = ['room', 'selfContained', 'chamberHall'];
 
-export function openBuildingForm({ property, building = null, onSaved }) {
+export async function openBuildingForm({ property, building = null, onSaved }) {
   const editing = Boolean(building);
-  const variants = editing ? [] : (property.variants || []).filter((v) => !v.archived);
+  // Editing reads the building back as a plan: its floors and the rooms of each kind on them.
+  const current = editing ? await repo.getBuildingPlan(building.id) : null;
+  const columns = editing ? current.columns : (property.variants || []).filter((v) => !v.archived).map((v) => ({ key: v.id, label: v.name, beds: v.bedSpaces || 0 }));
+  const existing = current?.floors || [];
+  const topLevel = existing.length ? existing.at(-1).level : -1;
+  const otherRooms = existing.reduce((n, f) => n + f.other, 0);
   const dialog = openModal({
     title: editing ? `Edit ${building.name}` : 'Add a building',
     subtitle: `${property.name}${editing ? '' : ' · You can add floors now or later.'}`,
+    size: columns.length ? 'wide' : undefined,
     body: html`
       <form class="form" id="building-form" novalidate>
         ${formErrorBanner()}
         <div class="form-grid">
           ${field({ name: 'name', label: 'Building name', control: html`<input class="input" name="name" value="${building?.name || ''}" placeholder="e.g. Block C" autocomplete="off" autofocus>` })}
           ${field({ name: 'code', label: 'Code', optional: true, hint: 'Prefixes unit numbers, e.g. C-101.', control: html`<input class="input input--caps" name="code" value="${building?.code || ''}" maxlength="4" placeholder="Auto" autocomplete="off" data-caps>` })}
-          ${editing ? '' : field({ name: 'floors', label: 'Floors to create', optional: true, hint: variants.length ? 'From the ground up. Say below what is on each floor.' : 'Empty floors from the ground up. Add units to them afterwards.', control: html`<input class="input num" name="floors" type="number" min="0" max="40" value="1" inputmode="numeric">` })}
+          ${field({
+    name: 'floors', label: editing ? 'Floors' : 'Floors to create', optional: !editing,
+    hint: editing ? 'Raise it to add floors above the top one; lower it to take the top floors away (only empty ones).'
+      : columns.length ? 'From the ground up. Say below what is on each floor.' : 'Empty floors from the ground up. Add units to them afterwards.',
+    control: html`<input class="input num" name="floors" type="number" min="0" max="40" value="${editing ? existing.length : 1}" inputmode="numeric">`,
+  })}
           ${field({ name: 'description', label: 'Notes', full: true, optional: true, control: html`<textarea class="input" name="description" maxlength="400" placeholder="Access, lift, meter room…">${building?.description || ''}</textarea>` })}
         </div>
-        ${!editing && variants.length ? html`<div class="floor-plan field" data-field="floorPlan"><div data-floor-plan></div><p class="field__error" role="alert"></p></div>` : ''}
-        ${!editing && !variants.length ? html`<p class="meta">To fill the floors with rooms by kind, add the kinds first (Variants), or add rooms to each floor afterwards.</p>` : ''}
+        ${columns.length ? html`<div class="floor-plan field" data-field="floorPlan"><div data-floor-plan></div><p class="field__error" role="alert"></p></div>` : ''}
+        ${editing && columns.length ? html`<p class="meta" data-plan-summary aria-live="polite"></p>` : ''}
+        ${editing && otherRooms ? html`<p class="meta">${otherRooms} ${otherRooms === 1 ? 'room isn’t' : 'rooms aren’t'} made from a variant, so ${otherRooms === 1 ? 'it isn’t' : 'they aren’t'} counted above and stay as ${otherRooms === 1 ? 'it is' : 'they are'}. Edit or delete ${otherRooms === 1 ? 'it' : 'them'} from the room’s page.</p>` : ''}
+        ${editing && columns.length ? html`<p class="meta">Lowering a number takes away empty rooms of that kind, newest first: never a room that has been let or has any history. Delete those from the room’s page if you mean to.</p>` : ''}
+        ${!columns.length ? html`<p class="meta">To fill the floors with rooms by kind, add the kinds first (Variants), or add rooms to each floor afterwards.</p>` : ''}
         ${demoNotice()}
       </form>`,
     footer: html`
@@ -87,17 +101,67 @@ export function openBuildingForm({ property, building = null, onSaved }) {
   const form = $('#building-form', dialog.element);
   const submit = $('[data-submit]', dialog.element);
   const planHost = $('[data-floor-plan]', form);
-  const plan = planHost ? createFloorPlan(planHost) : null;
+  const summaryEl = $('[data-plan-summary]', form);
+  const beds = (key) => Math.max(1, Number(columns.find((c) => c.key === key)?.beds) || 1);
+
+  // What saving would do, and whether it can: shown as the plan changes.
+  const describe = () => {
+    if (!editing) return { ok: true };
+    const target = Math.max(0, Math.floor(Number(form.elements.floors.value) || 0));
+    const rows = plan ? plan.values() : [];
+    let addRooms = 0; let addBeds = 0; let takeRooms = 0; const problems = [];
+    for (let i = 0; i < Math.max(target, existing.length); i += 1) {
+      const f = existing[i];
+      const name = f ? f.name : floorName(topLevel + 1 + (i - existing.length), Math.max(target, 2));
+      if (i >= target) {
+        const total = columns.reduce((n, c) => n + f.counts[c.key], 0);
+        const blank = columns.reduce((n, c) => n + f.removable[c.key], 0);
+        if (blank < total || f.other) problems.push(`${name} has rooms with tenants or history, so it can’t be taken away.`);
+        takeRooms += total;
+        continue;
+      }
+      for (const c of columns) {
+        const now = f ? f.counts[c.key] : 0;
+        const want = Number(rows[i]?.[c.key]) || 0;
+        if (want > now) { addRooms += want - now; addBeds += (want - now) * beds(c.key); }
+        if (want < now) {
+          takeRooms += now - want;
+          if (now - want > f.removable[c.key]) problems.push(`${name}: only ${f.removable[c.key]} of the ${now} “${c.label}” rooms are empty enough to take away.`);
+        }
+      }
+    }
+    const newFloors = Math.max(0, target - existing.length);
+    const dropFloors = Math.max(0, existing.length - target);
+    const parts = [
+      newFloors ? `adds ${newFloors} ${newFloors === 1 ? 'floor' : 'floors'}` : '',
+      addRooms ? `adds ${addRooms} ${addRooms === 1 ? 'room' : 'rooms'}${addBeds > addRooms ? ` (${addBeds} beds)` : ''}` : '',
+      dropFloors ? `takes away the top ${dropFloors === 1 ? 'floor' : `${dropFloors} floors`}` : '',
+      takeRooms ? `takes away ${takeRooms} ${takeRooms === 1 ? 'room' : 'rooms'}` : '',
+    ].filter(Boolean);
+    return { ok: !problems.length, text: parts.length ? `Saving ${parts.join(', ')}.` : 'No change to the floors or rooms.', problems };
+  };
+  const showSummary = () => {
+    if (!summaryEl) return;
+    const d = describe();
+    summaryEl.innerHTML = String(html`${d.text}${d.problems.map((p) => html`<span class="text-danger" style="display:block">${p}</span>`)}`);
+  };
+
+  const plan = planHost ? createFloorPlan(planHost, { onChange: showSummary }) : null;
   const syncPlan = () => plan?.set({
     floors: Number(form.elements.floors.value) || 0,
-    columns: variants.map((v) => ({ key: v.id, label: v.name, beds: v.bedSpaces || 0 })),
-    defaults: (floors, columns) => Array.from({ length: floors }, () => Object.fromEntries(columns.map((c) => [c.key, 0]))),
+    columns,
+    defaults: (floors, cols) => Array.from({ length: floors }, (_x, i) => Object.fromEntries(cols.map((c) => [c.key, existing[i]?.counts[c.key] ?? 0]))),
+    ...(editing ? {
+      rowName: (i) => existing[i]?.name || floorName(topLevel + 1 + (i - existing.length), Math.max(Number(form.elements.floors.value) || 0, 2)),
+      rowNote: (i) => (!existing[i] ? 'new floor' : existing[i].other ? `+ ${existing[i].other} other ${existing[i].other === 1 ? 'room' : 'rooms'}` : ''),
+    } : {}),
   });
   if (plan) { syncPlan(); form.elements.floors.addEventListener('input', syncPlan); }
+  if (editing && !plan) form.elements.floors.addEventListener('input', showSummary);
   const validate = bindValidation(form, {
     name: rules.minLength(2, 'Enter a building name.'),
     code: (v) => (!v || /^[A-Za-z0-9]{1,4}$/.test(v) ? '' : 'Use 1–4 letters or numbers.'),
-    ...(editing ? {} : { floors: rules.number('Floors', { min: 0, max: 40, integer: true }) }),
+    floors: rules.number('Floors', { min: 0, max: 40, integer: true, optional: !editing }),
   });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -106,7 +170,16 @@ export function openBuildingForm({ property, building = null, onSaved }) {
     if (plan) data.floorPlan = plan.values();
     save(form, submit, () => (editing ? repo.updateBuilding(building.id, data) : repo.createBuilding(property.id, data)), {
       dialog, onSaved,
-      success: (b) => ({ title: editing ? 'Building updated' : `${b.name} added`, text: b.unitsCreated ? `${property.name} · ${b.unitsCreated} vacant ${b.unitsCreated === 1 ? 'room or unit' : 'rooms and units'} ready to let.` : property.name }),
+      success: (b) => {
+        if (!editing) return { title: `${b.name} added`, text: b.unitsCreated ? `${property.name} · ${b.unitsCreated} vacant ${b.unitsCreated === 1 ? 'room or unit' : 'rooms and units'} ready to let.` : property.name };
+        const bits = [
+          b.floorsAdded ? `${b.floorsAdded} ${b.floorsAdded === 1 ? 'floor' : 'floors'} added` : '',
+          b.floorsRemoved ? `${b.floorsRemoved} ${b.floorsRemoved === 1 ? 'floor' : 'floors'} taken away` : '',
+          b.unitsCreated ? `${b.unitsCreated} vacant ${b.unitsCreated === 1 ? 'room or bed' : 'rooms and beds'} added` : '',
+          b.roomsRemoved ? `${b.roomsRemoved} empty ${b.roomsRemoved === 1 ? 'room' : 'rooms'} taken away` : '',
+        ].filter(Boolean);
+        return { title: `${b.name} updated`, text: bits.length ? bits.join(' · ') : property.name };
+      },
     });
   });
 }

@@ -367,3 +367,21 @@
   .sidebar .demo-flag svg { display: none; }
   .sidebar__footer { padding-top: var(--space-2); }
 }
+
+/* ---- Structure: each floor's rooms and units slide sideways on phones -------- */
+@media (max-width: 600px) {
+  .unit-tiles[data-swipe="units"] {
+    --swipe-item: 40%;
+    gap: var(--space-2);
+    /* Bleed to the card's edges, so tiles slide in from beyond its padding. */
+    margin-inline: calc(var(--space-4) * -1);
+    padding: 2px var(--space-4) var(--space-2);
+    scroll-padding-inline: var(--space-4);
+    align-items: stretch;
+  }
+  .unit-tiles[data-swipe="units"] > .unit-tile--room { --swipe-item: 64%; }
+  .unit-tiles[data-swipe="units"] > .unit-tile { scroll-snap-stop: normal; }
+  .unit-tiles[data-swipe="units"] .unit-tile:hover { transform: none; }
+  /* The tile peeking at the edge says there is more; dots would crowd every floor. */
+  .unit-tiles[data-swipe="units"] + .swipe-dots { display: none; }
+}

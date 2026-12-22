@@ -22,6 +22,8 @@ export function createFloorPlan(host, { onChange } = {}) {
   let columns = [];
   let plan = [];
   let touched = false;
+  let rowName = (level) => floorName(level, floors);
+  let rowNote = () => '';
 
   const rowTotal = (row) => columns.reduce((n, c) => n + (Number(row[c.key]) || 0), 0);
   const bedsOf = (row) => columns.reduce((n, c) => n + (Number(row[c.key]) || 0) * Math.max(1, Number(c.beds) || 1), 0);
@@ -50,8 +52,8 @@ export function createFloorPlan(host, { onChange } = {}) {
           </tr></thead>
           <tbody>${plan.map((row, level) => html`
             <tr data-plan-row="${level}">
-              <th scope="row" class="nowrap">${floorName(level, floors)}</th>
-              ${columns.map((c) => html`<td class="num"><input class="input input--sm num floor-plan__input" type="number" min="0" max="60" inputmode="numeric" value="${row[c.key] || 0}" data-plan-level="${level}" data-plan-key="${c.key}" aria-label="${c.label || 'Unnamed'} on the ${floorName(level, floors).toLowerCase()}"></td>`)}
+              <th scope="row" class="nowrap">${rowName(level)}${rowNote(level) ? html`<span class="table__sub">${rowNote(level)}</span>` : ''}</th>
+              ${columns.map((c) => html`<td class="num"><input class="input input--sm num floor-plan__input" type="number" min="0" max="60" inputmode="numeric" value="${row[c.key] || 0}" data-plan-level="${level}" data-plan-key="${c.key}" aria-label="${c.label || 'Unnamed'} on the ${rowName(level).toLowerCase()}"></td>`)}
               <td class="num" data-plan-total="${level}">${rowTotal(row)}${anyBeds() ? html`<span class="table__sub">${bedsOf(row)} lettable</span>` : ''}</td>
               <td>${level ? html`<button class="btn btn--ghost btn--sm nowrap" type="button" data-plan-copy="${level}" title="Make this floor the same as the one below">${icon('arrowUp', 13)} Same as below</button>` : ''}</td>
             </tr>`)}
@@ -92,8 +94,11 @@ export function createFloorPlan(host, { onChange } = {}) {
     /**
      * floors: number of floors; columns: [{ key, label, beds }];
      * defaults(floors, columns) → plan, used until the person edits the plan.
+     * rowName(level), rowNote(level): optional label and small note per row.
      */
-    set({ floors: f, columns: cols, defaults }) {
+    set({ floors: f, columns: cols, defaults, rowName: names, rowNote: notes }) {
+      if (names) rowName = names;
+      if (notes) rowNote = notes;
       floors = Math.max(0, Math.min(40, Math.floor(Number(f) || 0)));
       columns = cols;
       if (!touched && defaults) plan = defaults(floors, columns);

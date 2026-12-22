@@ -124,6 +124,7 @@ export default async function unitDetailPage(ctx) {
             <span class="gender-row__label">${u.room ? `Room ${u.room} is for` : 'Room for'}</span>
             ${genderSwitch({ value: u.genderOwn ? u.gender : '', inherit: true, hostelGender: p.gender || 'mixed' })}
           </div>` : ''}
+        ${editUnit ? html`<button class="btn btn--ghost btn--sm room-edit" type="button" data-action="edit">${icon('edit', 14)} Edit ${u.room ? 'bed' : 'unit'} details</button>` : ''}
         ${let_ ? html`<div class="notice" style="margin-top:16px">${icon('key', 16)}<span>Let to ${u.tenant?.name || 'a tenant'}. Availability changes through the lease.</span></div>` : ''}
       </article>
     </section>

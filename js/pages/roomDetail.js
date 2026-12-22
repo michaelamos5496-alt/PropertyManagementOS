@@ -18,6 +18,7 @@ import {
 import { openActionMenu } from '../components/actionMenu.js';
 import { genderSwitch } from '../components/genderControls.js';
 import { openRoomForm } from '../components/structureForms.js';
+import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { toast } from '../components/toast.js';
 import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref } from '../components/maintenanceViews.js';
@@ -255,6 +256,7 @@ export default async function roomDetailPage(ctx) {
   const run = {
     lease: (unitId) => actions.newLease({ propertyId: p.id, unitId: unitId || vacantBeds[0]?.id || first.id }),
     issue: () => actions.logMaintenance({ propertyId: p.id, unitId: first.id }),
+    delete: () => deleteWithConfirm('room', first.id, `Room ${room}`, { onDone: () => ctx.navigate(`${propertyHref}?tab=structure`) }),
     edit: () => openRoomForm({
       property: p, beds,
       // A renamed room moves to its new address; otherwise the page redraws on its own.
@@ -280,6 +282,7 @@ export default async function roomDetailPage(ctx) {
           { id: 'issue', label: 'Log maintenance issue', icon: 'wrench' },
           'divider',
           ...beds.map((b) => ({ id: `bed:${b.id}`, label: `Open bed ${b.bed}`, icon: 'bed' })),
+          ...(canEdit ? ['divider', { id: 'delete', label: 'Delete room', icon: 'trash', danger: true }] : []),
         ], (choice) => {
           if (choice.startsWith('bed:')) ctx.navigate(`${propertyHref}/units/${choice.slice(4)}`);
           else run[choice]?.();

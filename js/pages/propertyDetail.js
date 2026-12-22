@@ -442,7 +442,7 @@ function structureTab(p, { showArchived, gender = 'all' }) {
                 <small>Level ${f.level} · ${unitCount(f.units)}</small>
                 ${editable ? html`<span class="floor__menu">${menuButton('data-floor-menu', f.id, `Actions for ${b.name}, ${f.name}`)}</span>` : ''}
               </div>
-              <div class="unit-tiles">
+              <div class="unit-tiles" data-swipe="units" data-swipe-label="${b.name}, ${f.name}">
                 ${unitTiles(p, f.units, gender)}
                 ${editable ? addTile(`data-add-unit-floor="${f.id}" data-building="${b.id}"`, `Add a unit to ${b.name}, ${f.name}`, repo.catalog.PROPERTY_TYPES[p.type]?.byBed ? 'Add room' : 'Add unit') : ''}
               </div>
@@ -461,7 +461,7 @@ function structureTab(p, { showArchived, gender = 'all' }) {
               </div>
             </div>
           </div>
-          <div class="unit-tiles">
+          <div class="unit-tiles" data-swipe="units" data-swipe-label="Rooms and units">
             ${unitTiles(p, p.directUnits, gender)}
             ${editable ? addTile('data-add-unit-direct', 'Add a room directly under the property') : ''}
           </div>
