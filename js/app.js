@@ -177,6 +177,11 @@ const sidebar = createSidebar($('#sidebar'), {
   onToggle: toggleSidebar,
   onFeedback: () => openFeedback({ path: current?.path || '/' }),
   isDemoCompany: () => Boolean(cloud.currentCompany()?.isDemo),
+  company: () => {
+    const id = store.get().organisationId;
+    const org = id && (repo.companyProfile(id) || session?.organisations?.find((o) => o.id === id));
+    return org?.name ? { name: org.name, logo: org.logo || '' } : null;
+  },
 });
 
 /** Run a quick action only if the member's role allows it. */

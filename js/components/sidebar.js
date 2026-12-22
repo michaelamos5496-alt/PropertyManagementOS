@@ -10,7 +10,13 @@ import { can, isCloud } from '../services/repository.js';
 import { icon } from './icons.js';
 import { brandMark, brandWord } from './brand.js';
 
-export function createSidebar(el, { onToggle, onFeedback, isDemoCompany = () => false } = {}) {
+const initials = (name) => String(name || '?').replace(/\(.*?\)/g, '').split(/\s+/).filter((w) => /^[A-Za-z0-9]/.test(w) && !/^(ltd|limited|plc|inc|llc|co|the|and|&)$/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+
+/*
+ * The company's own logo and name head the sidebar (Settings → Edit details),
+ * with a small "on FIE" underneath. Without a company yet, FIE's logo.
+ */
+export function createSidebar(el, { onToggle, onFeedback, isDemoCompany = () => false, company = () => null } = {}) {
   let counts = {};
 
   // Drops the bottom fade once the menu list is scrolled to its end (or fits).
@@ -26,10 +32,22 @@ export function createSidebar(el, { onToggle, onFeedback, isDemoCompany = () => 
     const refocus = document.activeElement?.closest?.('[data-action="toggle-sidebar"]') && el.contains(document.activeElement);
     queueMicrotask(() => { if (refocus) el.querySelector('[data-action="toggle-sidebar"]')?.focus(); });
     mount(el, html`
-      <div class="sidebar__brand">
-        <span class="brand-mark">${brandMark()}</span>
-        <span class="brand-name" data-collapsible>${brandWord({ label: 'FIE' })}</span>
-      </div>
+      ${(() => {
+        const c = company();
+        if (!c?.name) return html`
+          <div class="sidebar__brand">
+            <span class="brand-mark">${brandMark()}</span>
+            <span class="brand-name" data-collapsible>${brandWord({ label: 'FIE' })}</span>
+          </div>`;
+        return html`
+          <a class="sidebar__brand sidebar__brand--company" href="#/" title="${c.name}">
+            <span class="company-mark ${c.logo ? 'has-logo' : ''}">${c.logo ? html`<img src="${c.logo}" alt="">` : html`<span aria-hidden="true">${initials(c.name)}</span>`}</span>
+            <span class="company-name" data-collapsible>
+              <span class="company-name__text">${c.name}</span>
+              <span class="company-name__on">on ${brandWord({ label: 'FIE' })}</span>
+            </span>
+          </a>`;
+      })()}
 
       <nav class="sidebar__nav" aria-label="Main navigation">
         ${navFor(can).map((section) => html`
