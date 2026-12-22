@@ -157,3 +157,24 @@ const shown = (await repo.getProperty(terraceProp.id)).buildings.map((b) => b.na
 t('buildings show in name order: Terrace 1, 2, 10', shown.join(',') === 'Terrace 1,Terrace 2,Terrace 10', shown);
 const picker = (await repo.listBuildingsForProperty(terraceProp.id)).map((b) => b.name);
 t('…and so do the building pickers in forms', picker.join(',') === 'Terrace 1,Terrace 2,Terrace 10', picker);
+
+// ---- A repair that takes a room out of service covers all its beds, and gives them all back
+const repairRoom = await repo.createUnit(prop.id, { label: 'RX-1', type: 'room', rent: 350, rentFrequency: 'monthly', status: 'vacant', bedSpaces: 3 });
+const repairBeds = () => db.units.filter((u) => u.propertyId === prop.id && u.room === 'RX-1').sort((a, b) => a.bed.localeCompare(b.bed));
+const leak = await repo.createMaintenanceRequest(org, { propertyId: prop.id, unitId: repairBeds()[0].id, title: 'Roof leak', category: 'Plumbing', priority: 'high', blocksOccupancy: 'on' });
+t('an out-of-service repair on a room takes every bed off the market', repairBeds().every((b) => b.status === 'maintenance'), repairBeds().map((b) => b.status));
+await repo.updateMaintenance(leak.id, { status: 'resolved' });
+t('…and resolving it puts every bed back on the market', repairBeds().every((b) => b.status === 'vacant'), repairBeds().map((b) => b.status));
+// Left behind by the older rule: the request held bed A only, the other beds stayed "maintenance".
+const tap = await repo.createMaintenanceRequest(org, { propertyId: prop.id, unitId: repairBeds()[0].id, title: 'Broken tap', category: 'Plumbing', priority: 'low', blocksOccupancy: 'on' });
+await repo.updateMaintenance(tap.id, { status: 'resolved' });
+for (const b of repairBeds().slice(1)) Object.assign(b, { status: 'maintenance', heldByMaintenance: false });
+const { syncTenancies } = await import(P + '/js/services/tenancyService.js');
+syncTenancies();
+t('beds left under maintenance after their room’s repair was resolved come back', repairBeds().every((b) => b.status === 'vacant'), repairBeds().map((b) => b.status));
+// A bed set aside by hand, with no repair behind it, is left as it is.
+const handRoom = await repo.createUnit(prop.id, { label: 'RX-2', type: 'room', rent: 350, rentFrequency: 'monthly', status: 'vacant', bedSpaces: 2 });
+const handBed = db.units.find((u) => u.propertyId === prop.id && u.label === 'RX-2-A');
+handBed.status = 'maintenance';
+syncTenancies();
+t('a bed taken off the market by hand stays off', handBed.status === 'maintenance');

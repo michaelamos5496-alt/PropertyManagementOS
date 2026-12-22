@@ -58,6 +58,7 @@ export function syncTenancies(now = new Date()) {
   const current = new Map();
   for (const lease of db.leases) if (isCurrentLease(lease, now)) current.set(lease.unitId, lease);
   const blocked = unitsOutOfService();
+  const repaired = roomsRepaired(blocked);
 
   for (const unit of db.units) {
     const lease = current.get(unit.id);
@@ -84,15 +85,50 @@ export function syncTenancies(now = new Date()) {
       } else if (!blocking && unit.heldByMaintenance) {
         Object.assign(unit, { status: unit.status === 'maintenance' ? 'vacant' : unit.status, heldByMaintenance: false });
         changed = true;
+      } else if (!blocking && unit.status === 'maintenance' && repaired.has(roomKey(unit))) {
+        unit.status = 'vacant';
+        changed = true;
       }
     }
   }
   return changed;
 }
 
-/** Ids of units with an open maintenance request that takes them out of service. */
+/** The room key of a bed (property + room label), or null for an ordinary unit. */
+const roomKey = (unit) => (unit?.room ? `${unit.propertyId}|${unit.room}` : null);
+
+/**
+ * Ids of units with an open maintenance request that takes them out of service.
+ * A request on a bed in a shared room takes the whole room off the market:
+ * hostel repairs (a leak, the fan, the lock) are logged against the room.
+ */
 export function unitsOutOfService() {
-  return new Set(db.maintenance.filter((m) => m.unitId && m.blocksOccupancy && m.status !== 'resolved').map((m) => m.unitId));
+  const ids = new Set();
+  const rooms = new Set();
+  for (const m of db.maintenance) {
+    if (!m.unitId || !m.blocksOccupancy || m.status === 'resolved') continue;
+    ids.add(m.unitId);
+    const key = roomKey(byId(db.units, m.unitId));
+    if (key) rooms.add(key);
+  }
+  if (rooms.size) for (const u of db.units) if (rooms.has(roomKey(u))) ids.add(u.id);
+  return ids;
+}
+
+/**
+ * Rooms whose out-of-service repairs are all resolved. A bed there still marked
+ * "maintenance" without the hold was left behind by an older version (which held
+ * only the bed the request named), so it comes back on the market too.
+ */
+function roomsRepaired(blocked) {
+  const rooms = new Set();
+  for (const m of db.maintenance) {
+    if (!m.unitId || !m.blocksOccupancy || m.status !== 'resolved') continue;
+    const key = roomKey(byId(db.units, m.unitId));
+    if (key) rooms.add(key);
+  }
+  for (const id of blocked) rooms.delete(roomKey(byId(db.units, id)));
+  return rooms;
 }
 
 /* ---------------------------------------------------------------------- */

@@ -14,7 +14,7 @@
 import { db, byId, isLive } from './demoDatabase.js';
 import { liveBuildingsOf, liveFloorsOf, liveUnitsOf, ofOrgAll, placementOf } from './relations.js';
 import { checkTenantInput, checkLeaseTerms, TENANCY_RULES } from './tenancyService.js';
-import { pricesLocked, checkPropertyInput } from './portfolioService.js';
+import { pricesLocked, checkPropertyInput, BED_LETTERS } from './portfolioService.js';
 import { rentPeriods } from './rentSchedule.js';
 import { can } from './access.js';
 import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES, REGIONS } from '../data/catalog.js';
@@ -38,6 +38,7 @@ export const IMPORT_COLUMNS = [
   ['leaseRent', 'Lease rent', 'The rent the tenant pays each period. Empty means the unit rent.', ['tenant rent', 'agreed rent', 'rent paid', 'lease amount']],
   ['deposit', 'Deposit', 'Optional. The deposit agreed in the lease.', ['security deposit', 'deposit amount']],
   ['paidUpTo', 'Rent paid up to', 'Optional. The last day the tenant has already paid for. FIE tracks rent from the day after; empty means from the lease start.', ['paid up to', 'paid until', 'paid to', 'rent paid until']],
+  ['beds', 'Beds in room', 'Hostels, for a new room: how many beds it has (spare beds stay empty). Rows with the same room name are its beds, one tenant each.', ['beds', 'bed spaces', 'beds in room', 'no of beds', 'number of beds']],
   ['gender', 'Tenant gender', 'Optional: Female or Male. In a hostel, a room’s girls / boys / mixed follows its tenants.', ['gender', 'sex']],
 ];
 
@@ -122,7 +123,7 @@ export function importTemplate(propertyId) {
     || a.label.localeCompare(b.label, undefined, { numeric: true }));
   const rows = [IMPORT_COLUMNS.map(([, header]) => header)];
   for (const u of units) {
-    rows.push([byId(db.buildings, u.buildingId)?.name || '', floorName(byId(db.floors, u.floorId)), u.label, UNIT_TYPES[u.type]?.label || '', '', '', '', '', '', '', '', '', '', '', '', '']);
+    rows.push([byId(db.buildings, u.buildingId)?.name || '', floorName(byId(db.floors, u.floorId)), u.label, UNIT_TYPES[u.type]?.label || '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
   }
   const help = [
     ['How to fill in the import sheet'],
@@ -137,10 +138,10 @@ export function importTemplate(propertyId) {
     [''],
     ['Example'],
     IMPORT_COLUMNS.map(([, header]) => header),
-    ['Block A', 'Ground floor', 'A-101', 'Apartment', '1500', 'Monthly', 'Ama Boateng', '024 412 3456', 'ama@example.com', '', '01/09/2026', '31/08/2027', '1500', '3000', '30/11/2026', 'Female'],
+    ['Block A', 'Ground floor', 'A-101', 'Apartment', '1500', 'Monthly', 'Ama Boateng', '024 412 3456', 'ama@example.com', '', '01/09/2026', '31/08/2027', '1500', '3000', '30/11/2026', '', 'Female'],
   ];
   return [
-    { name: 'Units and tenants', rows, header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15, 13] },
+    { name: 'Units and tenants', rows, header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15, 11, 13] },
     { name: 'How to fill it in', rows: help, widths: [22, 110] },
   ];
 }
@@ -293,6 +294,52 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
   const fileLeases = []; // { label, start, end, line }
   const out = [];
 
+  /*
+   * Hostels: rows that share a new room's name (H-101 four times), or name its
+   * beds (H-101-A, H-101-B), become one room with beds, one tenant per bed.
+   * A room already in FIE puts each tenant in its next free bed.
+   */
+  const byBed = Boolean(PROPERTY_TYPES[property.type]?.byBed);
+  const lineRoom = new Map(); // line → its new room's plan
+  const claimedBeds = new Set(); // beds of rooms in FIE given to a row
+  if (byBed) {
+    const rooms = new Map();
+    const copies = new Set();
+    sheetRows.slice(headerAt + 1).forEach((cells, i) => {
+      if (!cells.some((c) => String(c || '').trim())) return;
+      const k = cellsKey(cells);
+      if (copies.has(k)) return;
+      copies.add(k);
+      const label = get(cells, 'unit');
+      if (!label || unitByLabel.has(label.toLowerCase()) || roomNames.has(label.toLowerCase())) return;
+      const m = /^(.+)-([A-Za-z])$/.exec(label);
+      const base = m && !unitByLabel.has(m[1].toLowerCase()) && !roomNames.has(m[1].toLowerCase()) && BED_LETTERS.includes(m[2].toUpperCase()) ? m[1] : null;
+      const room = base || label;
+      const g = rooms.get(room.toLowerCase()) || { room, lines: [], explicit: new Map(), bedsCol: 0 };
+      const line = headerAt + i + 2;
+      g.lines.push(line);
+      if (base) g.explicit.set(line, m[2].toUpperCase());
+      const bc = parseInt(get(cells, 'beds'), 10);
+      if (bc > g.bedsCol) g.bedsCol = Math.min(bc, BED_LETTERS.length);
+      rooms.set(room.toLowerCase(), g);
+    });
+    for (const g of rooms.values()) {
+      if (g.lines.length < 2 && !g.explicit.size && g.bedsCol < 2) continue; // a single room, not let by the bed
+      const used = new Set(g.explicit.values());
+      g.letter = new Map();
+      let next = 0;
+      for (const line of g.lines) {
+        let l = g.explicit.get(line);
+        if (!l) { while (used.has(BED_LETTERS[next])) next += 1; l = BED_LETTERS[next] || ''; used.add(l); }
+        g.letter.set(line, l);
+      }
+      g.beds = Math.min(BED_LETTERS.length, Math.max(g.bedsCol, ...[...g.letter.values()].map((l) => BED_LETTERS.indexOf(l) + 1)));
+      g.first = g.lines[0];
+      g.taken = new Map(); // letter → line
+      for (const line of g.lines) lineRoom.set(line, g);
+    }
+  }
+
   sheetRows.slice(headerAt + 1).forEach((cells, i) => {
     const line = headerAt + i + 2; // the spreadsheet's own row number
     if (!cells.some((c) => String(c || '').trim())) return;
@@ -316,10 +363,18 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
     // The unit: one already in FIE, or a new one.
     const rentPer = parseFrequency(get(cells, 'rentPer'));
     if (rentPer === null) fail(row, `“${get(cells, 'rentPer')}” isn’t a rent period FIE knows. Use Monthly, Quarterly, Every 6 months, Yearly or Academic year.`);
-    let existing = unitByLabel.get(label.toLowerCase());
-    let newLabel = label;
+    const g = lineRoom.get(line);
+    const bedLetter = g?.letter.get(line);
+    if (g) {
+      if (!bedLetter) { fail(row, `Room ${g.room} can have at most ${BED_LETTERS.length} beds.`); return; }
+      if (g.taken.has(bedLetter)) { fail(row, `Bed ${g.room}-${bedLetter} is also on row ${g.taken.get(bedLetter)}.`); return; }
+      g.taken.set(bedLetter, line);
+      if (g.room.length > 21) { fail(row, `Keep the room’s name under 22 characters (each bed adds “-A”, “-B” …).`); return; }
+    }
+    let existing = g ? null : unitByLabel.get(label.toLowerCase());
+    let newLabel = g ? g.room : label;
     let sharesRow = null; // a later row for a unit another row creates
-    if (!existing && newLabels.has(label.toLowerCase())) {
+    if (!g && !existing && newLabels.has(label.toLowerCase())) {
       const first = newLabels.get(label.toLowerCase());
       let n = 2;
       while (takenLabels.has(`${label}-${n}`.toLowerCase())) n += 1;
@@ -334,15 +389,31 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       if (pick === 'rename') newLabel = renamed;
       else sharesRow = first;
     }
-    if (sharesRow) {
+    if (g && g.first !== line) {
+      // Another bed of a room an earlier row creates.
+      const firstRow = out.find((r) => r.line === g.first);
+      row.unit = { ...(firstRow?.unit || {}), action: 'bed', room: g.room, bed: bedLetter, line: g.first, label: `${g.room}-${bedLetter}` };
+      if (!firstRow || firstRow.problems.length || firstRow.skip) fail(row, `Row ${g.first}, which adds room ${g.room}, needs fixing first.`);
+      takenLabels.add(row.unit.label.toLowerCase());
+    } else if (sharesRow) {
       const firstRow = out.find((r) => r.line === sharesRow);
       row.unit = { ...(firstRow?.unit || {}), action: 'same', line: sharesRow, label };
       if (firstRow?.problems.length) fail(row, `Row ${sharesRow}, which adds ${label}, needs fixing first.`);
     } else if (existing) {
       row.unit = { action: 'existing', id: existing.id, label: existing.label, placement: placementOf(existing).placement };
     } else if (roomNames.has(label.toLowerCase())) {
-      fail(row, `${label} is let by the bed. Put the bed instead, like ${label}-A.`);
-      return;
+      // A room in FIE let by the bed: the tenant goes in its next free bed.
+      const beds = units.filter((u) => u.room?.toLowerCase() === label.toLowerCase()).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+      const wantsBed = Boolean(tenantName || phoneRaw || start);
+      const free = beds.find((u) => u.status === 'vacant' && !claimedBeds.has(u.id));
+      if (!wantsBed) row.unit = { action: 'existing', id: beds[0].id, label: beds[0].label, placement: placementOf(beds[0]).placement };
+      else if (!free) { fail(row, `Room ${beds[0].room} has no free bed (${beds.length} ${beds.length === 1 ? 'bed' : 'beds'}, all taken by FIE or earlier rows).`); return; }
+      else {
+        claimedBeds.add(free.id);
+        existing = free;
+        row.unit = { action: 'existing', id: free.id, label: free.label, placement: placementOf(free).placement };
+        row.notes.push(`Room ${free.room}: goes in bed ${free.label}.`);
+      }
     } else {
       const unit = { action: 'new', label: newLabel, buildingId: null, floorId: null, placement: 'Directly under the property' };
       const bName = get(cells, 'building');
@@ -392,6 +463,12 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       unit.rentFrequency = rentPer || PROPERTY_TYPES[property.type]?.defaultRentFrequency || 'monthly';
       if (locked && rent) row.notes.push('Only the CEO sets unit prices: the new unit’s rent is left at 0.');
       if (!canUnits) fail(row, 'Your role can’t add units.');
+      if (g) {
+        // The first row of a new room with beds: it creates the room, and its tenant takes this bed.
+        Object.assign(unit, { room: g.room, bed: bedLetter, bedSpaces: g.beds, label: `${g.room}-${bedLetter}` });
+        row.notes.push(`New room ${g.room} with ${g.beds} beds (${g.room}-A to ${g.room}-${BED_LETTERS[g.beds - 1]}).${g.beds > g.lines.length ? ` ${g.beds - g.lines.length} stay empty.` : ''}`);
+        for (let b = 0; b < g.beds; b += 1) takenLabels.add(`${g.room}-${BED_LETTERS[b]}`.toLowerCase());
+      }
       row.unit = unit;
       newLabels.set(newLabel.toLowerCase(), line);
       takenLabels.add(newLabel.toLowerCase());
@@ -522,6 +599,7 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       if (!canLeases) fail(row, 'Your role can’t sign leases.');
     }
     if (!row.problems.length && ['existing', 'same'].includes(row.unit?.action) && !row.tenant && !row.lease) row.skip = true;
+    if (!row.problems.length && row.unit?.action === 'bed' && !row.tenant && !row.lease) row.skip = true; // an empty bed: made with its room
   });
 
   const ready = out.filter((r) => !r.problems.length && !r.skip);
@@ -541,6 +619,8 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       newBuildings: buildingsMade.size,
       newFloors: floorsMade.size,
       newUnits: ready.filter((r) => r.unit?.action === 'new').length,
+      newRooms: ready.filter((r) => r.unit?.action === 'new' && r.unit.bedSpaces).length,
+      newBeds: ready.reduce((n, r) => n + (r.unit?.action === 'new' && r.unit.bedSpaces ? r.unit.bedSpaces : 0), 0),
       newTenants: ready.filter((r) => r.tenant?.action === 'new').length,
       leases: ready.filter((r) => r.lease).length,
       dueNow: ready.reduce((n, r) => n + (r.lease?.dueNow.amount || 0), 0),

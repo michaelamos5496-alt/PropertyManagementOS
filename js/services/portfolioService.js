@@ -1143,7 +1143,7 @@ export async function createUnit(propertyId, input) {
     detail: `${beds ? `Room ${fields.label}` : `Unit ${unit.label}`} · ${placementOf(unit).placement}`,
   });
   commit({ type: 'unit:created', id: unit.id });
-  return clone({ ...describeUnit(unit), unitsCreated: made.length });
+  return clone({ ...describeUnit(unit), unitsCreated: made.length, bedIds: made.filter((u) => u.room).map((u) => ({ id: u.id, bed: u.bed, label: u.label })) });
 }
 
 /**

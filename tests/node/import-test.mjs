@@ -110,7 +110,7 @@ t('…and only rent after “paid up to” shows as due (2 of 6 months)', at(3).
 t('…with a note about the deposit', at(3).notes.some((n) => /deposit/i.test(n)));
 t('a new unit is placed on the named building and floor', at(4).unit.action === 'new' && at(4).unit.type === 'shop' && at(4).unit.placement === 'Block A · First floor' && !at(4).problems.length, at(4));
 t('…and its lease from the start shows all rent so far as due', at(4).lease.dueNow.count === 6, at(4).lease.dueNow);
-t('a room let by the bed asks for the bed', /let by the bed/.test(at(5).problems[0]), at(5).problems);
+t('a room let by the bed puts the tenant in its next free bed', at(5).unit?.action === 'existing' && at(5).unit.label.startsWith(`${bed.room}-`) && at(5).notes.some((n) => /goes in bed/.test(n)), at(5));
 t('a building the property doesn’t have is created, ground floor by default', at(6).unit.newBuilding === 'Block Z' && at(6).unit.newFloor?.level === 0 && at(6).unit.placement === 'Block Z · Ground floor' && !at(6).problems.length && at(6).notes.some((n) => /New building/.test(n)), at(6));
 t('a phone already in FIE under another name is flagged; by default the FIE tenant is used', at(7).tenant.action === 'existing' && at(7).tenant.id === existingTenant.id && at(7).duplicate?.kind === 'tenant' && at(7).duplicate.choice === 'existing' && at(7).duplicate.options.some((o) => o.id === 'skip'), at(7));
 t('two leases on the same unit and dates: flagged, skipped unless chosen otherwise', at(8).duplicate?.kind === 'lease' && /row 3/.test(at(8).duplicate.text) && at(8).skip && at(8).duplicate.options.some((o) => o.id === 'tenant'), at(8));
@@ -213,3 +213,44 @@ t('the property is created from the details', db.properties.some((p) => p.id ===
 // ---- 7. Tenant gender
 const { parseGender } = await import(P + '/js/services/importService.js');
 t('gender is read from F / Male / girl / boy; empty is fine; anything else is a problem', parseGender('F') === 'female' && parseGender('Male') === 'male' && parseGender('girl') === 'female' && parseGender('') === '' && parseGender('x') === null);
+
+
+// ---- 8. Hostels: rows of one room become its beds
+const hostelP = await repo.createProperty(org, { type: 'hostel', name: 'Bed Import Hostel', address: '2 Campus Road', area: 'Ayeduase', city: 'Kumasi', region: 'Ashanti', owner: 'Owner', manager: ceo.name, ownershipType: 'company', setup: { layout: 'empty' } });
+const hrows = [
+  H,
+  row({ unit: 'H-201', category: 'Room', rent: '2400', tenant: 'Ama One', phone: '0246660001', start, end }),
+  row({ unit: 'H-201', category: 'Room', rent: '2400', tenant: 'Ama Two', phone: '0246660002', start, end }),
+  row({ unit: 'H-201', category: 'Room', rent: '2400', tenant: 'Ama Three', phone: '0246660003', start, end }),
+  row({ unit: 'H-201', category: 'Room', rent: '2400', tenant: 'Ama Four', phone: '0246660004', start, end }),
+  row({ unit: 'H-301-A', category: 'Room', rent: '2000', tenant: 'Kofi A', phone: '0246660005' }),
+  row({ unit: 'H-301-B', category: 'Room', rent: '2000', tenant: 'Kofi B', phone: '0246660006' }),
+  row({ unit: 'H-401', category: 'Room', rent: '1800', beds: '4', tenant: 'Esi Solo', phone: '0246660007' }),
+  row({ unit: 'H-501', category: 'Room', rent: '3000' }),
+];
+const hp = planImport(hostelP.id, hrows, { today });
+const h = (line) => hp.rows.find((r) => r.line === line);
+t('four rows of one room: one new room with 4 beds, a tenant in each', h(2).unit.action === 'new' && h(2).unit.bedSpaces === 4 && h(2).unit.label === 'H-201-A' && ['B', 'C', 'D'].every((b, i) => h(3 + i).unit.action === 'bed' && h(3 + i).unit.label === `H-201-${b}`) && hp.rows.every((r) => !r.duplicate), hp.rows.slice(0, 4).map((r) => [r.unit?.action, r.unit?.label, r.duplicate?.kind]));
+t('bed names group into their room', h(6).unit.bedSpaces === 2 && h(6).unit.room === 'H-301' && h(7).unit.action === 'bed' && h(7).unit.label === 'H-301-B');
+t('“Beds in room” adds spare beds', h(8).unit.bedSpaces === 4 && h(8).notes.some((n) => /3 stay empty/.test(n)), h(8));
+t('a single room stays a single unit', h(9).unit.action === 'new' && !h(9).unit.bedSpaces);
+t('the counts say rooms and beds', hp.counts.newRooms === 3 && hp.counts.newBeds === 10, hp.counts);
+// Save the way the dialog does.
+const madeRooms = new Map(); const madeT = new Map();
+for (const r of hp.rows.filter((x) => !x.problems.length && !x.skip)) {
+  let unitId = r.unit.action === 'bed' ? madeRooms.get(r.unit.room.toLowerCase())?.[r.unit.bed] : r.unit.id;
+  if (r.unit.action === 'new') {
+    const u = await repo.createUnit(hostelP.id, { label: r.unit.bedSpaces ? r.unit.room : r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', bedSpaces: r.unit.bedSpaces || '' });
+    unitId = u.id;
+    if (r.unit.bedSpaces) { const beds = Object.fromEntries(u.bedIds.map((b) => [b.bed, b.id])); madeRooms.set(r.unit.room.toLowerCase(), beds); unitId = beds[r.unit.bed]; }
+  }
+  let tenantId = madeT.get(r.tenant?.phone);
+  if (r.tenant && !tenantId) { tenantId = (await repo.createTenant(org, r.tenant.input)).id; madeT.set(r.tenant.phone, tenantId); }
+  if (r.lease) await repo.createLease(org, { tenantId, unitId, ...r.lease.input });
+}
+const h201 = db.units.filter((u) => u.propertyId === hostelP.id && u.room === 'H-201' && !u.archivedAt);
+t('saved: room H-201 has 4 beds, each with its own lease', h201.length === 4 && h201.every((u) => db.leases.some((l) => l.unitId === u.id)), h201.map((u) => u.label));
+// A room already in FIE: the next tenant goes in a free bed, and a full room is refused.
+const more = planImport(hostelP.id, [H, row({ unit: 'H-401', tenant: 'Esi Two', phone: '0246660008' }), row({ unit: 'H-201', tenant: 'Too Many', phone: '0246660009', start, end })], { today });
+t('a room in FIE: the tenant goes in its next free bed', more.rows[0].unit.action === 'existing' && /^H-401-[A-D]$/.test(more.rows[0].unit.label), more.rows[0]);
+t('a full room is reported', /no free bed/.test(more.rows[1].problems.join()), more.rows[1].problems);

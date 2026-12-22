@@ -145,7 +145,7 @@ export default async function unitDetailPage(ctx) {
             iconName: 'key',
             title: { vacant: 'Vacant and available to let', reserved: 'Reserved for an applicant', maintenance: 'Off the market for works' }[u.status] || 'No tenant',
             text: u.status === 'maintenance'
-              ? (u.maintenance.some((m) => m.blocksOccupancy && m.status !== 'resolved') ? 'An open maintenance issue has taken this unit off the market. It becomes vacant again when the issue is resolved.' : 'Finish the works and set the unit back to vacant before signing a lease.')
+              ? (u.heldByMaintenance || u.maintenance.some((m) => m.blocksOccupancy && m.status !== 'resolved') ? 'An open maintenance issue has taken this unit off the market. It becomes vacant again when the issue is resolved.' : 'Finish the works and set the unit back to vacant before signing a lease.')
               : u.upcomingLease ? 'A lease is signed and starts soon — see below.' : 'Sign a lease with a new or existing tenant to let this unit.',
             action: editable && u.status !== 'maintenance' && !u.upcomingLease ? html`<button class="btn btn--primary btn--sm" type="button" data-action="lease">${icon('lease', 14)} Create lease</button>` : '',
           })}

@@ -159,7 +159,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
 
   /* ---- Step 2: preview ---- */
   const statusOf = (r) => (r.problems.length ? ['danger', 'Fix'] : r.skip ? ['plain', 'Skipped'] : r.duplicate ? ['warning', 'Duplicate'] : ['success', 'Ready']);
-  const unitCell = (r) => (r.unit ? html`<b>${r.unit.label}</b><small>${r.unit.action === 'new' ? `New · ${r.unit.placement}` : r.unit.action === 'same' ? `Same as row ${r.unit.line}` : r.unit.placement}</small>` : r.label ? html`<b>${r.label}</b>` : html`<small class="meta">—</small>`);
+  const unitCell = (r) => (r.unit ? html`<b>${r.unit.label}</b><small>${r.unit.action === 'new' ? (r.unit.bedSpaces ? `New room ${r.unit.room} · ${r.unit.bedSpaces} beds · ${r.unit.placement}` : `New · ${r.unit.placement}`) : r.unit.action === 'bed' ? `Bed in new room ${r.unit.room} (row ${r.unit.line})` : r.unit.action === 'same' ? `Same as row ${r.unit.line}` : r.unit.placement}</small>` : r.label ? html`<b>${r.label}</b>` : html`<small class="meta">—</small>`);
   const dupBox = (r) => html`
     <div class="import-dup">
       <p class="import-dup__text">${icon('alert', 13)} ${r.duplicate.text}</p>
@@ -194,7 +194,8 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
       ${c.ready ? html`<p class="import-will">Importing will add ${[
         c.newBuildings && pluralize(c.newBuildings, 'building'),
         c.newFloors && pluralize(c.newFloors, 'floor'),
-        c.newUnits && pluralize(c.newUnits, 'unit'),
+        c.newRooms && `${pluralize(c.newRooms, 'room')} with ${pluralize(c.newBeds, 'bed')}`,
+        (c.newUnits - (c.newRooms || 0)) > 0 && pluralize(c.newUnits - (c.newRooms || 0), 'unit'),
         c.newTenants && pluralize(c.newTenants, 'tenant'),
         c.leases && pluralize(c.leases, 'lease'),
       ].filter(Boolean).join(', ') || 'nothing new'}.${c.dueNow ? html` <b>${money(c.dueNow)}</b> of rent will show as already due: check “Rent paid up to” if some of it is paid.` : ''}</p>` : ''}
@@ -259,6 +260,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
     }
     const made = new Map(); // phone → tenant id created in this import
     const madeUnits = new Map(); // row → unit id created in this import
+    const madeRooms = new Map(); // room → { bed letter → bed id } created in this import
     const madeBuildings = new Map(); // building name → id created in this import
     const madeFloors = new Map(); // `${buildingId}|${level}` → floor id created in this import
     const done = { buildings: 0, floors: 0, units: 0, tenants: 0, leases: 0, rows: 0 };
@@ -283,12 +285,20 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
       const r = ready[i];
       mount(body, html`<div class="import-progress"><p>Importing row ${i + 1} of ${ready.length}…</p><span class="import-progress__bar"><i style="width:${Math.round((i / ready.length) * 100)}%"></i></span></div>`);
       try {
-        let unitId = r.unit.action === 'same' ? madeUnits.get(r.unit.line) : r.unit.id;
+        let unitId = r.unit.action === 'same' ? madeUnits.get(r.unit.line) : r.unit.action === 'bed' ? madeRooms.get(r.unit.room.toLowerCase())?.[r.unit.bed] : r.unit.id;
+        if (r.unit.action === 'bed' && !unitId) throw new Error(`Row ${r.unit.line}, which adds room ${r.unit.room}, wasn’t imported.`);
         if (r.unit.action === 'same' && !unitId) throw new Error(`Row ${r.unit.line}, which adds ${r.unit.label}, wasn’t imported.`);
         if (r.unit.action === 'new') {
           const place = await placeOf(r.unit);
-          const u = await repo.createUnit(property.id, { label: r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', ...place });
+          const u = await repo.createUnit(property.id, { label: r.unit.bedSpaces ? r.unit.room : r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant', bedSpaces: r.unit.bedSpaces || '', ...place });
           unitId = u.id;
+          if (r.unit.bedSpaces) {
+            const beds = Object.fromEntries((u.bedIds || []).map((b) => [b.bed, b.id]));
+            madeRooms.set(r.unit.room.toLowerCase(), beds);
+            unitId = beds[r.unit.bed] || u.id;
+            done.beds = (done.beds || 0) + (u.bedIds || []).length;
+            done.rooms = (done.rooms || 0) + 1;
+          }
           madeUnits.set(r.line, u.id);
           r.unit = { ...r.unit, action: 'existing', id: u.id };
           done.units += 1;
@@ -316,7 +326,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
       <div class="import-done">
         <span class="import-done__icon">${icon('checkCircle', 28)}</span>
         <h3>${newProperty ? `${property.name} is ready` : `Imported ${pluralize(done.rows, 'row')}`}</h3>
-        <p class="meta">${[done.buildings && pluralize(done.buildings, 'building'), done.floors && pluralize(done.floors, 'floor'), pluralize(done.units, 'unit'), pluralize(done.tenants, 'tenant'), pluralize(done.leases, 'lease')].filter(Boolean).join(' · ')} added to ${property.name}.</p>
+        <p class="meta">${[done.buildings && pluralize(done.buildings, 'building'), done.floors && pluralize(done.floors, 'floor'), done.rooms && `${pluralize(done.rooms, 'room')} with ${pluralize(done.beds, 'bed')}`, (done.units - (done.rooms || 0) > 0 || !done.rooms) && pluralize(done.units - (done.rooms || 0), 'unit'), pluralize(done.tenants, 'tenant'), pluralize(done.leases, 'lease')].filter(Boolean).join(' · ')} added to ${property.name}.</p>
         ${failed.length ? html`<div class="import-failed">${failed.map((f) => html`<p class="import-problem">${icon('alert', 13)} Row ${f.line}: ${f.why}</p>`)}</div>` : ''}
         ${toFix.length ? html`<p class="meta">${pluralize(toFix.length, 'row')} still ${toFix.length === 1 ? 'needs' : 'need'} fixing. Download them, correct them and import that file.</p>` : ''}
       </div>`);
