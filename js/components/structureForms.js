@@ -5,7 +5,7 @@
  */
 
 import { html, $ } from '../utils/dom.js';
-import { money, currency } from '../utils/format.js';
+import { money, currency, pluralize } from '../utils/format.js';
 import { openModal as openBaseModal, confirmDialog } from './modal.js';
 import { lockPriceFields } from './formKit.js';
 import { pricesLocked } from '../services/portfolioService.js';
@@ -545,6 +545,108 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
         title: saved.splitInto ? `Room ${saved.room} now has ${saved.splitInto} beds` : editing ? `Unit ${saved.label} updated` : saved.room ? `Room ${saved.room} added with ${saved.unitsCreated} beds` : `Unit ${saved.label} added`,
         text: `${property.name} · ${saved.placement}`,
       }),
+    });
+  });
+}
+
+/**
+ * Edit a room let by the bed as a whole. Everything but each bed's
+ * availability and lease applies to all its beds.
+ */
+export async function openRoomForm({ property, beds, onSaved }) {
+  const first = beds[0];
+  const room = first.room;
+  const [buildings, variants] = await Promise.all([repo.listBuildingsForProperty(property.id), repo.listVariants(property.id)]);
+  if (first.variantId && !variants.some((v) => v.id === first.variantId) && first.variantName) {
+    variants.push({ id: first.variantId, name: `${first.variantName} (archived)`, archived: true, rent: null });
+  }
+  const hostel = Boolean(PROPERTY_TYPES[property.type]?.byBed);
+  const sameRent = beds.every((b) => b.rent === first.rent && b.rentFrequency === first.rentFrequency);
+  const amenities = [...new Set([...UNIT_AMENITIES, ...beds.flatMap((b) => b.amenities || [])])];
+  const floorsOf = (bId) => buildings.find((b) => b.id === bId)?.floors || [];
+  const floorOptions = (bId, sel) => floorsOf(bId).map((f) => html`<option value="${f.id}" ${f.id === sel ? 'selected' : ''}>${f.name}</option>`);
+  const bedWord = beds.length === 1 ? 'its bed' : `all ${beds.length} beds`;
+
+  const dialog = openModal({
+    title: `Edit room ${room}`,
+    subtitle: `${property.name} · changes apply to ${bedWord}`,
+    size: 'wide',
+    className: 'modal--form',
+    body: html`
+      <form class="form" id="room-form" novalidate>
+        ${formErrorBanner()}
+        ${section('Identity & placement', html`
+          <div class="form-grid">
+            ${field({ name: 'label', label: 'Room number', hint: `Its beds are renamed to match, e.g. ${room}-A.`, control: html`<input class="input" name="label" value="${room}" maxlength="21" autocomplete="off">` })}
+            ${field({ name: 'type', label: 'Category', control: html`<select class="input" name="type">${options(ROOM_TYPES.map((k) => [k, UNIT_TYPES[k].label]), first.type)}</select>` })}
+            ${hostel ? field({ name: 'gender', label: 'Room for', hint: 'Pink: girls, blue: boys, grey: mixed.', control: genderControl(property, first.gender || '') }) : ''}
+            ${field({ name: 'variantId', label: 'Variant', optional: true, control: html`
+              <select class="input" name="variantId" ${variants.length ? '' : 'disabled'}>
+                <option value="">None — a one-off room</option>
+                ${variants.map((v) => html`<option value="${v.id}" ${v.id === first.variantId ? 'selected' : ''}>${v.name}${v.archived ? '' : ` · ${variantPrice(v)}`}</option>`)}
+              </select>` })}
+            ${field({ name: 'buildingId', label: 'Building', control: html`
+              <select class="input" name="buildingId" ${buildings.length ? '' : 'disabled'}>
+                <option value="">None — directly under the property</option>
+                ${buildings.map((b) => html`<option value="${b.id}" ${b.id === first.buildingId ? 'selected' : ''}>${b.name}</option>`)}
+              </select>` })}
+            ${field({ name: 'floorId', label: 'Floor', control: html`<select class="input" name="floorId">${floorOptions(first.buildingId, first.floorId)}</select>` })}
+          </div>`)}
+
+        ${section('Specifications', html`
+          <div class="form-grid form-grid--3">
+            ${field({ name: 'bathrooms', label: 'Bathrooms', optional: true, control: html`<input class="input num" name="bathrooms" type="number" min="0" max="20" step="0.5" value="${first.bathrooms ?? ''}" inputmode="decimal">` })}
+            ${field({ name: 'sizeSqm', label: 'Floor area (m²)', optional: true, control: html`<input class="input num" name="sizeSqm" type="number" min="1" step="0.1" value="${first.sizeSqm ?? ''}" inputmode="decimal">` })}
+            ${field({ name: 'furnishing', label: 'Furnishing', control: html`<select class="input" name="furnishing">${options(Object.entries(FURNISHING), first.furnishing)}</select>` })}
+          </div>
+          ${group({ name: 'amenities', label: 'Amenities', optional: true, body: checkboxGroup('amenities', amenities, first.amenities) })}
+          ${field({ name: 'description', label: 'Description', full: true, optional: true, control: html`<textarea class="input" name="description" maxlength="600" placeholder="Views, condition, what is included…">${first.description || ''}</textarea>` })}`)}
+
+        ${section('Rent per bed', html`
+          <div class="form-grid">
+            ${field({ name: 'rent', label: `Rent per bed (${currency().symbol})`, optional: !sameRent, hint: sameRent ? 'Tenants already renting keep the rent on their lease.' : 'The beds have different rents: leave blank to keep each one.', control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="${sameRent ? first.rent ?? '' : ''}" inputmode="decimal" placeholder="${sameRent ? '' : 'Keep each bed’s rent'}">` })}
+            ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), first.rentFrequency)}</select>` })}
+          </div>`, { lede: 'Each bed’s availability changes from its own page or through its lease.' })}
+
+        ${section('Photos', html`<div data-photos></div>`, { lede: 'Shown for the room and each of its beds. The first photo is the cover.' })}
+        ${demoNotice()}
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="room-form" data-submit>Save room</button>`,
+  });
+
+  const form = $('#room-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  const photos = mountImagePicker($('[data-photos]', form), {
+    library: PHOTO_LIBRARY.unit, multiple: true, max: 6, label: 'Room photos', value: first.images || [], resize: { maxWidth: 1000, maxHeight: 750, quality: 0.7 },
+  });
+  const syncFloors = () => {
+    const bId = form.elements.buildingId.value;
+    form.querySelector('[data-field="floorId"]').hidden = !bId;
+    if (!bId) return;
+    const current = form.elements.floorId.value;
+    form.elements.floorId.innerHTML = floorsOf(bId).length ? String(html`${floorOptions(bId, current)}`) : String(html`<option value="">No floors yet</option>`);
+  };
+  form.elements.buildingId.addEventListener('change', syncFloors);
+  syncFloors();
+
+  const validate = bindValidation(form, {
+    label: rules.required('Room number'),
+    floorId: (v, f) => (f.elements.buildingId.value && !v ? 'Choose a floor, or add one to this building first.' : ''),
+    bathrooms: halfRule('Bathrooms'),
+    sizeSqm: rules.number('Floor area', { min: 1, max: 100000 }),
+    rent: rules.number('Rent', { min: 0, max: 10_000_000, optional: !sameRent }),
+  });
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (photos.isBusy() || !validate()) return;
+    const data = { ...readForm(form, ['amenities']), images: photos.getValue(), room };
+    if (!form.elements.buildingId.value) Object.assign(data, { buildingId: '', floorId: '' });
+    save(form, submit, () => repo.updateRoom(property.id, data), {
+      dialog, onSaved,
+      success: (saved) => ({ title: `Room ${saved.room} updated`, text: `${pluralize(saved.beds, 'bed')} · ${saved.placement}` }),
     });
   });
 }

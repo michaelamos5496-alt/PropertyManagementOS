@@ -1073,6 +1073,46 @@ export async function updateUnit(unitId, input) {
 }
 
 /**
+ * A room let by the bed, edited as a whole: name, category, placement,
+ * specification, photos and who it is for apply to every bed. Rent is per
+ * bed: blank keeps each bed's own. Each bed keeps its status and lease.
+ * Renaming the room renames its beds (H-110-A → H-210-A).
+ */
+export async function updateRoom(propertyId, input) {
+  await latency(60);
+  const property = requireLive(scopeProperty(propertyId), 'Property');
+  const room = text(input?.room);
+  const beds = liveUnitsOf(property.id).filter((u) => u.room && u.room === room).sort((a, b) => a.bed.localeCompare(b.bed));
+  if (!beds.length) fail('That room no longer exists.');
+  const name = text(input.label) || room;
+  if (name.length > 21) fail('Keep the room name under 22 characters.', 'label');
+  if (name.toLowerCase() !== room.toLowerCase() && liveUnitsOf(property.id).some((u) => (u.room || u.label).toLowerCase() === name.toLowerCase() && u.room !== room)) {
+    fail(`${name} is already used in this property.`, 'label');
+  }
+  const ids = new Set(beds.map((b) => b.id));
+  const keepRent = input.rent === '' || input.rent == null;
+  // Check every bed before changing any, so a bad value changes nothing.
+  const updates = beds.map((bed) => {
+    const label = `${name}-${bed.bed}`;
+    if (liveUnitsOf(property.id).some((u) => !ids.has(u.id) && u.label.toLowerCase() === label.toLowerCase())) fail(`${label} is already used in this property.`, 'label');
+    const fields = unitFields(property, {
+      ...bed, ...input, label: bed.label, status: bed.status,
+      rent: keepRent ? bed.rent : input.rent, rentFrequency: input.rentFrequency || bed.rentFrequency,
+      images: Array.isArray(input.images) ? input.images : bed.images,
+    }, bed);
+    return [bed, { ...fields, label, room: name }];
+  });
+  const now = new Date().toISOString();
+  for (const [bed, fields] of updates) Object.assign(bed, fields, { updatedAt: now });
+  logActivity({
+    organisationId: property.organisationId, propertyId: property.id, unitId: beds[0].id, type: 'unit',
+    title: 'Room updated', detail: `Room ${room}${name !== room ? ` → ${name}` : ''} · ${beds.length} bed${beds.length === 1 ? '' : 's'}`,
+  });
+  commit({ type: 'unit:updated', id: beds[0].id });
+  return { room: name, beds: beds.length, placement: placementOf(beds[0]).placement };
+}
+
+/**
  * Hostels: who a room is for. Set on one unit; a room let by the bed changes
  * for all of its beds. gender: 'female' | 'male' | 'mixed', or '' to follow the hostel.
  */

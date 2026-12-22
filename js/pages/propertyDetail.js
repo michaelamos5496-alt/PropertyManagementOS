@@ -308,8 +308,10 @@ function roomTile(p, room, beds) {
   const status = let_ === beds.length ? 'occupied'
     : beds.every((b) => b.status === 'maintenance') ? 'maintenance'
       : let_ ? 'partial' : 'vacant';
-  const total = beds.reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
-  const earned = beds.filter((b) => b.status === 'occupied').reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
+  // A let bed brings in its lease's rent; a free bed its asking rent.
+  const bedRent = (b) => (b.status === 'occupied' && b.leaseRent != null ? b.leaseRent : Number(b.rent) || 0);
+  const total = beds.reduce((sum, b) => sum + bedRent(b), 0);
+  const earned = beds.filter((b) => b.status === 'occupied').reduce((sum, b) => sum + bedRent(b), 0);
   return html`
     <a class="unit-tile unit-tile--room unit-tile--${status}${genderClass(beds[0])}" href="#/properties/${p.id}/rooms/${encodeURIComponent(room)}" aria-label="Room ${room}${beds[0].roomGenderLabel ? `, ${beds[0].roomGenderLabel}` : ''}: ${beds.length} beds, ${let_} let. Open the room">
       ${genderTag(beds[0])}

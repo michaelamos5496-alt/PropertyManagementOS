@@ -523,3 +523,6 @@ a.kpi:hover { background: rgba(255, 255, 255, 0.1); }
 .gender-dot { flex: none; width: 9px; height: 9px; border-radius: 3px; background: var(--g); }
 .gender-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .gender-row__label { font-size: var(--text-sm); color: var(--color-ink-3); }
+
+/* Room page: edit every bed of the room at once. */
+.room-edit { margin-top: 14px; width: 100%; justify-content: center; }

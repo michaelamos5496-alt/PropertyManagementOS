@@ -157,6 +157,7 @@ export const restoreFloor = audited('properties', 'floor.restored', portfolio.re
 export const createUnit = audited('properties', 'unit.created', portfolio.createUnit);
 export const updateUnit = audited('properties', 'unit.updated', portfolio.updateUnit);
 export const splitIntoBeds = audited('properties', 'unit.split', portfolio.splitIntoBeds);
+export const updateRoom = audited('properties', 'unit.updated', portfolio.updateRoom);
 export const setRoomGender = audited('properties', 'unit.updated', portfolio.setRoomGender);
 export const setHostelGender = audited('properties', 'property.updated', portfolio.setHostelGender);
 export const archiveUnit = audited('properties', 'unit.archived', portfolio.archiveUnit);

@@ -82,8 +82,15 @@ export function describeUnit(unit) {
     archived: Boolean(unit.archivedAt),
     tenantName: unit.tenantId ? byId(db.tenants, unit.tenantId)?.name || null : null,
     variantName: unit.variantId ? byId(db.variants, unit.variantId)?.name || null : null,
+    leaseRent: leaseRentOf(unit),
     ...roomGenderOf(unit),
   };
+}
+
+/** What the current tenant pays on the lease, in the unit's own rent period; null without one. */
+function leaseRentOf(unit) {
+  const lease = unit.leaseId ? byId(db.leases, unit.leaseId) : null;
+  return lease && lease.rentFrequency === unit.rentFrequency ? Number(lease.rent) || 0 : null;
 }
 
 /**

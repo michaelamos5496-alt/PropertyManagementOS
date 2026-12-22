@@ -17,6 +17,7 @@ import {
 } from '../components/ui.js';
 import { openActionMenu } from '../components/actionMenu.js';
 import { genderSwitch } from '../components/genderControls.js';
+import { openRoomForm } from '../components/structureForms.js';
 import { toast } from '../components/toast.js';
 import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref } from '../components/maintenanceViews.js';
@@ -61,6 +62,7 @@ export default async function roomDetailPage(ctx) {
   const bedHref = (b) => `${propertyHref}/units/${b.id}`;
   const editable = !p.archived;
   const canLease = editable && repo.can('leases', 'manage');
+  const canEdit = editable && repo.can('properties', 'manage');
   const fin = repo.can('finance');
 
   const let_ = beds.filter((b) => b.status === 'occupied').length;
@@ -68,10 +70,12 @@ export default async function roomDetailPage(ctx) {
   const status = let_ === beds.length ? 'occupied'
     : beds.every((b) => b.status === 'maintenance') ? 'maintenance'
       : let_ ? 'partial' : 'vacant';
-  const total = beds.reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
-  const even = beds.every((b) => Number(b.rent) === Number(first.rent));
+  // A let bed brings in its lease's rent; a free bed its asking rent.
+  const bedRent = (b) => (b.status === 'occupied' && b.leaseRent != null ? b.leaseRent : Number(b.rent) || 0);
+  const total = beds.reduce((sum, b) => sum + bedRent(b), 0);
+  const even = beds.every((b) => bedRent(b) === bedRent(first));
   // What the let beds bring in, against what the room brings in when full.
-  const earned = beds.filter((b) => b.status === 'occupied').reduce((sum, b) => sum + (Number(b.rent) || 0), 0);
+  const earned = beds.filter((b) => b.status === 'occupied').reduce((sum, b) => sum + bedRent(b), 0);
   const per = repo.catalog.perPeriod(first.rentPer);
   const owed = beds.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
 
@@ -125,7 +129,7 @@ export default async function roomDetailPage(ctx) {
         <td><a class="table__primary row gap-2" href="${bedHref(b)}"><span class="bed-chip bed-chip--${b.status}" aria-hidden="true">${b.bed}</span> Bed ${b.bed}</a><span class="table__sub">${b.label}</span></td>
         <td>${b.tenant ? html`<a href="#/tenants/${b.tenant.id}">${b.tenant.name}</a>` : html`<span class="subtle">—</span>`}${!b.lease && b.upcomingLease ? html`<span class="table__sub">next lease starts ${date(b.upcomingLease.startDate)}</span>` : ''}</td>
         <td>${lease ? html`${date(lease.startDate)} – ${date(lease.endDate)}` : html`<span class="subtle">No lease</span>`}</td>
-        <td class="is-num">${money(b.rent, { whole: Number(b.rent) % 1 === 0 })}</td>
+        <td class="is-num">${money(bedRent(b), { whole: bedRent(b) % 1 === 0 })}</td>
         ${fin ? html`<td class="is-num">${b.balance ? html`<span class="text-danger">${money(b.balance)}</span>` : money(0)}</td>` : ''}
         <td>${statusBadge(UNIT_STATUS, b.status)}</td>
         <td class="is-num">${canLease && b.status === 'vacant' && !b.upcomingLease ? html`<button class="btn btn--primary btn--sm" type="button" data-bed-lease="${b.id}">${icon('plus', 14)} New lease</button>` : ''}</td>
@@ -156,7 +160,7 @@ export default async function roomDetailPage(ctx) {
       <article class="card unit-rent">
         <p class="eyebrow">Rent from let beds</p>
         <div class="unit-rent__amount figure num">${money(earned, { whole: earned % 1 === 0 })}<span class="unit-rent__of"> / ${money(total, { whole: total % 1 === 0 })}</span></div>
-        <p class="meta">${per} · ${even ? `${let_} of ${beds.length} beds let × ${money(first.rent, { whole: true })} a bed` : `${let_} of ${beds.length} beds let`}</p>
+        <p class="meta">${per} · ${even ? `${let_} of ${beds.length} beds let × ${money(bedRent(first), { whole: true })} a bed` : `${let_} of ${beds.length} beds let`}</p>
         <p class="meta">${let_ === beds.length ? 'Every bed is let: the room brings in its full rent.' : `${money(total - earned, { whole: true })} more ${per} when ${beds.length - let_ === 1 ? 'the last bed is' : `the other ${beds.length - let_} beds are`} let.`}</p>
         <div class="unit-facts">
           ${fact('door', 'Category', first.typeLabel)}
@@ -174,6 +178,7 @@ export default async function roomDetailPage(ctx) {
             <span class="gender-row__label">${first.room ? `Room ${first.room} is for` : 'Room for'}</span>
             ${genderSwitch({ value: first.genderOwn ? first.gender : '', inherit: true, hostelGender: p.gender || 'mixed' })}
           </div>` : ''}
+        ${canEdit ? html`<button class="btn btn--ghost btn--sm room-edit" type="button" data-action="edit">${icon('edit', 14)} Edit room details</button>` : ''}
       </article>
     </section>
 
@@ -250,6 +255,11 @@ export default async function roomDetailPage(ctx) {
   const run = {
     lease: (unitId) => actions.newLease({ propertyId: p.id, unitId: unitId || vacantBeds[0]?.id || first.id }),
     issue: () => actions.logMaintenance({ propertyId: p.id, unitId: first.id }),
+    edit: () => openRoomForm({
+      property: p, beds,
+      // A renamed room moves to its new address; otherwise the page redraws on its own.
+      onSaved: (saved) => { if (saved.room !== room) ctx.navigate(`${propertyHref}/rooms/${encodeURIComponent(saved.room)}`); },
+    }),
   };
 
   return {
@@ -258,6 +268,7 @@ export default async function roomDetailPage(ctx) {
     breadcrumbs: [{ label: 'Properties', href: '#/properties' }, { label: p.name, href: propertyHref }, { label: `Room ${room}` }],
     actions: editable ? [
       { id: 'more', label: 'More', icon: 'more' },
+      ...(canEdit ? [{ id: 'edit', label: 'Edit', icon: 'edit' }] : []),
       ...(canLease && vacantBeds.length ? [{ id: 'lease', label: 'Let a bed', icon: 'lease', variant: 'primary' }] : []),
     ] : [],
     html: page,
@@ -265,6 +276,7 @@ export default async function roomDetailPage(ctx) {
       if (id === 'more') {
         openActionMenu(trigger, [
           { id: 'lease', label: 'Let a bed', icon: 'lease', disabled: !canLease || !vacantBeds.length, hint: vacantBeds.length ? '' : 'Every bed is let' },
+          ...(canEdit ? [{ id: 'edit', label: 'Edit room', icon: 'edit' }] : []),
           { id: 'issue', label: 'Log maintenance issue', icon: 'wrench' },
           'divider',
           ...beds.map((b) => ({ id: `bed:${b.id}`, label: `Open bed ${b.bed}`, icon: 'bed' })),
