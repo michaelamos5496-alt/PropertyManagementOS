@@ -27,7 +27,7 @@ import {
   SETTABLE_UNIT_STATUSES, DEFAULT_PROPERTY_PHOTO, DOCUMENT_CATEGORIES, HOSTEL_GENDERS,
 } from '../data/catalog.js';
 import {
-  activePropertiesOf, liveBuildingsOf, liveFloorsOf, liveUnitsOf, liveVariantsOf, describeUnit, describeProperty, describeVariant, enrich, placementOf,
+  activePropertiesOf, byBuildingName, liveBuildingsOf, liveFloorsOf, liveUnitsOf, liveVariantsOf, describeUnit, describeProperty, describeVariant, enrich, placementOf,
 } from './relations.js';
 import { suggestLabels, shiftToLevel, latestFirst } from '../utils/unitLabels.js';
 import { describeLease, describeTenant } from './tenancyService.js';
@@ -126,7 +126,7 @@ function structureOf(propertyId) {
     return { ...f, units: floorUnits, occupancy: occupancyOf(floorUnits) };
   };
 
-  const liveBuildings = live(buildings).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })).map((b) => {
+  const liveBuildings = live(buildings).sort(byBuildingName).map((b) => {
     const floors = liveFloorsOf(b.id).map(shapeFloor);
     const all = floors.flatMap((f) => f.units);
     return { ...b, floors, occupancy: occupancyOf(all) };

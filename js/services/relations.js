@@ -17,7 +17,9 @@ export const DIRECT_PLACEMENT = 'Directly under property';
 
 /* Lists are limited to the signed-in member's properties (access.js visible()). */
 export const activePropertiesOf = (orgId) => visible(db.properties).filter((p) => p.organisationId === orgId && isLive(p));
-export const liveBuildingsOf = (propertyId) => db.buildings.filter((b) => b.propertyId === propertyId && isLive(b));
+/** Buildings in name order, numbers counted as numbers: Terrace 1, Terrace 2 … Terrace 10. */
+export const byBuildingName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) || a.code.localeCompare(b.code, undefined, { numeric: true });
+export const liveBuildingsOf = (propertyId) => db.buildings.filter((b) => b.propertyId === propertyId && isLive(b)).sort(byBuildingName);
 export const liveFloorsOf = (buildingId) => db.floors.filter((f) => f.buildingId === buildingId && isLive(f)).sort((a, b) => b.level - a.level);
 export const liveUnitsOf = (propertyId) => db.units.filter((u) => u.propertyId === propertyId && isLive(u));
 export const liveVariantsOf = (propertyId) => db.variants.filter((v) => v.propertyId === propertyId && isLive(v));

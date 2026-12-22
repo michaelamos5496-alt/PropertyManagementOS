@@ -149,3 +149,11 @@ t('…and a refused plan changes nothing', db.floors.filter((f) => f.buildingId 
 const shrunk = await repo.updateBuilding(b2.id, { name: 'Annex B', floors: 2, floorPlan: [{ [vApt.id]: 1, [vRoom.id]: 2 }, { [vApt.id]: 2 }] });
 t('lowering takes away the empty top floor and empty rooms, keeping the let one', shrunk.floorsRemoved === 1 && shrunk.roomsRemoved === 4 && shrunk.name === 'Annex B'
   && db.units.some((u) => u.id === letApt.id) && unitsOn(annexFloors[1].id).filter((u) => u.variantId === vApt.id).length === 2, shrunk);
+
+// ---- Buildings list in name order, numbers as numbers
+const terraceProp = await repo.createProperty(org, { ...base, name: 'Terrace Court', setup: { layout: 'empty' }, variants: [] });
+for (const name of ['Terrace 2', 'Terrace 10', 'Terrace 1']) await repo.createBuilding(terraceProp.id, { name, floors: 1 });
+const shown = (await repo.getProperty(terraceProp.id)).buildings.map((b) => b.name);
+t('buildings show in name order: Terrace 1, 2, 10', shown.join(',') === 'Terrace 1,Terrace 2,Terrace 10', shown);
+const picker = (await repo.listBuildingsForProperty(terraceProp.id)).map((b) => b.name);
+t('…and so do the building pickers in forms', picker.join(',') === 'Terrace 1,Terrace 2,Terrace 10', picker);
