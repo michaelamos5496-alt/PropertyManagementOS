@@ -96,6 +96,7 @@ const ERRORS = {
   company_limit: 'You’ve reached the number of companies you can create.',
   no_access: 'You don’t have access to this company. It may have been disabled, or your access removed.',
   trial_ended: 'This company’s 15-day FIE trial has ended. Its data is kept safe: the CEO can request full access to carry on.',
+  email_in_other_company: 'This email belongs to someone in another company on FIE, and one email can be in only one company. They can be added here once that company removes them, or use a different email.',
   email_in_use: 'This email is already used by a company on FIE, and one email can have only one company. Use a different email, or sign in if the account is yours.',
   email_has_company: 'That email already belongs to a company on FIE. One email can have only one company.',
   workspace_conflict: 'Someone else saved changes to this company. Reload to see the latest.',
