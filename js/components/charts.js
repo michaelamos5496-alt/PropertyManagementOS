@@ -101,17 +101,27 @@ export function bindTooltips(root) {
 /* Dot matrix                                                              */
 /* ---------------------------------------------------------------------- */
 
-/** groups: [{ label, total, filled }] — one dot per unit. */
+/** groups: [{ label, total, filled }] — one dot per unit (or per few units, for very large groups). */
+// A group is at most MAX_COLS dots wide (145px, which fits the narrowest
+// card), so a big portfolio grows taller instead of running out of its
+// card. Past MAX_DOTS, one dot stands for several units.
+const MAX_COLS = 15;
+const MAX_DOTS = 300;
+
 export function dotMatrix(groups) {
   return html`
     <div class="dot-matrix">
       ${groups.map((g) => {
         const pct = g.total ? Math.round((g.filled / g.total) * 100) : 0;
+        const per = Math.max(1, Math.ceil(g.total / MAX_DOTS));
+        const dots = Math.ceil(g.total / per);
+        const filled = Math.min(dots, Math.round(g.filled / per));
+        const rows = Math.max(5, Math.ceil(dots / MAX_COLS));
         return html`
-          <div class="dot-matrix__group" data-tip="${g.label}\n${g.filled} of ${g.total} occupied (${pct}%)" tabindex="0" aria-label="${g.label}: ${g.filled} of ${g.total} occupied">
+          <div class="dot-matrix__group" data-tip="${g.label}\n${g.filled} of ${g.total} occupied (${pct}%)${per > 1 ? `\nEach dot is ${per} units` : ''}" tabindex="0" aria-label="${g.label}: ${g.filled} of ${g.total} occupied">
             <span class="dot-matrix__pct">${pct}%</span>
-            <div class="dot-matrix__grid" aria-hidden="true">
-              ${Array.from({ length: g.total }, (_, i) => html`<span class="dot-matrix__dot ${i < g.filled ? '' : 'dot-matrix__dot--empty'}" style="--i:${Math.min(i, 60)}"></span>`)}
+            <div class="dot-matrix__grid" aria-hidden="true" style="--rows:${rows}">
+              ${Array.from({ length: dots }, (_, i) => html`<span class="dot-matrix__dot ${i < filled ? '' : 'dot-matrix__dot--empty'}" style="--i:${Math.min(i, 60)}"></span>`)}
             </div>
             <span class="dot-matrix__label">${g.label} · ${g.total}</span>
           </div>`;

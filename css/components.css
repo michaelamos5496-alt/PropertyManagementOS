@@ -512,13 +512,13 @@
 /* ---- Dot matrix (composition) ------------------------------------------------- */
 .dot-matrix { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); align-items: flex-end; }
 
-.dot-matrix__group { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.dot-matrix__group { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; max-width: 100%; }
 .dot-matrix__pct { font-size: var(--text-2xs); color: var(--color-ink-2); font-variant-numeric: tabular-nums; }
-.dot-matrix__label { font-size: var(--text-2xs); color: var(--color-ink-3); white-space: nowrap; }
+.dot-matrix__label { font-size: var(--text-2xs); color: var(--color-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .dot-matrix__grid {
   display: grid;
-  grid-template-rows: repeat(5, 5px);
+  grid-template-rows: repeat(var(--rows, 5), 5px);
   grid-auto-flow: column;
   grid-auto-columns: 5px;
   gap: 5px;
@@ -607,6 +607,18 @@ button.list-row + button.list-row { border-top-color: transparent; }
 
 /* ---- Tables ---------------------------------------------------------------------- */
 .table-wrap { overflow-x: auto; margin: 0 calc(var(--space-6) * -1); }
+/* A table wider than its card shows a slider that stays visible (macOS hides
+   overlay scrollbars until you scroll, so a cut-off column looked like the
+   end of the table). Chrome ignores these ::-webkit rules while
+   scrollbar-width/-color are set, so they are reset here. */
+.table-wrap { scrollbar-width: auto; scrollbar-color: auto; }
+.table-wrap::-webkit-scrollbar { height: 10px; }
+.table-wrap::-webkit-scrollbar-track { background: rgba(30, 35, 33, 0.06); border-radius: 999px; margin: 0 var(--space-6); }
+.table-wrap::-webkit-scrollbar-thumb { background: rgba(30, 35, 33, 0.28); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+.table-wrap::-webkit-scrollbar-thumb:hover { background-color: rgba(30, 35, 33, 0.45); }
+[data-theme="dark"] .table-wrap::-webkit-scrollbar-track { background: rgba(236, 238, 234, 0.07); }
+[data-theme="dark"] .table-wrap::-webkit-scrollbar-thumb { background-color: rgba(236, 238, 234, 0.3); }
+[data-theme="dark"] .table-wrap::-webkit-scrollbar-thumb:hover { background-color: rgba(236, 238, 234, 0.5); }
 
 .table {
   font-size: var(--text-sm);
