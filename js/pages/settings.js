@@ -14,6 +14,7 @@ import { toast } from '../components/toast.js';
 import { confirmDialog } from '../components/modal.js';
 import { THEME_CHOICES, themeChoice, setThemeChoice } from '../utils/theme.js';
 import { openCompanyProfileForm } from '../components/companyProfileForm.js';
+import { openCompanyCurrencyForm } from '../components/companyCurrencyForm.js';
 
 export default async function settingsPage(ctx) {
   const { orgId, session } = ctx;
@@ -59,7 +60,7 @@ export default async function settingsPage(ctx) {
               ${org?.website ? html`<dt>Website</dt><dd><a href="${org.website}" target="_blank" rel="noopener noreferrer">${org.website.replace(/^https?:\/\//, '')}</a></dd>` : ''}
               ${org?.tagline ? html`<dt>Tagline</dt><dd>${org.tagline}</dd>` : ''}
               <dt>Registration number</dt><dd>${org?.registrationNumber || html`<span class="muted">None yet</span>`}</dd>
-              <dt>Currency</dt><dd>${currency().name} (${currency().code}, ${currency().symbol})</dd>
+              <dt>Currency</dt><dd>${currency().name} (${currency().code}, ${currency().symbol})${org && repo.canChangeCurrency() ? html` <button class="btn btn--ghost btn--sm" type="button" data-change-currency>Change</button>` : ''}</dd>
               <dt>Data</dt><dd>${data.cloud ? (data.company?.isDemo ? 'Demo company: fictional sample data' : 'Your company’s own records, kept in FIE’s secure database') : org?.client ? 'Client portfolio from its published listings; units, tenants and payments are demonstration data' : 'Demonstration data'}</dd>
               <dt>Your role</dt><dd>${org?.role}${session.user.scope ? ` · ${session.user.scope === 'assigned' ? `${session.user.propertyIds.length} ${session.user.propertyIds.length === 1 ? 'property' : 'properties'}` : 'all properties'}` : ''}${session.user.id ? html` · <a href="#/team/${session.user.id}">See what you can access</a>` : ''}</dd>
               <dt>Signed in as</dt><dd>${session.user.name} · ${session.user.email}</dd>
@@ -114,6 +115,7 @@ export default async function settingsPage(ctx) {
     mount(root) {
       const cleanup = createCleanup();
       cleanup.add(delegate(root, 'click', '[data-edit-company]', () => { if (org) openCompanyProfileForm({ org }); }));
+      cleanup.add(delegate(root, 'click', '[data-change-currency]', () => { if (org) openCompanyCurrencyForm({ org }); }));
       cleanup.add(delegate(root, 'change', '[data-pref]', (_e, el) => {
         store.set({ [el.dataset.pref]: el.checked });
         toast({ title: 'Preference saved', text: 'Stored in this browser.', tone: 'success', duration: 2200 });

@@ -74,7 +74,10 @@ t('…but not the name', !repo.canRenameCompany());
 await throws('…and the service refuses a rename from them', () => repo.updateCompanyProfile(org, { ...db.organisations[0], name: 'Admin Homes' }), /Only the CEO/, 'name');
 const adminSave = await repo.updateCompanyProfile(org, { address: '14 Ring Road, Osu' });
 t('…while their other changes still save (the name is left as it is)', db.organisations[0].address === '14 Ring Road, Osu' && db.organisations[0].name === 'Docs Test Lettings' && !adminSave.changed.includes('name'));
+t('…nor the currency', !repo.canChangeCurrency());
+await throws('…and the service refuses a currency change from them', () => repo.changeCompanyCurrency(org, 'USD', 'Docs Test Lettings'), /Only the CEO/, 'currency');
 setActorByEmail(ceo.email);
+t('the CEO may change the currency', repo.canChangeCurrency());
 
 const fs = await import('node:fs');
 const sql = fs.readFileSync(P + '/database/migrations/0014_ceo_renames_company.sql', 'utf8');

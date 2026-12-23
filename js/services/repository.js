@@ -24,7 +24,7 @@ import {
   occupancyOf, daysUntil, startOfToday, isCurrentLease, monthlyLeaseRent, leaseLastDay,
 } from './metrics.js';
 import { chargeState, balancesOf } from './ledger.js';
-import { fromMinor, sumMinor } from '../utils/money.js';
+import { fromMinor, sumMinor, toMinor, minorToFixed } from '../utils/money.js';
 import { ymd } from '../utils/dates.js';
 import { syncTenancies, describeTenant } from './tenancyService.js';
 import { toDay } from '../utils/dates.js';
@@ -190,6 +190,33 @@ export const updateCharge = guard('finance', finance.updateCharge);
 export const adjustCharge = guard('finance', finance.adjustCharge);
 export const cancelCharge = guard('finance', finance.cancelCharge);
 export const recordPayment = guard('finance', finance.recordPayment);
+/**
+ * Rent a tenant paid before their lease was imported (the import's “Rent paid
+ * up to” / “Amount paid”): one payment, applied to the lease's charges oldest
+ * first, so they show as Paid (the last one Part paid). Anything left over is
+ * kept as credit. input: { amount, paidOn }.
+ */
+export const recordImportedPayment = guard('finance', async (orgId, leaseId, { amount, paidOn }) => {
+  const lease = byId(db.leases, leaseId);
+  if (!lease) throw new ValidationError('Lease not found.');
+  const cur = byId(db.organisations, orgId)?.currency || 'GHS';
+  let left = toMinor(amount, cur);
+  const now = new Date();
+  const allocations = [];
+  const open = db.charges.filter((c) => c.leaseId === leaseId && !c.cancelledAt)
+    .sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || '') || (a.periodStart || '').localeCompare(b.periodStart || ''));
+  for (const c of open) {
+    if (left <= 0) break;
+    const take = Math.min(left, chargeState(c, now).outstandingMinor);
+    if (take <= 0) continue;
+    allocations.push({ chargeId: c.id, amount: minorToFixed(take, cur) });
+    left -= take;
+  }
+  return finance.recordPayment(orgId, {
+    tenantId: lease.tenantId, leaseId, amount: minorToFixed(toMinor(amount, cur), cur), paidOn, method: 'other',
+    notes: 'Rent paid before the lease was imported into FIE.', allocations, acceptCredit: true,
+  });
+});
 export const reversePayment = guard('finance', finance.reversePayment);
 export const applyCredit = guard('finance', finance.applyCredit);
 export const settleDepositOnExit = guard('finance', finance.settleDepositOnExit);
@@ -423,6 +450,57 @@ export const updateCompanyProfile = audited(null, 'organisation.updated', (orgId
   } : null,
 }));
 export const canRenameCompany = team.canRenameCompany;
+
+/* Company currency (GHS ↔ USD). Money already recorded is relabelled, not
+   converted: both use 2 decimal places, so the stored figures stay as they
+   are. Mirrors set_my_company_currency() (migration 0017). */
+const SUPPORTED_CURRENCIES = ['GHS', 'USD'];
+/** Only the CEO can change the currency (the server checks the same). */
+export const canChangeCurrency = team.canRenameCompany;
+/** How many of the company's records carry a currency (charges, payments, deposits, expenses…). */
+export function moneyRecordCount(orgId) {
+  let n = 0;
+  for (const [key, list] of Object.entries(db)) {
+    if (key === 'organisations' || !Array.isArray(list)) continue;
+    for (const r of list) if (r && typeof r === 'object' && 'currency' in r && (!r.organisationId || r.organisationId === orgId)) n += 1;
+  }
+  return n;
+}
+const nameKey = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/**
+ * Change the company's currency. `confirm` must be the company's name once it
+ * has money records. Resolves to { currency, relabelled }; the page should
+ * reload afterwards so every figure is shown in the new currency.
+ */
+export async function changeCompanyCurrency(orgId, code, confirm = '') {
+  if (!canChangeCurrency()) throw new ValidationError('Only the CEO can change the company’s currency.', 'currency');
+  const org = byId(db.organisations, orgId);
+  if (!org) throw new ValidationError('Company not found.');
+  if (!SUPPORTED_CURRENCIES.includes(code)) throw new ValidationError('Choose Ghana cedi (GHS) or US dollar (USD).', 'currency');
+  if ((org.currency || 'GHS') === code) return { currency: code, relabelled: 0, from: code };
+  const from = org.currency || 'GHS';
+  const count = moneyRecordCount(orgId);
+  if (count && nameKey(confirm) !== nameKey(org.name)) throw new ValidationError('Type the company’s name exactly as it appears to confirm.', 'confirm');
+  if (isCloud) {
+    try { await cloud.changeCurrency(orgId, code, confirm); } catch (e) { throw new ValidationError(e.message, e.code === 'currency_confirm_name' ? 'confirm' : 'currency'); }
+  } else {
+    for (const [key, list] of Object.entries(db)) {
+      if (!Array.isArray(list)) continue;
+      for (const r of list) if (r && typeof r === 'object' && 'currency' in r && (key === 'organisations' ? r.id === orgId : (!r.organisationId || r.organisationId === orgId))) r.currency = code;
+    }
+    org.currency = code;
+    commit({ type: 'organisation:updated', id: orgId });
+  }
+  audit({
+    organisationId: orgId, action: 'organisation.currency_changed', entity: 'organisation', entityId: orgId, reference: '',
+    summary: `Currency changed from ${from} to ${code}${count ? ` (${count} money ${count === 1 ? 'record' : 'records'} relabelled, figures unchanged)` : ''}`,
+    reason: '', changes: { fields: ['currency'] },
+  });
+  saveQuietly();
+  // Cloud: the server moved the other sections on; only this audit entry is left to save.
+  if (isCloud) { try { await cloud.flush(); } catch { /* the page reloads either way */ } }
+  return { currency: code, relabelled: count, from };
+}
 /** Told when the company's name changes (sign-in remembers it on this device). */
 let renamedCompany = null;
 export const onCompanyRenamed = (fn) => { renamedCompany = fn; };

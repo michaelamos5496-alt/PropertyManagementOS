@@ -419,6 +419,7 @@ a.unit-tile { color: inherit; text-decoration: none; }
 .import-table td b, .import-table td small { display: block; }
 .import-table td small { color: var(--color-ink-3); font-size: var(--text-xs); }
 .import-table .import-due { color: var(--color-warning); }
+.import-table .import-paid { color: var(--color-success); }
 .import-table tr.is-problem td { background: color-mix(in srgb, var(--color-danger-soft) 45%, transparent); }
 .import-table tr.import-notes td { padding-top: 0; border-top: 0; }
 .import-table tr.is-duplicate td { background: color-mix(in srgb, var(--color-warning-soft) 50%, transparent); }

@@ -123,6 +123,9 @@ const ERRORS = {
   registration_required: 'New companies join FIE through a registration request, approved by the FIE team.',
   company_name_taken: 'A company with this name is already on FIE. Use its full registered name.',
   rename_ceo_only: 'Only the CEO can change the company’s name.',
+  currency_ceo_only: 'Only the CEO can change the company’s currency.',
+  invalid_currency: 'Choose Ghana cedi (GHS) or US dollar (USD).',
+  currency_confirm_name: 'Type the company’s name exactly as it appears to confirm.',
   setup_by_ceo: 'Your company’s CEO hasn’t opened FIE yet. Once they have, you can sign in.',
   section_not_allowed: 'Your role can’t change this part of FIE, so the change wasn’t saved.',
   gender_not_allowed: 'Your access doesn’t include changing who hostel rooms are for, so the change wasn’t saved.',
@@ -484,6 +487,29 @@ export const renameCompany = (companyId, name) => wrap(async () => {
   const finalName = typeof saved === 'string' && saved ? saved : name;
   if (state.company?.id === companyId) state.company = { ...state.company, name: finalName };
   return finalName;
+});
+
+/**
+ * Change the company's currency (CEO only, checked on the server). Money
+ * already recorded is relabelled, not converted. Once the company has money
+ * records the server also wants the company's name typed as confirmation.
+ * Saves anything pending first; the caller reloads afterwards.
+ * Resolves to { currency, relabelled }.
+ */
+export const changeCurrency = (companyId, currency, confirm = '') => wrap(async () => {
+  await flush();
+  if (state.dirty || persistence.status === 'conflict') {
+    const e = new Error(ERRORS.workspace_conflict); e.code = 'workspace_conflict'; throw e;
+  }
+  let r;
+  try { r = await sb.rpc('set_my_company_currency', { p_company: companyId, p_currency: currency, p_confirm: confirm }); } catch (e) {
+    if (/set_my_company_currency|PGRST202|not find the function/i.test(`${e.code} ${e.message}`)) {
+      const err = new Error('Changing the company’s currency isn’t switched on yet. Contact the FIE team.'); err.code = 'not_configured'; throw err;
+    }
+    throw e;
+  }
+  if (state.company?.id === companyId) state.company = { ...state.company, currency: r?.currency || currency };
+  return { currency: r?.currency || currency, relabelled: r?.relabelled || 0 };
 });
 
 export const inviteMember = (email, role, authority = null) => wrap(async () => {

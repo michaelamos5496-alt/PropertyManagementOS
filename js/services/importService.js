@@ -19,8 +19,8 @@ import { rentPeriods } from './rentSchedule.js';
 import { can } from './access.js';
 import { genderFromName } from '../data/firstNames.js';
 import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES, REGIONS, TENANT_ID_TYPES, depositFromPercent, leaseMonths } from '../data/catalog.js';
-import { ymd, addDays, isDay } from '../utils/dates.js';
-import { sumMinor, fromMinor } from '../utils/money.js';
+import { ymd, addDays, isDay, daysBetweenDays } from '../utils/dates.js';
+import { sumMinor, fromMinor, toMinor } from '../utils/money.js';
 
 /** The template's columns: [key, header, what to put, other headings people use]. */
 export const IMPORT_COLUMNS = [
@@ -40,7 +40,9 @@ export const IMPORT_COLUMNS = [
   ['end', 'Lease end', 'The day the lease ends.', ['end', 'end date', 'to', 'until', 'expiry', 'expiry date', 'lease end date']],
   ['leaseRent', 'Lease rent', 'The rent the tenant pays each period. Empty means the unit rent.', ['tenant rent', 'agreed rent', 'rent paid', 'lease amount']],
   ['deposit', 'Deposit', 'Optional. The deposit agreed in the lease. Empty: the property’s deposit percentage, if it has one.', ['security deposit', 'deposit amount']],
-  ['paidUpTo', 'Rent paid up to', 'Optional. The last day the tenant has already paid for. FIE tracks rent from the day after; empty means from the lease start.', ['paid up to', 'paid until', 'paid to', 'rent paid until']],
+  ['paidUpTo', 'Rent paid up to', 'Optional. The last day the tenant has already paid for, even the lease’s last day if it is paid in full. Rent charges up to that day come in as Paid; empty means nothing is paid yet.', ['paid up to', 'paid until', 'paid to', 'rent paid until']],
+  ['amountPaid', 'Amount paid', 'Optional, instead of “Rent paid up to”: the rent the tenant has paid so far in total. FIE marks charges Paid from the oldest; what is left over makes the next one Part paid.', ['paid', 'amount paid', 'total paid', 'paid so far', 'rent paid so far', 'paid amount']],
+  ['paidOn', 'Paid on', 'Optional, with a payment: the day the money was received, like 01/09/2026. Empty means the lease start (or today, for a lease that hasn’t started).', ['paid on', 'payment date', 'date paid', 'paid date', 'date of payment']],
   ['beds', 'Beds in room', 'Hostels, for a new room: how many beds it has (spare beds stay empty). Rows with the same room name are its beds, one tenant each.', ['beds', 'bed spaces', 'beds in room', 'no of beds', 'number of beds']],
   ['gender', 'Tenant gender', 'Optional: Female or Male. In a hostel, a room’s girls / boys / mixed follows its tenants.', ['gender', 'sex']],
 ];
@@ -153,10 +155,10 @@ export function importTemplate(propertyId) {
     [''],
     ['Example'],
     IMPORT_COLUMNS.map(([, header]) => header),
-    byKeys({ building: 'Block A', floor: 'Ground floor', unit: 'A-101', category: 'Apartment', rent: '1500', rentPer: 'Monthly', tenant: 'Ama Boateng', phone: '024 412 3456', email: 'ama@example.com', address: 'P.O. Box 1234, Accra', idType: 'Ghana Card', idNumber: 'GHA-123456789-0', start: '01/09/2026', end: '31/08/2027', leaseRent: '1500', deposit: '3000', paidUpTo: '30/11/2026', gender: 'Female' }),
+    byKeys({ building: 'Block A', floor: 'Ground floor', unit: 'A-101', category: 'Apartment', rent: '1500', rentPer: 'Monthly', tenant: 'Ama Boateng', phone: '024 412 3456', email: 'ama@example.com', address: 'P.O. Box 1234, Accra', idType: 'Ghana Card', idNumber: 'GHA-123456789-0', start: '01/09/2026', end: '31/08/2027', leaseRent: '1500', deposit: '3000', paidUpTo: '30/11/2026', paidOn: '01/09/2026', gender: 'Female' }),
   ];
   return [
-    { name: 'Units and tenants', rows, header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15, 11, 13] },
+    { name: 'Units and tenants', rows, header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15, 11, 15, 13, 12, 12, 13] },
     { name: 'How to fill it in', rows: help, widths: [22, 110] },
   ];
 }
@@ -244,7 +246,8 @@ const suggest = (row, fixes) => {
   (row.problemFixes ||= [])[row.problems.length - 1] = list;
 };
 const use = (key, value, label) => (value ? { label: label || `Use “${value}”`, set: { [key]: String(value) } } : null);
-const NO_LEASE = { start: '', end: '', leaseRent: '', deposit: '', paidUpTo: '' };
+const NO_PAYMENT = { paidUpTo: '', amountPaid: '', paidOn: '' };
+const NO_LEASE = { start: '', end: '', leaseRent: '', deposit: '', ...NO_PAYMENT };
 const NO_TENANT = { tenant: '', phone: '', email: '', address: '', idType: '', idNumber: '', gender: '', ...NO_LEASE };
 
 /** The choice closest to what was written (a typo, a short form, extra words). */
@@ -313,6 +316,39 @@ function tenantFixes(e, { get, phoneRaw }) {
   }
 }
 
+/**
+ * Rent paid up to a day, in minor units: every charge whose period ends by
+ * then in full, and the one it falls inside pro rata by days.
+ */
+export function paidUpToMinor(periods, paidUpTo) {
+  let total = 0;
+  for (const p of periods) {
+    if (p.periodEnd <= paidUpTo) total += p.amountMinor;
+    else if (p.periodStart <= paidUpTo) {
+      const days = daysBetweenDays(p.periodStart, p.periodEnd) + 1;
+      total += Math.round((p.amountMinor * (daysBetweenDays(p.periodStart, paidUpTo) + 1)) / days);
+    }
+  }
+  return total;
+}
+
+/** Paid money over the charges, oldest first: how many are fully paid, whether one is part paid, and what is still owed of those due by today. */
+export function splitPaid(periods, paidMinor, today) {
+  let left = paidMinor;
+  let paidCount = 0;
+  let part = false;
+  let dueCount = 0;
+  let dueMinor = 0;
+  for (const p of periods) {
+    const take = Math.min(left, p.amountMinor);
+    left -= take;
+    if (take === p.amountMinor) paidCount += 1;
+    else if (take > 0) part = true;
+    if (p.dueDate <= today && take < p.amountMinor) { dueCount += 1; dueMinor += p.amountMinor - take; }
+  }
+  return { paidCount, part, dueCount, dueMinor };
+}
+
 /** Fixes for lease terms FIE won't accept. */
 function leaseFixes(e, { startDate, endDate }) {
   const msg = String(e?.message || '');
@@ -323,7 +359,7 @@ function leaseFixes(e, { startDate, endDate }) {
     ];
   }
   if (e?.field === 'endDate' && startDate) return [use('end', toDMY(endFromStart(startDate)), `End ${toDMY(endFromStart(startDate))}, a year after the start`)];
-  if (e?.field === 'paidUpTo') return [{ fallback: true, label: /whole lease/.test(msg) ? 'Leave “paid up to” empty' : 'Charge rent from the lease start', set: { paidUpTo: '' } }];
+  if (e?.field === 'paidUpTo') return [{ fallback: true, label: 'Nothing paid yet', set: { paidUpTo: '' } }];
   if (e?.field === 'deposit') return [{ fallback: true, label: 'No deposit', set: { deposit: '' } }];
   return [];
 }
@@ -473,6 +509,7 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
   const canUnits = can('properties', 'manage');
   const canTenants = can('tenants', 'manage');
   const canLeases = can('leases', 'manage');
+  const canPay = can('finance', 'manage');
   const locked = pricesLocked();
 
   const newLabels = new Map(); // label → line that creates it
@@ -757,6 +794,14 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       if (!end) (fail(row, 'The lease end date is missing.'), suggest(row, [startDate && use('end', toDMY(endFromStart(startDate)), `End ${toDMY(endFromStart(startDate))}, a year after the start`), { fallback: true, label: 'Import without the lease', set: NO_LEASE }]));
       else if (!endDate) (fail(row, `“${end}” isn’t a date. Write it like 31/08/2027.`), suggest(row, [use('end', toDMY(lenientDate(end)))]));
       if (paidRaw && !paidUpTo) (fail(row, `“${paidRaw}” isn’t a date.`), suggest(row, [use('paidUpTo', toDMY(lenientDate(paidRaw))), { fallback: true, label: 'Leave it empty', set: { paidUpTo: '' } }]));
+      const amountRaw = get(cells, 'amountPaid');
+      const amountPaid = parseAmount(amountRaw);
+      if (amountPaid === null || (amountPaid !== '' && amountPaid < 0)) (fail(row, `The amount paid “${amountRaw}” isn’t an amount.`), suggest(row, [use('amountPaid', amountFix(amountRaw)), { fallback: true, label: 'Nothing paid yet', set: { amountPaid: '' } }]));
+      const paidOnRaw = get(cells, 'paidOn');
+      const paidOn = parseDate(paidOnRaw);
+      if (paidOnRaw && !paidOn) (fail(row, `“${paidOnRaw}” isn’t a date. Write it like 01/09/2026.`), suggest(row, [use('paidOn', toDMY(lenientDate(paidOnRaw))), { fallback: true, label: 'Leave it empty', set: { paidOn: '' } }]));
+      else if (paidOn && paidOn > today) (fail(row, `The payment date ${toDMY(paidOn)} is in the future.`), suggest(row, [use('paidOn', toDMY(today), 'Paid today'), { fallback: true, label: 'Leave it empty', set: { paidOn: '' } }]));
+      const paymentOk = amountPaid !== null && !(amountPaid !== '' && amountPaid < 0) && (!paidOnRaw || (paidOn && paidOn <= today));
       const leaseRent = parseAmount(get(cells, 'leaseRent'));
       const unitRent = existing ? existing.rent : row.unit?.rent;
       const rent = leaseRent || unitRent || 0;
@@ -764,12 +809,13 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       const deposit = parseAmount(get(cells, 'deposit'));
       if (deposit === null) (fail(row, `The deposit “${get(cells, 'deposit')}” isn’t an amount.`), suggest(row, [use('deposit', amountFix(get(cells, 'deposit'))), { fallback: true, label: 'No deposit', set: { deposit: '' } }]));
       const rentFrequency = rentPer || (existing ? existing.rentFrequency : row.unit?.rentFrequency) || 'monthly';
-      if (startDate && endDate && (!paidRaw || paidUpTo)) {
+      if (startDate && endDate && (!paidRaw || paidUpTo) && paymentOk) {
         try {
           // No deposit in the sheet: the property's percentage of the lease's rent, if it has one.
           const byPct = deposit === '' ? depositFromPercent({ percent: property.depositPercent, rent, rentFrequency, months: leaseMonths(startDate, endDate) }) : null;
           if (byPct != null) row.notes.push(`Deposit: ${property.depositPercent}% of the lease’s rent (${currency} ${byPct.toLocaleString('en-GB')}).`);
-          const terms = checkLeaseTerms({ startDate, endDate, rent, rentFrequency, deposit: byPct ?? (deposit || 0), paidUpTo: paidUpTo || '' });
+          const terms = checkLeaseTerms({ startDate, endDate, rent, rentFrequency, deposit: byPct ?? (deposit || 0), paidUpTo: '' });
+          if (paidUpTo && paidUpTo < addDays(terms.startDate, -1)) { const e = new Error('Rent can’t be paid up to a date before the lease starts.'); e.field = 'paidUpTo'; throw e; }
           if (existing?.status === 'maintenance') fail(row, `${existing.label} is under maintenance. Change its availability first.`);
           const clash = existing && conflictOn(existing.id, terms.startDate, terms.endDate);
           const unitKey = (row.unit?.label || label).toLowerCase();
@@ -785,12 +831,26 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
             return;
           }
           fileLeases.push({ label: unitKey, start: terms.startDate, end: terms.endDate, line });
-          const due = rentPeriods({ ...terms, createdAt: `${today}T00:00:00Z`, billingFrom: terms.billingFrom }, { currency }).filter((p) => p.dueDate <= today);
+          // Every rent charge of the lease, and what is already paid of them (oldest first).
+          const periods = rentPeriods({ ...terms, createdAt: `${today}T00:00:00Z`, billingFrom: terms.startDate }, { currency });
+          const totalMinor = sumMinor(periods, (p) => p.amountMinor);
+          const paidMinor = amountPaid ? toMinor(amountPaid, currency) : paidUpTo ? paidUpToMinor(periods, paidUpTo) : 0;
+          if (amountPaid && paidUpTo) row.notes.push('“Amount paid” is used; “Rent paid up to” is left out.');
+          if (paidMinor > totalMinor) {
+            fail(row, `${currency} ${fromMinor(paidMinor, currency).toLocaleString('en-GB')} paid is more than the lease’s whole rent (${currency} ${fromMinor(totalMinor, currency).toLocaleString('en-GB')}).`);
+            suggest(row, [use('amountPaid', String(fromMinor(totalMinor, currency)), 'Paid in full'), { fallback: true, label: 'Nothing paid yet', set: NO_PAYMENT }]);
+            return;
+          }
+          if (paidMinor && !canPay) (fail(row, 'Your role can’t record payments, so rent already paid can’t be imported.'), suggest(row, [{ fallback: true, label: 'Import with nothing paid', set: NO_PAYMENT }]));
+          const split = splitPaid(periods, paidMinor, today);
           row.lease = {
-            input: { startDate: terms.startDate, endDate: terms.endDate, rent: terms.rent, rentFrequency: terms.rentFrequency, deposit: terms.deposit, paidUpTo: paidUpTo || '' },
-            dueNow: { count: due.length, amount: fromMinor(sumMinor(due, (p) => p.amountMinor), currency) },
+            input: { startDate: terms.startDate, endDate: terms.endDate, rent: terms.rent, rentFrequency: terms.rentFrequency, deposit: terms.deposit },
+            payment: paidMinor ? { amount: fromMinor(paidMinor, currency), paidOn: paidOn || (terms.startDate < today ? terms.startDate : today) } : null,
+            paid: { count: split.paidCount, part: split.part, amount: fromMinor(paidMinor, currency), whole: paidMinor === totalMinor && totalMinor > 0 },
+            dueNow: { count: split.dueCount, amount: fromMinor(split.dueMinor, currency) },
             ended: terms.endDate < today,
           };
+          if (row.lease.paid.whole) row.notes.push('Paid in full: every rent charge comes in as Paid.');
           if (terms.endDate < today) row.notes.push('This lease has already ended; it’s added as history.');
           if (terms.deposit > 0) row.notes.push('The deposit is recorded as agreed. If you already hold it, record it as received on the Deposits page.');
         } catch (e) { fail(row, errorText(e)); suggest(row, leaseFixes(e, { startDate, endDate })); }
@@ -840,6 +900,8 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       newVariants: variants.filter((v) => !v.id).length,
       leases: ready.filter((r) => r.lease).length,
       dueNow: ready.reduce((n, r) => n + (r.lease?.dueNow.amount || 0), 0),
+      paid: ready.reduce((n, r) => n + (r.lease?.payment?.amount || 0), 0),
+      paidLeases: ready.filter((r) => r.lease?.payment).length,
     },
     currency,
     today,

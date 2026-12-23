@@ -113,7 +113,8 @@ const plan = planImport(prop.id, rows, { today });
 const at = (line) => plan.rows.find((r) => r.line === line);
 t('row numbers are the spreadsheet’s own', plan.rows[0].line === 3, plan.rows.map((r) => r.line));
 t('an existing unit with a new tenant and lease is ready', at(3).unit.action === 'existing' && at(3).tenant.action === 'new' && at(3).lease && !at(3).problems.length, at(3));
-t('…and only rent after “paid up to” shows as due (2 of 6 months)', at(3).lease.dueNow.count === 2 && at(3).lease.dueNow.amount === 3000, at(3).lease.dueNow);
+t('…and only rent after “paid up to” shows as owed (2 of 6 months)', at(3).lease.dueNow.count === 2 && at(3).lease.dueNow.amount === 3000, at(3).lease.dueNow);
+t('…the 4 months paid come in as paid charges, received on the lease start', at(3).lease.paid.count === 4 && !at(3).lease.paid.part && at(3).lease.payment.amount === 6000 && at(3).lease.payment.paidOn === start, at(3).lease);
 t('…with a note about the deposit', at(3).notes.some((n) => /deposit/i.test(n)));
 t('a new unit is placed on the named building and floor', at(4).unit.action === 'new' && at(4).unit.type === 'shop' && at(4).unit.placement === 'Block A · First floor' && !at(4).problems.length, at(4));
 t('…and its lease from the start shows all rent so far as due', at(4).lease.dueNow.count === 6, at(4).lease.dueNow);
@@ -146,15 +147,24 @@ for (const r of plan.rows.filter((x) => !x.problems.length && !x.skip)) {
   }
   let tenantId = r.tenant?.id || made.get(r.tenant?.phone);
   if (r.tenant && !tenantId) { tenantId = (await repo.createTenant(org, withId(r.tenant.input))).id; made.set(r.tenant.phone, tenantId); }
-  if (r.lease) await repo.createLease(org, { tenantId, unitId, ...r.lease.input });
+  if (r.lease) {
+    const l = await repo.createLease(org, { tenantId, unitId, ...r.lease.input });
+    if (r.lease.payment) await repo.recordImportedPayment(org, l.id, r.lease.payment);
+  }
 }
 const z1 = db.units.find((u) => u.label === 'Z-1');
 t('the new building and its ground floor are made, with the unit on it', z1 && db.buildings.find((b) => b.id === z1.buildingId)?.name === 'Block Z' && db.floors.find((f) => f.id === z1.floorId)?.level === 0, z1);
 t('saving adds the planned units, tenants and leases', db.units.length === before.units + 3 && db.tenants.length === before.tenants + 2 && db.leases.length === before.leases + 3, { before, after: { units: db.units.length, tenants: db.tenants.length, leases: db.leases.length } });
 const lease = db.leases.find((l) => l.unitId === apt.id);
-t('the lease tracks rent from the day after “paid up to”', lease.billingFrom === addDays(paid, 1), lease.billingFrom);
-const owed = db.charges.filter((c) => c.leaseId === lease.id && c.dueDate <= today && !c.cancelledAt);
-t('…so no rent before that is owed', owed.length === 2 && owed.every((c) => c.dueDate >= lease.billingFrom), owed.map((c) => c.dueDate));
+const { chargeState } = await import(P + '/js/services/ledger.js');
+const leaseCharges = db.charges.filter((c) => c.leaseId === lease.id && !c.cancelledAt).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+t('the lease has its whole rent schedule, from the lease start', lease.billingFrom === start && leaseCharges.length === 12, { billingFrom: lease.billingFrom, n: leaseCharges.length });
+const paidCharges = leaseCharges.filter((c) => chargeState(c).outstandingMinor === 0);
+t('…the months up to “paid up to” are Paid', paidCharges.length === 4 && paidCharges.every((c) => c.periodEnd <= paid), paidCharges.map((c) => c.dueDate));
+const owed = leaseCharges.filter((c) => c.dueDate <= today && chargeState(c).outstandingMinor > 0);
+t('…so only the 2 months after are owed', owed.length === 2 && owed.every((c) => c.periodStart > paid), owed.map((c) => c.dueDate));
+const imported = db.payments.find((p) => p.leaseId === lease.id);
+t('…through one payment with a receipt, dated the lease start, marked as paid before the import', imported && imported.amountMinor === 600000 && imported.paidOn === start && imported.receiptNumber && /before the lease was imported/.test(imported.notes), imported);
 const shop = db.units.find((u) => u.label === 'A-NEW');
 t('the new shop is on Block A’s first floor', shop && db.floors.find((f) => f.id === shop.floorId)?.name === 'First floor' && shop.type === 'shop');
 const again = planImport(prop.id, rows, { today });
@@ -162,7 +172,35 @@ t('importing the same file again flags the leases already made', again.rows.find
 
 let refused = '';
 try { await repo.createLease(org, { tenantId: existingTenant.id, unitId: db.units.find((u) => u.label === 'D-1').id, startDate: start, endDate: end, rent: 500, paidUpTo: end }); } catch (e) { refused = e.message; }
-t('“paid up to” the end of the lease is refused', /whole lease/.test(refused), refused);
+t('“paid up to” the end of the lease is refused on the lease form', /whole lease/.test(refused), refused);
+
+// ---- 4b. Paid in full, part paid, and amounts that don't fit (import)
+const pRows = [
+  H,
+  row({ unit: 'P-1', category: 'Room', rent: '6000', rentPer: 'Academic year', tenant: 'Kwesi Paid', phone: '0244100001', start, end, paidUpTo: end }), // 2: the whole year paid
+  row({ unit: 'P-2', category: 'Room', rent: '1000', tenant: 'Efua Part', phone: '0244100002', start, end, amountPaid: '2,500', paidOn: addDays(start, 3) }), // 3: 2½ months
+  row({ unit: 'P-3', category: 'Room', rent: '1000', tenant: 'Too Much', phone: '0244100003', start, end, amountPaid: '50000' }), // 4: more than the lease
+  row({ unit: 'P-4', category: 'Room', rent: '1000', tenant: 'Future Pay', phone: '0244100004', start, end, amountPaid: '1000', paidOn: addDays(today, 5) }), // 5: paid in the future
+];
+const pp = planImport(prop.id, pRows, { today });
+const pa = (line) => pp.rows.find((r) => r.line === line);
+t('paid up to the lease’s last day: paid in full, nothing owed', !pa(2).problems.length && pa(2).lease.paid.whole && pa(2).lease.dueNow.count === 0 && pa(2).lease.payment.amount === 6000, pa(2));
+t('an amount paid: 2 charges paid, the third part paid, on the day given', !pa(3).problems.length && pa(3).lease.paid.count === 2 && pa(3).lease.paid.part && pa(3).lease.payment.paidOn === addDays(start, 3) && pa(3).lease.dueNow.amount === 6000 - 2500, pa(3).lease);
+t('more than the whole lease is refused, with “paid in full” offered', pa(4).problems.some((p) => /more than the lease/.test(p)) && pa(4).problemFixes.flat().some((f) => f?.label === 'Paid in full'), pa(4).problems);
+t('a payment date in the future is refused', pa(5).problems.some((p) => /in the future/.test(p)), pa(5).problems);
+t('the counts include what is paid', pp.counts.paid === 6000 + 2500 && pp.counts.paidLeases === 2, pp.counts);
+for (const r of pp.rows.filter((x) => !x.problems.length && !x.skip)) {
+  const u = await repo.createUnit(prop.id, { label: r.unit.label, type: r.unit.type, rent: r.unit.rent, rentFrequency: r.unit.rentFrequency, status: 'vacant' });
+  const tn = await repo.createTenant(org, withId(r.tenant.input));
+  const l = await repo.createLease(org, { tenantId: tn.id, unitId: u.id, ...r.lease.input });
+  await repo.recordImportedPayment(org, l.id, r.lease.payment);
+}
+const yearLease = db.leases.find((l) => l.unitId === db.units.find((u) => u.label === 'P-1').id);
+const yearCharges = db.charges.filter((c) => c.leaseId === yearLease.id && !c.cancelledAt);
+t('the academic year paid upfront is not overdue: its charge is Paid', yearCharges.length >= 1 && yearCharges.every((c) => chargeState(c).outstandingMinor === 0), yearCharges.map((c) => chargeState(c)));
+const partLease = db.leases.find((l) => l.unitId === db.units.find((u) => u.label === 'P-2').id);
+const partStates = db.charges.filter((c) => c.leaseId === partLease.id && !c.cancelledAt).sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map((c) => chargeState(c).outstandingMinor);
+t('…and the part payment leaves the third month half owed', partStates[0] === 0 && partStates[1] === 0 && partStates[2] === 50000 && partStates[3] === 100000, partStates);
 
 
 // ---- 5. Duplicates and new floors

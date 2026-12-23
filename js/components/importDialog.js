@@ -198,8 +198,10 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
   };
   const leaseCell = (r) => {
     if (!r.lease) return html`<small class="meta">—</small>`;
-    const { input, dueNow } = r.lease;
-    return html`<b>${money(input.rent)}</b><small>${date(input.startDate)} to ${date(input.endDate)}</small>${dueNow.count ? html`<small class="import-due">${pluralize(dueNow.count, 'charge')} already due · ${money(dueNow.amount)}</small>` : ''}`;
+    const { input, dueNow, paid, payment } = r.lease;
+    const paidText = paid?.whole ? `Paid in full · ${money(paid.amount)}`
+      : payment ? [paid.count && `${pluralize(paid.count, 'charge')} paid`, paid.part && '1 part paid'].filter(Boolean).join(', ') + ` · ${money(paid.amount)}` : '';
+    return html`<b>${money(input.rent)}</b><small>${date(input.startDate)} to ${date(input.endDate)}</small>${paidText ? html`<small class="import-paid">${paidText}${payment ? `, received ${date(payment.paidOn)}` : ''}</small>` : ''}${dueNow.count ? html`<small class="import-due">${pluralize(dueNow.count, 'charge')} still owed · ${money(dueNow.amount)}</small>` : ''}`;
   };
 
   function showPreview() {
@@ -225,7 +227,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
         c.newTenants && pluralize(c.newTenants, 'tenant'),
         c.leases && pluralize(c.leases, 'lease'),
         c.newVariants && pluralize(c.newVariants, 'new variant'),
-      ].filter(Boolean).join(', ') || 'nothing new'}.${c.dueNow ? html` <b>${money(c.dueNow)}</b> of rent will show as already due: check “Rent paid up to” if some of it is paid.` : ''}</p>` : ''}
+      ].filter(Boolean).join(', ') || 'nothing new'}.${c.paid ? html` <b>${money(c.paid)}</b> already paid on ${pluralize(c.paidLeases, 'lease')} comes in as Paid, with a receipt.` : ''}${c.dueNow ? html` <b>${money(c.dueNow)}</b> of rent will show as owed: fill in “Rent paid up to” or “Amount paid” if some of it is paid.` : ''}</p>` : ''}
       ${plan.variants?.length ? html`<p class="meta import-variants">${icon('layers', 14)} Variants: ${plan.variants.map((v) => `${v.name} (${pluralize(v.units, v.bedSpaces ? 'room' : 'unit')}${v.id ? ', already set up' : ', new'})`).join(' · ')}</p>` : ''}
       ${plan.missing.length ? html`<p class="meta">Columns not found: ${plan.missing.join(', ')}.</p>` : ''}
       ${c.duplicates ? html`<p class="import-will import-will--dup">${icon('alert', 14)} ${pluralize(c.duplicates, 'row')} ${c.duplicates === 1 ? 'looks' : 'look'} like ${c.duplicates === 1 ? 'a duplicate' : 'duplicates'}. Check each one below and choose what to do.</p>` : ''}
@@ -358,8 +360,16 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
           done.tenants += 1;
         }
         if (r.lease) {
-          await repo.createLease(orgId, { tenantId, unitId, ...r.lease.input });
+          const lease = await repo.createLease(orgId, { tenantId, unitId, ...r.lease.input });
           done.leases += 1;
+          if (r.lease.payment) {
+            try {
+              await repo.recordImportedPayment(orgId, lease.id, r.lease.payment);
+              done.payments = (done.payments || 0) + 1;
+            } catch (e) {
+              failed.push({ line: r.line, why: `The lease was added, but the rent already paid wasn’t recorded (${e?.message || 'error'}). Record it on the Payments page.` });
+            }
+          }
         }
         done.rows += 1;
       } catch (e) {
@@ -373,7 +383,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
       <div class="import-done">
         <span class="import-done__icon">${icon('checkCircle', 28)}</span>
         <h3>${newProperty ? `${property.name} is ready` : `Imported ${pluralize(done.rows, 'row')}`}</h3>
-        <p class="meta">${[done.buildings && pluralize(done.buildings, 'building'), done.floors && pluralize(done.floors, 'floor'), done.rooms && `${pluralize(done.rooms, 'room')} with ${pluralize(done.beds, 'bed')}`, (done.units - (done.rooms || 0) > 0 || !done.rooms) && pluralize(done.units - (done.rooms || 0), 'unit'), pluralize(done.tenants, 'tenant'), pluralize(done.leases, 'lease'), done.variants && pluralize(done.variants, 'variant')].filter(Boolean).join(' · ')} added to ${property.name}.</p>
+        <p class="meta">${[done.buildings && pluralize(done.buildings, 'building'), done.floors && pluralize(done.floors, 'floor'), done.rooms && `${pluralize(done.rooms, 'room')} with ${pluralize(done.beds, 'bed')}`, (done.units - (done.rooms || 0) > 0 || !done.rooms) && pluralize(done.units - (done.rooms || 0), 'unit'), pluralize(done.tenants, 'tenant'), pluralize(done.leases, 'lease'), done.variants && pluralize(done.variants, 'variant')].filter(Boolean).join(' · ')} added to ${property.name}.${done.payments ? ` Rent already paid recorded on ${pluralize(done.payments, 'lease')}, with receipts.` : ''}</p>
         ${failed.length ? html`<div class="import-failed">${failed.map((f) => html`<p class="import-problem">${icon('alert', 13)} Row ${f.line}: ${f.why}</p>`)}</div>` : ''}
         ${toFix.length ? html`<p class="meta">${pluralize(toFix.length, 'row')} still ${toFix.length === 1 ? 'needs' : 'need'} fixing. Download them, correct them and import that file.</p>` : ''}
       </div>`);
