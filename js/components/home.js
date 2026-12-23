@@ -62,14 +62,14 @@ const FEATURES = [
   ['bed', 'Hostels, by the bed', 'Each bed is its own unit with its own tenant, lease and rent. Rooms are colour-coded for girls, boys or mixed, worked out from who lives there.'],
   ['upload', 'Import from Excel', 'Bring in units, tenants and leases from a spreadsheet. FIE tidies the data, creates missing blocks and room types, and suggests a fix for anything it can’t read.'],
   ['lease', 'Tenants and leases', 'Contact and ID details for every tenant, any kind of ID. Lease terms, renewals and move-outs, with every rent date scheduled.'],
-  ['wallet', 'Payments and receipts', 'Cash, bank and Mobile Money recorded and receipted, balances updated at once. A transaction ID is never recorded twice for the same tenant.'],
+  ['wallet', 'Payments and receipts', 'Cash, bank and Mobile Money recorded and receipted, balances updated at once. A transaction ID is never recorded twice by mistake, and one transfer can pay for several tenants.'],
   ['message', 'WhatsApp, built in', 'Send receipts, statements and balance reminders on WhatsApp with the message already typed. No SMS account needed.'],
   ['alert', 'Arrears by age', 'Who is behind, by how much and for how long, so you know who to call first.'],
   ['coins', 'Deposits and expenses', 'Security deposits worked out from the percentage you set for each property, held and returned properly; each property’s costs next to its income.'],
   ['image', 'Your brand, not ours', 'Your logo and company name on your workspace, your team’s sign-in page, receipts and statements.'],
   ['wrench', 'Maintenance', 'Log repairs, set priorities and follow them through to the fix.'],
   ['chart', 'Reports and dashboards', 'Collection, occupancy and outstanding rent in clear, animated charts, with tenant statements ready to print or send.'],
-  ['users', 'Your whole team', 'Owners, managers and staff, each with the access their role needs. Every change is recorded.'],
+  ['users', 'Your whole team', 'Owners, managers and staff, each with the access their role needs. Staff sign in with an email or a simple PIN. Every change is recorded.'],
 ];
 
 const FAQ = [
@@ -79,8 +79,8 @@ const FAQ = [
   ['Which currency does FIE use?', 'Each company chooses its own currency when its workspace is set up, and all of its rent, payments and reports use it.'],
   ['Can I let a room by the bed?', 'Yes. A room can be split into beds, and each bed is let on its own lease to its own tenant, with its own rent.'],
   ['Is my company’s data private?', 'Yes. Each company has its own workspace that other companies cannot see, and within it people see only what their role allows. Every change is recorded with who made it and when.'],
-  ['Is my data backed up?', 'Yes. Each company is backed up separately: FIE keeps automatic restore points as you work, kept for 30 days, and the FIE team can take a copy at any time and restore one company without touching any other.'],
-  ['Can one email run two companies?', 'No. Each email belongs to one company on FIE, so every account clearly belongs to one business. If an email is already in use, the request form asks you to use another one. The one exception is a trial: buy FIE with the same email and your trial company simply carries on.'],
+  ['Is my data backed up?', 'Yes. Each company is backed up separately: FIE keeps automatic restore points as you work, kept for 30 days, and the FIE team can take a copy at any time, keep it off-site, and restore one company without touching any other.'],
+  ['Can one email run two companies?', 'No. Each email belongs to one company on FIE, so every account clearly belongs to one business. If an email is already in use, the request form asks you to use another one, and staff can join a new company only once their old company has removed them. The one exception is a trial: buy FIE with the same email and your trial company simply carries on.'],
   ['Can I try FIE first?', 'Yes. Request a demo and, once the FIE team approves it, you get your own company free for 15 days. After that it locks until you buy FIE; everything you entered is kept, and buying opens it again exactly as you left it.'],
   ['How do I get started?', 'Choose “Free 15-day trial” to try FIE with your own company, or “Buy FIE” to start for real. The FIE team gets in touch; once your request is approved, you get a link to set your password and open your company’s workspace.'],
   ['What happens when the trial ends?', 'On day 16 the trial company locks, but nothing is deleted. Request access with the same email to buy FIE: once it is approved, your company opens again exactly as you left it, with every property, tenant and payment you entered.'],
