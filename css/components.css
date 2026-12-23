@@ -611,7 +611,8 @@ button.list-row + button.list-row { border-top-color: transparent; }
    overlay scrollbars until you scroll, so a cut-off column looked like the
    end of the table). Chrome ignores these ::-webkit rules while
    scrollbar-width/-color are set, so they are reset here. */
-.table-wrap { scrollbar-width: auto; scrollbar-color: auto; }
+.table-wrap,
+[data-theme="dark"] .table-wrap { scrollbar-width: auto; scrollbar-color: auto; } /* beats theme.css's [data-theme="dark"] * */
 .table-wrap::-webkit-scrollbar { height: 10px; }
 .table-wrap::-webkit-scrollbar-track { background: rgba(30, 35, 33, 0.06); border-radius: 999px; margin: 0 var(--space-6); }
 .table-wrap::-webkit-scrollbar-thumb { background: rgba(30, 35, 33, 0.28); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }

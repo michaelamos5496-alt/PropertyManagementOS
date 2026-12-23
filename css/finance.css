@@ -154,6 +154,8 @@ a.kpi-tile:focus-visible { outline: 2px solid var(--color-accent); outline-offse
 .pick-row__main .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-row__aside { font-size: var(--text-xs); white-space: nowrap; }
 .alloc-input { width: 112px; text-align: right; }
+/* The charge's name wraps, so the table fits the payment dialog on a desktop. */
+.alloc-table td:nth-child(2) { white-space: normal; min-width: 150px; }
 .alloc-table input[type="checkbox"] { accent-color: var(--color-accent); width: 16px; height: 16px; }
 .credit-confirm { cursor: pointer; align-items: flex-start; }
 .credit-confirm input { margin-top: 2px; accent-color: var(--color-accent); }
