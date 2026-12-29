@@ -203,6 +203,45 @@ const partStates = db.charges.filter((c) => c.leaseId === partLease.id && !c.can
 t('…and the part payment leaves the third month half owed', partStates[0] === 0 && partStates[1] === 0 && partStates[2] === 50000 && partStates[3] === 100000, partStates);
 
 
+// ---- 4c. The “Payment status” column
+const { parsePayStatus, PAY_STATUSES, applyImportFix } = await import(P + '/js/services/importService.js');
+t('payment status is read from everyday words, and “Paid” alone is not guessed', parsePayStatus('Fully paid') === 'full' && parsePayStatus('part-payment') === 'part' && parsePayStatus('Unpaid') === 'none' && parsePayStatus('') === '' && parsePayStatus('Paid') === null);
+const s = (n, o) => row({ unit: `S-${n}`, category: 'Room', rent: '1000', tenant: `Status ${n}`, phone: `02442000${n}`, start, end, ...o });
+const sRows = [H,
+  s(10, { payStatus: 'Paid in full' }), // 2
+  s(11, { payStatus: 'Part paid', amountPaid: '2,500' }), // 3
+  s(12, { payStatus: 'Not paid' }), // 4
+  s(13, { payStatus: 'Part paid' }), // 5: no amount
+  s(14, { payStatus: 'Paid in full', amountPaid: '2500' }), // 6: they disagree
+  s(15, { payStatus: 'Not paid', amountPaid: '2500' }), // 7: they disagree
+  s(16, { payStatus: 'Paid', amountPaid: '2500' }), // 8: unclear
+  s(17, { payStatus: 'Paid in full', amountPaid: '12000' }), // 9: they agree
+  s(18, { payStatus: 'Part paid', paidUpTo: paid }), // 10: by date
+  s(19, { payStatus: 'Paid in full', start: '', end: '' }), // 11: no lease
+];
+const sp = planImport(prop.id, sRows, { today });
+const sa = (line, p = sp) => p.rows.find((r) => r.line === line);
+t('Paid in full needs no amount: the whole lease is paid', !sa(2).problems.length && sa(2).lease.paid.whole && sa(2).lease.payment.amount === 12000 && sa(2).lease.dueNow.count === 0, sa(2));
+t('Part paid with an amount: exactly that amount', !sa(3).problems.length && sa(3).lease.payment.amount === 2500 && sa(3).lease.paid.part && !sa(3).lease.paid.whole, sa(3));
+t('Not paid: no payment, rent due shows as owed', !sa(4).problems.length && !sa(4).lease.payment && sa(4).lease.dueNow.count === 6, sa(4));
+t('Part paid without an amount asks for it', sa(5).problems.length === 1 && /no amount/.test(sa(5).problems[0]) && !sa(5).lease, sa(5));
+t('a status that disagrees with the amount is stopped', [6, 7].every((l) => sa(l).problems.length === 1 && /Which is right/.test(sa(l).problems[0]) && !sa(l).lease), [sa(6).problems, sa(7).problems]);
+t('“Paid” alone is stopped', sa(8).problems.length === 1 && /isn’t clear/.test(sa(8).problems[0]), sa(8).problems);
+t('Paid in full with the whole amount, and Part paid with a date, both work', sa(9).lease?.paid.whole && sa(10).lease?.payment.amount === 4000, [sa(9), sa(10)]);
+t('a payment without lease dates is mentioned, not lost silently', !sa(11).problems.length && sa(11).notes.some((n) => /payment is left out/.test(n)), sa(11));
+t('no payment fix is ever applied by itself, over-payments and future dates included', [sa(5), sa(6), sa(7), sa(8), pa(4), pa(5)].every((r) => r.problemFixes.flat().length && r.problemFixes.flat().every((f) => f.fallback)), [pa(4).problemFixes, pa(5).problemFixes]);
+const fixTo = (line, label, sheet = sRows, p = sp) => sa(line, planImport(prop.id, applyImportFix(sheet, line, sa(line, p).problemFixes.flat().find((f) => f.label.startsWith(label)).set), { today }));
+t('choosing a fix settles it', fixTo(6, 'Paid in full').lease?.paid.whole && fixTo(6, 'Part paid').lease?.payment.amount === 2500 && fixTo(7, 'Part paid').lease?.payment.amount === 2500 && !fixTo(7, 'Nothing').lease?.payment && fixTo(8, 'Part paid').lease?.payment.amount === 2500 && fixTo(5, 'Paid in full').lease?.paid.whole && fixTo(4, 'Paid in full', pRows, pp).lease?.paid.whole);
+const statusCol = IMPORT_COLUMNS.findIndex(([k]) => k === 'payStatus');
+const oldRows = [H, s(20, { paidUpTo: end }), s(21, { amountPaid: '2,500' })].map((r) => r.filter((_v, i) => i !== statusCol));
+const old = planImport(prop.id, oldRows, { today });
+t('sheets filled in before this column existed still work', sa(2, old).lease?.paid.whole && sa(3, old).lease?.payment.amount === 2500, old.rows);
+const help = template[1].rows;
+const headAt = help.findIndex((r) => r[2] === 'Unit or room');
+const ex = planImport(prop.id, help.slice(headAt), { today });
+t('the template’s three examples read as paid in full, part paid and not paid', ex.rows.length === 3 && ex.counts.problems === 0 && ex.rows[0].lease?.paid.whole && ex.rows[1].lease?.payment?.amount === 4500 && !ex.rows[2].lease?.payment, ex.rows);
+t('the template has a drop-down on Payment status', template[0].choices?.[0].column === statusCol && JSON.stringify(template[0].choices[0].options) === JSON.stringify(Object.values(PAY_STATUSES)) && new TextDecoder().decode(writeXlsx(template)).includes('<formula1>"Paid in full,Part paid,Not paid"</formula1>'));
+
 // ---- 5. Duplicates and new floors
 const { parseFloor } = await import(P + '/js/services/importService.js');
 t('floors are read from everyday words', parseFloor('Ground')?.level === 0 && parseFloor('G')?.level === 0 && parseFloor('2')?.level === 2 && parseFloor('Third floor')?.level === 3 && parseFloor('Basement')?.level === -1 && parseFloor('Level 4')?.level === 4 && parseFloor('upstairs') === null);
@@ -337,7 +376,7 @@ const vOnly = await repo.updateVariant(roomVar, { ...db.variants.find((v) => v.i
 t('…and it can change just the variant', vOnly.unitsUpdated === 0 && vAll.every((u) => u.rent === 1111), vOnly.unitsUpdated);
 
 // ---- 10. Problems come with fixes FIE can make itself
-const { applyImportFix } = await import(P + '/js/services/importService.js');
+
 let messy = [H,
   row({ unit: 'M-01', category: 'Romm', rent: '1200 per month', rentPer: 'Mothly', tenant: 'Kwesi Messy', phone: '24 412 3466', start: '1st of September, 2026', end: '' }),
   row({ unit: 'M-02', category: 'Room', rent: '900', tenant: 'Ama Messy', phone: '0244123467', start: '01/09/2026', end: '31/08/2027', deposit: 'GHS 500 only', gender: 'F?' }),

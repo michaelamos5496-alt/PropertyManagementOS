@@ -240,7 +240,8 @@ const escapeXml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const columnName = (i) => { let s = ''; let n = i + 1; while (n) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
 
 /**
- * An .xlsx file (bytes) from sheets: [{ name, rows: [[text]], widths: [chars], header: true }].
+ * An .xlsx file (bytes) from sheets: [{ name, rows: [[text]], widths: [chars], header: true, choices: [{ column, options }] }].
+ * choices puts a drop-down on a column (0-based), below the heading; other text can still be typed.
  * The first row of a sheet with header: true is bold and stays in view when scrolling.
  */
 export function writeXlsx(sheets) {
@@ -248,7 +249,8 @@ export function writeXlsx(sheets) {
     const cols = sheet.widths?.length ? `<cols>${sheet.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` : '';
     const freeze = sheet.header ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' : '';
     const rows = sheet.rows.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => (v === '' || v == null ? '' : `<c r="${columnName(c)}${r + 1}" t="inlineStr"${sheet.header && r === 0 ? ' s="1"' : ''}><is><t xml:space="preserve">${escapeXml(v)}</t></is></c>`)).join('')}</row>`).join('');
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${freeze}${cols}<sheetData>${rows}</sheetData></worksheet>`;
+    const lists = sheet.choices?.length ? `<dataValidations count="${sheet.choices.length}">${sheet.choices.map(({ column, options }) => `<dataValidation type="list" allowBlank="1" sqref="${columnName(column)}2:${columnName(column)}2000"><formula1>"${escapeXml(options.join(','))}"</formula1></dataValidation>`).join('')}</dataValidations>` : '';
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${freeze}${cols}<sheetData>${rows}</sheetData>${lists}</worksheet>`;
   };
   const files = [
     ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`],

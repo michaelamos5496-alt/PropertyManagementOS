@@ -71,7 +71,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
             <h3>Download the template</h3>
             <p class="meta">${newProperty
               ? 'Two sheets: the property’s details (name, type, address, owner), then one row per unit, room or bed, with its building, floor and tenant.'
-              : `An Excel sheet with every unit already in ${property.name}. Fill in who lives where, and add rows for units that aren’t in FIE yet.`}</p>
+              : `An Excel sheet with every unit already in ${property.name}. Fill in who lives where, and add rows for units that aren’t in FIE yet.`} For rent already paid, choose Paid in full, Part paid (with the amount) or Not paid.</p>
             <button class="btn btn--secondary btn--sm" type="button" data-template>${icon('download', 15)} Download template</button>
           </div>
         </li>
@@ -227,7 +227,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
         c.newTenants && pluralize(c.newTenants, 'tenant'),
         c.leases && pluralize(c.leases, 'lease'),
         c.newVariants && pluralize(c.newVariants, 'new variant'),
-      ].filter(Boolean).join(', ') || 'nothing new'}.${c.paid ? html` <b>${money(c.paid)}</b> already paid on ${pluralize(c.paidLeases, 'lease')} comes in as Paid, with a receipt.` : ''}${c.dueNow ? html` <b>${money(c.dueNow)}</b> of rent will show as owed: fill in “Rent paid up to” or “Amount paid” if some of it is paid.` : ''}</p>` : ''}
+      ].filter(Boolean).join(', ') || 'nothing new'}.${c.paid ? html` <b>${money(c.paid)}</b> already paid on ${pluralize(c.paidLeases, 'lease')} comes in as Paid, with a receipt.` : ''}${c.dueNow ? html` <b>${money(c.dueNow)}</b> of rent will show as owed: if some of it is paid, fill in “Payment status” and “Amount paid”.` : ''}</p>` : ''}
       ${plan.variants?.length ? html`<p class="meta import-variants">${icon('layers', 14)} Variants: ${plan.variants.map((v) => `${v.name} (${pluralize(v.units, v.bedSpaces ? 'room' : 'unit')}${v.id ? ', already set up' : ', new'})`).join(' · ')}</p>` : ''}
       ${plan.missing.length ? html`<p class="meta">Columns not found: ${plan.missing.join(', ')}.</p>` : ''}
       ${c.duplicates ? html`<p class="import-will import-will--dup">${icon('alert', 14)} ${pluralize(c.duplicates, 'row')} ${c.duplicates === 1 ? 'looks' : 'look'} like ${c.duplicates === 1 ? 'a duplicate' : 'duplicates'}. Check each one below and choose what to do.</p>` : ''}

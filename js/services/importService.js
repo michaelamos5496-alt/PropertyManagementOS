@@ -22,6 +22,9 @@ import { UNIT_TYPES, RENT_FREQUENCIES, PROPERTY_TYPES, REGIONS, TENANT_ID_TYPES,
 import { ymd, addDays, isDay, daysBetweenDays } from '../utils/dates.js';
 import { sumMinor, fromMinor, toMinor } from '../utils/money.js';
 
+/** What the “Payment status” column can say, as written in the template's drop-down. */
+export const PAY_STATUSES = { full: 'Paid in full', part: 'Part paid', none: 'Not paid' };
+
 /** The template's columns: [key, header, what to put, other headings people use]. */
 export const IMPORT_COLUMNS = [
   ['building', 'Building', 'Optional. The name of a building already set up in FIE.', ['block']],
@@ -40,6 +43,7 @@ export const IMPORT_COLUMNS = [
   ['end', 'Lease end', 'The day the lease ends.', ['end', 'end date', 'to', 'until', 'expiry', 'expiry date', 'lease end date']],
   ['leaseRent', 'Lease rent', 'The rent the tenant pays each period. Empty means the unit rent.', ['tenant rent', 'agreed rent', 'rent paid', 'lease amount']],
   ['deposit', 'Deposit', 'Optional. The deposit agreed in the lease. Empty: the property’s deposit percentage, if it has one.', ['security deposit', 'deposit amount']],
+  ['payStatus', 'Payment status', `The rent paid on this lease so far. ${PAY_STATUSES.full}: the whole lease, no amount needed. ${PAY_STATUSES.part}: also fill in “Amount paid” (or “Rent paid up to”). ${PAY_STATUSES.none}: nothing yet. Empty: FIE goes by the next two columns.`, ['payment state', 'rent status', 'paid status', 'rent payment status']],
   ['paidUpTo', 'Rent paid up to', 'Optional. The last day the tenant has already paid for, even the lease’s last day if it is paid in full. Rent charges up to that day come in as Paid; empty means nothing is paid yet.', ['paid up to', 'paid until', 'paid to', 'rent paid until']],
   ['amountPaid', 'Amount paid', 'Optional, instead of “Rent paid up to”: the rent the tenant has paid so far in total. FIE marks charges Paid from the oldest; what is left over makes the next one Part paid.', ['paid', 'amount paid', 'total paid', 'paid so far', 'rent paid so far', 'paid amount']],
   ['paidOn', 'Paid on', 'Optional, with a payment: the day the money was received, like 01/09/2026. Empty means the lease start (or today, for a lease that hasn’t started).', ['paid on', 'payment date', 'date paid', 'paid date', 'date of payment']],
@@ -98,6 +102,16 @@ export function parseAmount(value) {
   return /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : null;
 }
 
+/** "Paid in full", "Fully paid", "Part payment", "Unpaid" → full / part / none; '' when empty, null when unclear (“Paid” alone doesn't say how much). */
+export function parsePayStatus(value) {
+  const n = norm(value);
+  if (!n) return '';
+  if (['paidinfull', 'paidfull', 'full', 'fullpaid', 'fullypaid', 'paidfully', 'fullpayment', 'infull'].includes(n)) return 'full';
+  if (['partpaid', 'partlypaid', 'part', 'partpayment', 'partial', 'partialpayment', 'partiallypaid', 'paidpart', 'paidinpart'].includes(n)) return 'part';
+  if (['notpaid', 'unpaid', 'notpaidyet', 'nothingpaid', 'nopayment', 'none', 'no', 'owing'].includes(n)) return 'none';
+  return null;
+}
+
 /** "Ghana card", "passport", "Voters ID", "NHIS" → its key; '' when empty, null when unknown. */
 export function parseIdType(value) {
   const n = norm(value);
@@ -128,6 +142,10 @@ function parseFrequency(value) {
 
 /* ---- The template ------------------------------------------------------- */
 
+const UNIT_WIDTHS = [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15, 11, 16, 15, 13, 12, 12, 13];
+/** The drop-down on the “Payment status” column. */
+const PAY_CHOICES = [{ column: IMPORT_COLUMNS.findIndex(([key]) => key === 'payStatus'), options: Object.values(PAY_STATUSES) }];
+
 const floorName = (floor) => floor?.name || '';
 
 /** The template's sheets: one row per unit already in the property, and the instructions. */
@@ -142,6 +160,7 @@ export function importTemplate(propertyId) {
   for (const u of units) {
     rows.push(byKeys({ building: byId(db.buildings, u.buildingId)?.name || '', floor: floorName(byId(db.floors, u.floorId)), unit: u.label, category: UNIT_TYPES[u.type]?.label || '' }));
   }
+  const example = (o) => byKeys({ building: 'Block A', floor: 'Ground floor', category: 'Apartment', rent: '1500', rentPer: 'Monthly', address: 'P.O. Box 1234, Accra', idType: 'Ghana Card', start: '01/09/2026', end: '31/08/2027', leaseRent: '1500', deposit: '3000', ...o });
   const help = [
     ['How to fill in the import sheet'],
     [''],
@@ -153,12 +172,19 @@ export function importTemplate(propertyId) {
     ['Column', 'What to put'],
     ...IMPORT_COLUMNS.map(([, header, what]) => [header, what]),
     [''],
-    ['Example'],
+    ['Rent already paid', 'What to put'],
+    ['Whole lease paid', `Payment status: ${PAY_STATUSES.full}. Leave “Amount paid” empty; FIE works out the total.`],
+    ['Some of it paid', `Payment status: ${PAY_STATUSES.part}, and the exact total in “Amount paid”, like 4500. Several payments: add them up.`],
+    ['Nothing paid yet', `Payment status: ${PAY_STATUSES.none}. Leave the payment columns empty.`],
+    [''],
+    ['Examples: paid in full, part paid, not paid'],
     IMPORT_COLUMNS.map(([, header]) => header),
-    byKeys({ building: 'Block A', floor: 'Ground floor', unit: 'A-101', category: 'Apartment', rent: '1500', rentPer: 'Monthly', tenant: 'Ama Boateng', phone: '024 412 3456', email: 'ama@example.com', address: 'P.O. Box 1234, Accra', idType: 'Ghana Card', idNumber: 'GHA-123456789-0', start: '01/09/2026', end: '31/08/2027', leaseRent: '1500', deposit: '3000', paidUpTo: '30/11/2026', paidOn: '01/09/2026', gender: 'Female' }),
+    example({ unit: 'A-101', tenant: 'Ama Boateng', phone: '024 412 3456', email: 'ama@example.com', idNumber: 'GHA-123456789-0', payStatus: PAY_STATUSES.full, paidOn: '01/09/2026', gender: 'Female' }),
+    example({ unit: 'A-102', tenant: 'Kwesi Mensah', phone: '020 000 0002', email: 'kwesi@example.com', idNumber: 'GHA-000000002-0', payStatus: PAY_STATUSES.part, amountPaid: '4500', paidOn: '05/09/2026', gender: 'Male' }),
+    example({ unit: 'A-103', tenant: 'Efua Asante', phone: '020 000 0003', email: 'efua@example.com', idNumber: 'GHA-000000003-0', payStatus: PAY_STATUSES.none, gender: 'Female' }),
   ];
   return [
-    { name: 'Units and tenants', rows, header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15, 11, 15, 13, 12, 12, 13] },
+    { name: 'Units and tenants', rows, header: true, widths: UNIT_WIDTHS, choices: PAY_CHOICES },
     { name: 'How to fill it in', rows: help, widths: [22, 110] },
   ];
 }
@@ -186,7 +212,7 @@ export function newPropertyTemplate() {
   const help = importTemplate(null)[1].rows;
   return [
     { name: 'Property', rows: details, header: true, widths: [24, 36, 70] },
-    { name: 'Units and tenants', rows: [IMPORT_COLUMNS.map(([, header]) => header)], header: true, widths: [14, 14, 16, 18, 11, 14, 22, 16, 24, 20, 12, 12, 11, 10, 15] },
+    { name: 'Units and tenants', rows: [IMPORT_COLUMNS.map(([, header]) => header)], header: true, widths: UNIT_WIDTHS, choices: PAY_CHOICES },
     { name: 'How to fill it in', rows: [['Fill in the Property sheet first: FIE creates the property, then its buildings, floors, units and tenants from the next sheet.'], [''], ...help], widths: [22, 110] },
   ];
 }
@@ -246,7 +272,7 @@ const suggest = (row, fixes) => {
   (row.problemFixes ||= [])[row.problems.length - 1] = list;
 };
 const use = (key, value, label) => (value ? { label: label || `Use “${value}”`, set: { [key]: String(value) } } : null);
-const NO_PAYMENT = { paidUpTo: '', amountPaid: '', paidOn: '' };
+const NO_PAYMENT = { payStatus: '', paidUpTo: '', amountPaid: '', paidOn: '' };
 const NO_LEASE = { start: '', end: '', leaseRent: '', deposit: '', ...NO_PAYMENT };
 const NO_TENANT = { tenant: '', phone: '', email: '', address: '', idType: '', idNumber: '', gender: '', ...NO_LEASE };
 
@@ -359,7 +385,7 @@ function leaseFixes(e, { startDate, endDate }) {
     ];
   }
   if (e?.field === 'endDate' && startDate) return [use('end', toDMY(endFromStart(startDate)), `End ${toDMY(endFromStart(startDate))}, a year after the start`)];
-  if (e?.field === 'paidUpTo') return [{ fallback: true, label: 'Nothing paid yet', set: { paidUpTo: '' } }];
+  if (e?.field === 'paidUpTo') return [{ fallback: true, label: 'Nothing paid yet', set: NO_PAYMENT }];
   if (e?.field === 'deposit') return [{ fallback: true, label: 'No deposit', set: { deposit: '' } }];
   return [];
 }
@@ -796,12 +822,21 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       if (paidRaw && !paidUpTo) (fail(row, `“${paidRaw}” isn’t a date.`), suggest(row, [use('paidUpTo', toDMY(lenientDate(paidRaw))), { fallback: true, label: 'Leave it empty', set: { paidUpTo: '' } }]));
       const amountRaw = get(cells, 'amountPaid');
       const amountPaid = parseAmount(amountRaw);
-      if (amountPaid === null || (amountPaid !== '' && amountPaid < 0)) (fail(row, `The amount paid “${amountRaw}” isn’t an amount.`), suggest(row, [use('amountPaid', amountFix(amountRaw)), { fallback: true, label: 'Nothing paid yet', set: { amountPaid: '' } }]));
+      if (amountPaid === null || (amountPaid !== '' && amountPaid < 0)) (fail(row, `The amount paid “${amountRaw}” isn’t an amount.`), suggest(row, [use('amountPaid', amountFix(amountRaw)), { fallback: true, label: 'Nothing paid yet', set: NO_PAYMENT }]));
+      const statusRaw = get(cells, 'payStatus');
+      const payStatus = parsePayStatus(statusRaw);
+      const saysPaid = amountRaw !== '' || paidRaw !== '';
+      // How much is paid is never guessed: these fixes wait for the user to choose.
+      const FULL = { fallback: true, label: PAY_STATUSES.full, set: { payStatus: PAY_STATUSES.full, amountPaid: '', paidUpTo: '' } };
+      const PART = { fallback: true, label: PAY_STATUSES.part, set: { payStatus: PAY_STATUSES.part } };
+      const NONE = { fallback: true, label: 'Nothing paid yet', set: NO_PAYMENT };
+      if (payStatus === null) (fail(row, `The payment status “${statusRaw}” isn’t clear. Use ${Object.values(PAY_STATUSES).join(', ')}.`), suggest(row, [FULL, saysPaid && PART, NONE]));
+      if (payStatus === 'part' && (!saysPaid || amountPaid === 0)) (fail(row, 'Part paid, but no amount: fill in “Amount paid” in the sheet with what the tenant has paid so far.'), suggest(row, [FULL, NONE]));
       const paidOnRaw = get(cells, 'paidOn');
       const paidOn = parseDate(paidOnRaw);
       if (paidOnRaw && !paidOn) (fail(row, `“${paidOnRaw}” isn’t a date. Write it like 01/09/2026.`), suggest(row, [use('paidOn', toDMY(lenientDate(paidOnRaw))), { fallback: true, label: 'Leave it empty', set: { paidOn: '' } }]));
-      else if (paidOn && paidOn > today) (fail(row, `The payment date ${toDMY(paidOn)} is in the future.`), suggest(row, [use('paidOn', toDMY(today), 'Paid today'), { fallback: true, label: 'Leave it empty', set: { paidOn: '' } }]));
-      const paymentOk = amountPaid !== null && !(amountPaid !== '' && amountPaid < 0) && (!paidOnRaw || (paidOn && paidOn <= today));
+      else if (paidOn && paidOn > today) (fail(row, `The payment date ${toDMY(paidOn)} is in the future.`), suggest(row, [{ fallback: true, label: 'Paid today', set: { paidOn: toDMY(today) } }, { fallback: true, label: 'Leave it empty', set: { paidOn: '' } }]));
+      const paymentOk = payStatus !== null && !(payStatus === 'part' && (!saysPaid || amountPaid === 0)) && amountPaid !== null && !(amountPaid !== '' && amountPaid < 0) && (!paidOnRaw || (paidOn && paidOn <= today));
       const leaseRent = parseAmount(get(cells, 'leaseRent'));
       const unitRent = existing ? existing.rent : row.unit?.rent;
       const rent = leaseRent || unitRent || 0;
@@ -834,13 +869,25 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
           // Every rent charge of the lease, and what is already paid of them (oldest first).
           const periods = rentPeriods({ ...terms, createdAt: `${today}T00:00:00Z`, billingFrom: terms.startDate }, { currency });
           const totalMinor = sumMinor(periods, (p) => p.amountMinor);
-          const paidMinor = amountPaid ? toMinor(amountPaid, currency) : paidUpTo ? paidUpToMinor(periods, paidUpTo) : 0;
+          const givenMinor = amountPaid ? toMinor(amountPaid, currency) : paidUpTo ? paidUpToMinor(periods, paidUpTo) : 0;
           if (amountPaid && paidUpTo) row.notes.push('“Amount paid” is used; “Rent paid up to” is left out.');
-          if (paidMinor > totalMinor) {
-            fail(row, `${currency} ${fromMinor(paidMinor, currency).toLocaleString('en-GB')} paid is more than the lease’s whole rent (${currency} ${fromMinor(totalMinor, currency).toLocaleString('en-GB')}).`);
-            suggest(row, [use('amountPaid', String(fromMinor(totalMinor, currency)), 'Paid in full'), { fallback: true, label: 'Nothing paid yet', set: NO_PAYMENT }]);
+          if (givenMinor > totalMinor) {
+            fail(row, `${currency} ${fromMinor(givenMinor, currency).toLocaleString('en-GB')} paid is more than the lease’s whole rent (${currency} ${fromMinor(totalMinor, currency).toLocaleString('en-GB')}).`);
+            suggest(row, [FULL, NONE]);
             return;
           }
+          const given = `${currency} ${fromMinor(givenMinor, currency).toLocaleString('en-GB')}`;
+          if (payStatus === 'full' && saysPaid && givenMinor < totalMinor) {
+            fail(row, `The status is Paid in full, but the sheet shows ${given} paid of ${currency} ${fromMinor(totalMinor, currency).toLocaleString('en-GB')}. Which is right?`);
+            suggest(row, [FULL, givenMinor > 0 && { ...PART, label: `Part paid: ${given}` }, NONE]);
+            return;
+          }
+          if (payStatus === 'none' && givenMinor > 0) {
+            fail(row, `The status is Not paid, but the sheet shows ${given} paid. Which is right?`);
+            suggest(row, [givenMinor === totalMinor ? FULL : { ...PART, label: `Part paid: ${given}` }, NONE]);
+            return;
+          }
+          const paidMinor = payStatus === 'full' ? totalMinor : givenMinor;
           if (paidMinor && !canPay) (fail(row, 'Your role can’t record payments, so rent already paid can’t be imported.'), suggest(row, [{ fallback: true, label: 'Import with nothing paid', set: NO_PAYMENT }]));
           const split = splitPaid(periods, paidMinor, today);
           row.lease = {
@@ -857,6 +904,7 @@ export function planImport(propertyId, sheetRows, { today = ymd(), choices = {} 
       }
       if (!canLeases) fail(row, 'Your role can’t sign leases.');
     }
+    if (!start && !end && hasTenant && ['payStatus', 'amountPaid', 'paidUpTo'].some((k) => get(cells, k))) row.notes.push('The payment is left out: it needs the lease start and end.');
     if (!row.problems.length && ['existing', 'same'].includes(row.unit?.action) && !row.tenant && !row.lease) row.skip = true;
     if (!row.problems.length && row.unit?.action === 'bed' && !row.tenant && !row.lease) row.skip = true; // an empty bed: made with its room
   });
