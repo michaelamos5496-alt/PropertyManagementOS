@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8">
+<title>FIE tenant portal: coming soon</title>
+<link rel="icon" href="../icons/favicon.svg" type="image/svg+xml">
+<script src="../../js/theme-boot.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#F3F2EE,#121614);--surface:light-dark(#fff,#1B201E);--muted:light-dark(#E9E8E2,#262D2A);
+--ink:light-dark(#1E2321,#ECEEEA);--ink2:light-dark(#4E5552,#B9BFBB);--ink3:light-dark(#646B68,#9BA29E);
+--line:light-dark(rgba(30,35,33,.1),rgba(236,238,234,.11));--accent:light-dark(#3F5E4A,#9CC0A8);--sage:light-dark(#577A63,#6F977C);
+--soft:light-dark(#E6ECE6,#24332A);--warn:light-dark(#875512,#E6B469);--warnbg:light-dark(#F7ECD9,#382C1B);
+--ease:cubic-bezier(.32,.72,0,1);--hero:url("../images/hero-flow.svg")}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:inherit}
+:focus-visible{outline:3px solid var(--sage);outline-offset:2px}
+h1,h2,h3,p,dl,dd{margin:0}h1,h2{font-weight:400;letter-spacing:-.02em;line-height:1.15}
+svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* Presentation around the phone (wide screens only) */
+.stage{display:none}
+.phone{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg);overflow:hidden}
+@media(min-width:600px){
+ .wrap{min-height:100%;display:grid;gap:32px;justify-items:center;align-content:center;padding:36px 24px;background:#2E5551 var(--hero) center/cover}
+ .stage{display:block;color:#fff;max-width:440px;text-shadow:0 1px 14px rgba(15,35,32,.45)}
+ .stage img{height:52px;display:block;margin-bottom:24px}
+ .stage h1{font-size:clamp(34px,4.4vw,52px);font-weight:300;letter-spacing:-.035em;line-height:1.05}
+ .stage p{margin-top:14px;font-size:17px}
+ .stage nav{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0 0}
+ .stage nav a{display:flex;align-items:center;min-height:44px;padding:0 18px;border-radius:99px;color:#fff;text-decoration:none;font-size:15px;background:rgba(20,45,41,.5);border:1px solid rgba(255,255,255,.32);text-shadow:none}
+ .stage nav a[aria-current]{background:#fff;color:#1E2321}
+ .stage small{display:block;margin-top:20px;font-size:14px}
+ .phone{position:relative;inset:auto;width:390px;height:min(800px,max(640px,calc(100vh - 72px)));border-radius:46px;box-shadow:0 0 0 9px #17201d,0 0 0 10px #51605a,0 36px 80px rgba(8,22,19,.5)}
+}
+@media(min-width:900px){.wrap{grid-template-columns:minmax(0,440px) 390px;justify-content:center;align-items:center;gap:clamp(48px,8vw,120px)}.wrap:has(.office){grid-template-columns:minmax(0,320px) minmax(0,680px);gap:40px}}
+@media(min-width:600px){.phone.office{width:100%;max-width:680px;border-radius:28px}}
+
+/* App */
+main{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+main::-webkit-scrollbar{display:none}
+.view{padding:28px 18px 32px;display:grid;gap:18px}
+.view>h2{font-size:30px}
+.hero{margin:-28px -18px 0;padding:24px 20px 26px;color:#fff;border-radius:0 0 30px 30px;background:linear-gradient(rgba(18,42,38,.55),rgba(18,42,38,.4)),#2E5551 var(--hero) 25% 40%/cover}
+.co{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:500}
+.co b{display:grid;place-items:center;width:36px;height:36px;border-radius:12px;background:#fff;color:#2F4A39;font-size:14px}
+.hero h2{margin-top:30px;font-size:17px}
+.big{font-size:46px;font-weight:300;letter-spacing:-.04em;line-height:1.15;font-variant-numeric:tabular-nums}
+.big small{font-size:20px;letter-spacing:0;margin-right:6px}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 22px;border-radius:99px;font-weight:500;background:var(--ink);color:var(--bg)}
+.hero .btn{margin-top:20px;width:100%;background:#fff;color:#1E2321}
+.btn:active{transform:scale(.98)}
+.card{background:var(--surface);border-radius:22px;padding:18px;border:1px solid var(--line)}
+.card h3{font-size:16px;font-weight:600}
+.sub{color:var(--ink3);font-size:14px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{font-size:13px;font-weight:500;padding:3px 10px;border-radius:99px;background:var(--soft);color:var(--accent);white-space:nowrap}
+.tag.w{background:var(--warnbg);color:var(--warn)}
+.meter{height:8px;border-radius:9px;background:var(--muted);overflow:hidden;margin:14px 0 8px}.meter i{display:block;height:100%;border-radius:9px;background:var(--sage)}
+.bars{display:grid;grid-template-columns:repeat(10,1fr);gap:7px;height:104px;margin-top:16px}
+.bars div{display:flex;flex-direction:column;gap:6px;text-align:center;font-size:13px;color:var(--ink3)}
+.bars span{flex:1;display:flex;align-items:end;border-radius:7px;background:var(--warnbg);overflow:hidden}.bars i{width:100%;background:var(--sage)}
+.list{padding:4px 18px}.list>*{width:100%;padding:13px 0;border-bottom:1px solid var(--line)}.list>:last-child{border:0}
+.item{display:flex;align-items:center;gap:12px;min-height:64px}.item>span:nth-child(2){flex:1}
+.item strong,.item small{display:block;font-weight:500}.item small{font-weight:400;font-size:14px;color:var(--ink3)}
+.ic{display:grid;place-items:center;width:40px;height:40px;border-radius:14px;background:var(--soft);color:var(--accent);flex:none}
+.link{color:var(--accent);font-weight:500;font-size:15px;min-height:44px;padding:0}
+dl>div{display:flex;justify-content:space-between;gap:16px;padding:11px 0;border-bottom:1px solid var(--line)}dl>div:last-child{border:0}
+dt{color:var(--ink3);font-size:15px}dd{text-align:right;font-weight:500;font-size:15px}
+.pic{display:block;width:100%;height:170px;object-fit:cover;border-radius:22px}
+.tabs{display:grid;grid-template-columns:repeat(5,1fr);padding:6px 8px max(10px,env(safe-area-inset-bottom,0px));background:var(--surface);border-top:1px solid var(--line)}
+.tabs a{display:grid;justify-items:center;gap:2px;padding:6px 0;font-size:13px;color:var(--ink3);text-decoration:none;border-radius:14px}
+.tabs a[aria-current]{color:var(--accent);font-weight:600}
+.copy{min-height:44px;padding:0 14px;border-radius:99px;background:var(--soft);color:var(--accent);font-size:14px;font-weight:500}
+
+form.f{display:grid;gap:14px}.f label{display:grid;gap:6px;font-size:14px;color:var(--ink2)}
+.f input,.f select,.f textarea{width:100%;min-height:48px;padding:11px 14px;border-radius:14px;border:1px solid var(--ink3);background:var(--surface);color:var(--ink);font-size:16px;line-height:1.4;font-family:inherit}
+.f textarea{min-height:92px;resize:vertical}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;list-style:none;margin:14px 0 0;padding:0;font-size:13px;color:var(--ink3)}
+.steps li{border-top:6px solid var(--muted);padding-top:6px}.steps .on{border-color:var(--sage);color:var(--ink)}
+.shot{display:block;width:100%;max-height:150px;object-fit:cover;border-radius:14px;margin-top:12px}
+.btn.wa{background:#0B6B3A;color:#fff}.bubble{justify-self:end;max-width:92%;padding:12px 14px;border-radius:16px 16px 4px 16px;background:light-dark(#DCF5DD,#1F4A35);white-space:pre-wrap;overflow-wrap:anywhere}
+.later{background:none;border:1px dashed currentColor;color:var(--ink3)}
+.wait{display:grid;gap:4px}.wait .tag{justify-self:start}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.acts .btn{min-height:44px;padding:0 18px;font-size:15px}.btn.alt{background:var(--muted);color:var(--ink)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:18px;align-items:start}.cols>section{display:grid;gap:12px}
+.stage h2{font-size:15px;font-weight:600;letter-spacing:0;margin-top:22px}.stage h2+nav{margin-top:8px!important}
+
+/* Sign-in */
+.signin{min-height:100%;padding:0;align-content:start;gap:0}
+.signin .hero{margin:0;padding:28px 24px 34px}.signin .hero h2{font-size:32px;font-weight:300;margin-top:64px}
+.signin form{padding:26px 24px;display:grid;gap:14px}
+.signin input{width:100%;height:54px;border-radius:16px;border:1px solid var(--ink3);background:var(--surface);color:var(--ink);font-size:22px;font-weight:500;font-family:inherit;letter-spacing:.3em;text-align:center}
+.err{color:light-dark(#A03D2E,#F0A898);font-size:14px}
+
+/* Sheet */
+.scrim{position:absolute;inset:0;background:rgba(12,22,19,.5);display:flex;align-items:end;animation:fade .2s}
+.sheet{width:100%;max-height:92%;overflow-y:auto;background:var(--bg);border-radius:28px 28px 0 0;padding:20px 18px 26px;display:grid;gap:14px;animation:up .38s var(--ease)}
+.sheet h2{font-size:23px}.x{display:grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;background:var(--muted)}
+.paper{color-scheme:light;background:#fff;color:#1E2321;border-radius:18px;padding:20px;border:1px solid var(--line)}
+.paper .big{font-size:36px;margin:12px 0 6px}
+.toast{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);padding:10px 18px;border-radius:99px;background:#26302C;color:#fff;font-size:14px;white-space:nowrap}
+.toast:empty{display:none}
+@keyframes up{from{transform:translateY(100%)}}@keyframes fade{from{opacity:0}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body>
+<div class="wrap">
+<header class="stage"><img src="../brand/fie-logo-white.svg" alt="FIE">
+<h1>Tenant portal</h1><p><strong>Coming soon</strong></p><p>Tenants check what they owe, find receipts and see their lease on their own phone, without calling the office. What they send reaches your staff.</p>
+<h2>First version</h2><nav aria-label="First version screens"><a href="#sign-in">Sign-in</a><a href="#home">Home</a><a href="#payments">Payments</a><a href="#lease">Lease</a><a href="#contact">Contact</a></nav>
+<h2>Later</h2><nav aria-label="Later screens"><a href="#repairs">Report a problem</a><a href="#paid">I've paid</a><a href="#office">Office's side</a></nav>
+<small>Planned feature, shown as a mockup. The company, people and figures are invented. <a href="/" style="color:#fff">Back to FIE</a></small></header>
+<div class="phone"><main id="main" tabindex="-1"></main><nav class="tabs" id="tabs" aria-label="Portal"></nav><div id="layer"></div><div class="toast" id="toast" role="status"></div></div>
+</div>
+<script src="preview.js" defer></script></body></html>

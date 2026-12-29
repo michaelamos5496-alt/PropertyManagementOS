@@ -173,6 +173,21 @@ const TILES = [
   ['team', 'light', 'Your team', 'The right access for everyone.', 'Owners, managers and staff each see only what their role allows. Every change is recorded.', teamArt, true],
 ];
 
+/* ---- Coming soon: the tenant portal ------------------------------------ */
+
+/** Pictures of the mockup (assets/tenant-portal/), one set per theme: [file, alt] */
+const PORTAL_SHOTS = [
+  ['payments', 'Payments screen: total paid, rent month by month and a list of receipts'],
+  ['home', 'Home screen: the balance to pay, the next rent date and the latest payments'],
+  ['contact', 'Contact screen: message the office on WhatsApp, phone, email and office hours'],
+];
+const PORTAL_POINTS = [
+  ['wallet', 'What they owe', 'Balance, next rent date and how to pay.'],
+  ['receipt', 'Every receipt', 'All their payments, with a receipt for each.'],
+  ['message', 'WhatsApp the office', 'A message with their name and unit already typed.'],
+];
+const portalSrc = (name) => `assets/images/home/portal-${name}${currentTheme() === 'dark' ? '-dark' : ''}.jpg`;
+
 /* ---- Page ------------------------------------------------------------- */
 
 const contactRows = () => [
@@ -256,6 +271,24 @@ export function showHome({ signedIn = false, who = '' } = {}) {
               </div>
               ${art()}
             </article>`)}
+        </section>
+
+        <section class="home-band home-portal" id="home-portal" aria-labelledby="portal-title">
+          <div class="home-wrap">
+            <header class="home-head">
+              <p class="home-portal__soon">Coming soon</p>
+              <h2 class="home-title" id="portal-title">A portal for your tenants.</h2>
+              <p class="home-sub">Tenants check their rent, receipts and lease on their own phone, without calling your office.</p>
+              <p class="home-portal__cta"><a class="pill pill--outline" href="assets/tenant-portal/preview.html">Explore the mockup</a></p>
+            </header>
+            <div class="home-portal__phones">
+              ${PORTAL_SHOTS.map(([name, alt]) => html`<div class="home-portal__phone"><img src="${portalSrc(name)}" alt="${alt}" width="780" height="1600" loading="lazy" decoding="async" data-portal-shot="${name}"></div>`)}
+            </div>
+            <ul class="home-portal__points">
+              ${PORTAL_POINTS.map(([ic, title, text]) => html`<li>${icon(ic, 22)}<h3>${title}</h3><p>${text}</p></li>`)}
+            </ul>
+            <p class="home-portal__note">Planned feature, not part of FIE yet. The screens are a mockup with a made-up company.</p>
+          </div>
         </section>
 
         <section class="home-band home-band--dark" id="home-features" aria-labelledby="features-title">
@@ -388,6 +421,7 @@ export function showHome({ signedIn = false, who = '' } = {}) {
     const themeWatch = new MutationObserver(() => {
       if (!page.isConnected) { themeWatch.disconnect(); return; }
       if (shot && !shot.src.endsWith(shotSrc())) shot.src = shotSrc();
+      page.querySelectorAll('[data-portal-shot]').forEach((img) => { img.src = portalSrc(img.dataset.portalShot); });
       const toggle = page.querySelector('[data-theme-toggle]');
       if (toggle) mount(toggle, themeIcon());
     });
@@ -503,6 +537,10 @@ function animatePage(page, { animate, scroll, stagger }, laptop3d = Promise.reso
 
   // Section headings, features, steps, FAQ.
   $$('.home-head').forEach((head) => once(head, () => rise($$(':scope > *', head), { y: 36, gap: 0.1 })));
+  const portal = page.querySelector('.home-portal__phones');
+  if (portal) once(portal, () => rise($$('.home-portal__phone', portal), { y: 80, gap: 0.12, blur: false }), 0.15);
+  const points = page.querySelector('.home-portal__points');
+  if (points) once(points, () => rise($$('li', points), { y: 24, gap: 0.08, blur: false }));
   const features = page.querySelector('.home-features');
   if (features) once(features, () => {
     rise($$('.home-feature', features), { y: 40, gap: 0.06, blur: false });

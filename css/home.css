@@ -227,6 +227,19 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-band--dark .home-sub { color: #A1A1A6; }
 #home-benefits { scroll-margin-top: 40px; }
 
+/* Coming soon: the tenant portal */
+.home .home-portal__soon { display: inline-block; margin-bottom: 18px; padding: 6px 16px; border-radius: 999px; background: color-mix(in srgb, #CF9927 18%, transparent); color: color-mix(in srgb, #CF9927 60%, var(--ink)); font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.home .home-portal__cta { margin-top: 28px; }
+.home-portal__phones { display: grid; grid-template-columns: repeat(3, minmax(0, 270px)); justify-content: center; align-items: center; gap: 36px; }
+.home-portal__phone { padding: 9px; border-radius: 44px; background: #1D1D1F; box-shadow: inset 0 0 0 2px #3A3A3C, 0 40px 70px -36px rgba(0, 0, 0, 0.5); }
+.home-portal__phone:not(:nth-child(2)) { margin: 0 14px; }
+.home-portal__phone img { display: block; width: 100%; height: auto; border-radius: 35px; }
+.home-portal__points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 36px; margin: 64px 0 0; padding: 0; list-style: none; text-align: center; }
+.home-portal__points svg { display: block; margin: 0 auto; color: var(--link); }
+.home-portal__points h3 { margin: 8px 0 4px; font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
+.home-portal__points p { color: var(--muted); font-size: 16px; }
+.home .home-portal__note { margin-top: 44px; color: var(--muted); font-size: 14px; text-align: center; }
+
 /* Features on black */
 .home-features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 56px 44px; }
 .home-feature h3 { margin: 18px 0 8px; font-size: 21px; font-weight: 600; letter-spacing: -0.02em; }
@@ -306,7 +319,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
    (it failed to load, or reduced motion is on) everything simply shows. */
 .home--motion :is(.home-hero__eyebrow, .home-line, .home-hero__lede, .home-hero__cta, .home-hero__demo, .home-device,
   .tile, .tile-room, .tile-floor__n, .tile-receipt, .tile-phone, .tile-bedroom, .tile-age, .tile-bed, .tile-role,
-  .home-head > *, .home-feature, .home-step, .home-faq__item, .home-plan__name, .home-plan__price, .home-plan__alt,
+  .home-head > *, .home-portal__phone, .home-portal__points li, .home-feature, .home-step, .home-faq__item, .home-plan__name, .home-plan__price, .home-plan__alt,
   .home-plan__for, .home-plan__list li, .home-plan__monthly h3, .home-monthly__card, .home-monthly__note, .home-plan__cta, .home-setup__card, .home-final__title, .home-final__sub, .home-final__cta) { opacity: 0; }
 .home--motion .tile-age__bar i { transform: scaleX(0); }
 .home--motion .tile-phone__ring .is-value { stroke-dasharray: 0 100; }
@@ -346,6 +359,11 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
   .home-head { margin-bottom: 48px; }
   .home-features, .home-steps, .home-plan__list, .home-setup, .home-monthly { grid-template-columns: minmax(0, 1fr); }
   .home-features { gap: 40px; }
+  /* Phones: one screen at a time, swiped sideways, starting on Home. */
+  .home-portal__phones { display: flex; justify-content: flex-start; gap: 16px; margin: 0 -22px; padding: 0 22px 28px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .home-portal__phone, .home-portal__phone:not(:nth-child(2)) { flex: none; width: min(250px, 72vw); margin: 0; scroll-snap-align: center; }
+  .home-portal__phone:nth-child(2) { order: -1; }
+  .home-portal__points { grid-template-columns: minmax(0, 1fr); margin-top: 32px; }
   .home-final { padding: 110px 0; }
   .home-device__lid { border-radius: 14px 14px 4px 4px; }
   .home-device__screen { border-radius: 6px; }
