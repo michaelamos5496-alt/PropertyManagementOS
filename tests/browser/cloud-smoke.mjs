@@ -554,6 +554,19 @@ await step('tenant portal access', async () => {
   state.portal = undefined;
   check('a company without its own logo shows the FIE logo', await ev(`(()=>{const i=document.querySelector('.company-mark img');return Boolean(i)&&/fie-192\\.png$/.test(i.src)&&i.complete&&i.naturalWidth===192})()`));
   check('the home-screen and desktop icon is the FIE logo', await ev(`(async()=>{const m=await(await fetch(document.querySelector('link[rel=manifest]').href)).json();const all=[...m.icons.map((i)=>i.src),document.querySelector('link[rel=apple-touch-icon]').href];return m.short_name==='FIE'&&m.start_url==='/#/'&&(await Promise.all(all.map(async(u)=>/image\\/png/.test((await fetch(u)).headers.get('content-type'))))).every(Boolean)})()`));
+  // A change made a moment before pressing refresh is saved first.
+  await ev(`(async()=>{const r=await import('/js/services/repository.js');const t=(await import('/js/services/demoDatabase.js')).db.tenants.find((x)=>!x.archivedAt);window.__t=t.id;await r.updateTenant(t.id,{...t,notes:'saved before refresh'});})()`);
+  await ev(`window.__before = 1, location.hash = '#/tenants'`);
+  await until(`/Tenants/.test(document.querySelector('.view h1, .hero-title, h1')?.textContent || '')`, 'tenants page');
+  await ev(`document.querySelector('.topbar [data-action=refresh]').click()`);
+  await until(`!window.__before && document.querySelector('.topbar [data-action=refresh]')`, 'page after refresh', 15000);
+  check('a change made just before refreshing is saved', JSON.stringify(docOf(KWAHU).tenants).includes('saved before refresh'));
+  await viewport(390, 844, true);
+  await new Promise((r) => setTimeout(r, 2500));
+  check('the refresh button fits on a phone', await ev(`(()=>{const b=[...document.querySelectorAll('.topbar button')].filter((x)=>x.offsetWidth).map((x)=>x.getBoundingClientRect());return b.every((r)=>r.left>=0&&r.right<=innerWidth)&&document.documentElement.scrollWidth<=innerWidth})()`));
+  await shot('03f-refresh-phone');
+  await viewport(1440, 960);
+  check('the refresh button reloads the app on the same page, still signed in', await ev(`location.hash === '#/tenants' && !document.querySelector('.home, .signin')`));
   // Messages with tenants.
   check('Messages stays hidden until the server has it', await ev(`!document.querySelector('[data-nav="messages"]')`));
   const someone = docOf(KWAHU).tenants[0];

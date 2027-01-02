@@ -249,10 +249,28 @@ const officeDetails = () => {
     <button class="link" type="button" data-signout>Sign out</button>`;
 };
 
+/* Added to a home screen, the portal has no browser refresh button. */
+const refreshButton = () => html`<button class="refresh" type="button" data-refresh aria-label="Refresh" title="Refresh">${icon('refresh', 20)}</button>`;
+const head = (title) => html`<header class="row"><h1>${title}</h1>${refreshButton()}</header>`;
+/** Reload, unless something is being typed (then only the lists are updated) or there is no connection. */
+async function refreshNow(button) {
+  button.disabled = true;
+  const typing = [...main.querySelectorAll('textarea, input:not([type=hidden]):not([type=checkbox])')].some((f) => f.value.trim());
+  if (navigator.onLine && !typing) return location.reload();
+  if (navigator.onLine) await refresh();
+  button.disabled = false;
+  main.querySelector('.refreshed')?.remove();
+  const note = document.createElement('p');
+  note.className = 'refreshed sub';
+  note.setAttribute('role', 'status');
+  note.textContent = navigator.onLine ? 'Up to date.' : 'You seem to be offline. Check your internet connection and try again.';
+  button.closest('.row').after(note);
+}
+
 const VIEWS = {
   home: () => html`
     <div class="view">
-      <section class="hero">${brand(data.company.name, data.company.logo)}
+      <section class="hero"><div class="row">${brand(data.company.name, data.company.logo)}${refreshButton()}</div>
         <h1>${sum.owedMinor ? `Hello ${firstName()}, you owe` : `Hello ${firstName()}, you are up to date`}</h1>
         <p class="big"><small>${symbol()}</small>${amount(sum.owedMinor)}</p>
         <p>${sum.overdueMinor ? `${money(sum.overdueMinor)} of this is overdue.` : sum.owedMinor ? 'Due today.' : sum.next ? `Nothing to pay until ${date(sum.next.dueDate)}.` : 'Nothing to pay.'}</p>
@@ -266,7 +284,7 @@ const VIEWS = {
         <div class="card list">${data.payments.length ? data.payments.slice(0, 3).map(payment) : html`<p class="sub">No payments recorded yet.</p>`}</div></section>
     </div>`,
   payments: () => html`
-    <div class="view"><h1>Payments</h1>
+    <div class="view">${head('Payments')}
       <section class="card"><p class="sub">Total paid</p><p class="big">${money(sum.paidMinor)}</p><p class="sub">${sum.owedMinor ? `${money(sum.owedMinor)} still to pay` : 'Everything due so far is paid'}</p></section>
       <section><h2>Receipts</h2><div class="card list">${data.payments.length ? data.payments.map(payment) : html`<p class="sub">Your receipts show here once the office records a payment.</p>`}</div></section>
       <section><h2>Rent and charges</h2><div class="card list">${sum.charges.length ? [...sum.charges].reverse().map(chargeRow) : html`<p class="sub">No charges yet.</p>`}</div></section>
@@ -276,7 +294,7 @@ const VIEWS = {
     const thanks = sent;
     sent = false;
     return html`
-      <div class="view"><h1>Repairs</h1>
+      <div class="view">${head('Repairs')}
         ${thanks ? html`<section class="card" role="status"><h2>Report sent</h2><p class="sub">The office can see it now. Check back here to follow it.</p></section>` : ''}
         <div data-reports aria-live="polite">${reportList()}</div>
         ${sum.current.length ? html`
@@ -300,7 +318,7 @@ const VIEWS = {
     const today = ymd();
     const list = data.leases;
     return html`
-      <div class="view"><h1>Your lease</h1>
+      <div class="view">${head('Your lease')}
         ${list.length ? list.map((l) => {
           const last = l.terminatedOn || l.endDate;
           const left = daysBetweenDays(today, last);
@@ -317,12 +335,12 @@ const VIEWS = {
   },
   contact: () => {
     if (!canMessage()) {
-      return html`<div class="view"><h1>Contact the office</h1>
+      return html`<div class="view">${head('Contact the office')}
         <p>If a payment is missing or a figure looks wrong, send the office your receipt or transfer reference.</p>${officeDetails()}</div>`;
     }
     const topic = data.messages.findLast((m) => !m.fromTenant)?.topic || (sum.owedMinor ? 'rent' : 'general');
     return html`
-      <div class="view"><h1>Messages</h1>
+      <div class="view">${head('Messages')}
         <div data-updates>${updateList()}</div>
         <section class="card"><h2>${data.company.name}</h2>
           <div class="bubbles" data-bubbles tabindex="0" aria-label="Messages" aria-live="polite">${bubbles()}</div>
@@ -376,6 +394,7 @@ document.addEventListener('click', async (event) => {
   else if (b?.dataset.receipt) receipt(data.payments.find((p) => p.id === b.dataset.receipt));
   else if (b?.hasAttribute('data-print')) window.print();
   else if (b?.hasAttribute('data-retry')) start();
+  else if (b?.hasAttribute('data-refresh')) refreshNow(b);
   else if (b?.hasAttribute('data-signout')) {
     try { await api('signout'); } catch (e) { b.textContent = e.message; return; }
     data = null;

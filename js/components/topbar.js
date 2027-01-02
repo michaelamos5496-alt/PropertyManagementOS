@@ -39,6 +39,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
       <div class="topbar__history" role="group" aria-label="Page history">
         <button class="icon-btn topbar__nav-btn" type="button" data-action="back" aria-label="Back" title="Back" ${canGoBack() ? '' : 'disabled'}>${icon('chevronLeft', 18)}</button>
         <button class="icon-btn topbar__nav-btn" type="button" data-action="forward" aria-label="Forward" title="Forward" ${canGoForward() ? '' : 'disabled'}>${icon('chevronRight', 18)}</button>
+        <button class="icon-btn topbar__nav-btn" type="button" data-action="refresh" aria-label="Refresh" title="Refresh">${icon('refresh', 16)}</button>
       </div>
 
       <div class="topbar__context">
@@ -229,6 +230,27 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
     });
   }
 
+  /**
+   * An installed app has no browser refresh button. Changes on their way are
+   * saved first; without a connection the page stays (reloading would leave
+   * an empty window).
+   */
+  async function refresh(button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    button.classList.add('is-busy');
+    if (navigator.onLine) await getCloud?.()?.flush?.();
+    const unsaved = getCloud?.()?.syncStatus?.();
+    if (!navigator.onLine || (unsaved?.dirty && unsaved.status !== 'conflict')) {
+      button.disabled = false;
+      button.classList.remove('is-busy');
+      toast({ title: 'Not refreshed', text: navigator.onLine ? 'Your last change isn’t saved yet. FIE keeps trying; refresh again in a moment.' : 'You’re offline. Check your internet connection and try again.', tone: 'warning' });
+      return;
+    }
+    if (location.hash.length < 2) history.replaceState(history.state, '', `${location.pathname}${location.search}#/`); // stay in the app, not the website
+    location.reload();
+  }
+
   /* ---- Events ---- */
 
   el.addEventListener('click', (event) => {
@@ -237,6 +259,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
     if (pageAction) onPageAction(pageAction, event.target.closest('[data-page-action]'));
     if (action === 'back') goBack();
     if (action === 'forward') goForward();
+    if (action === 'refresh') refresh(event.target.closest('[data-action]'));
     if (action === 'search') onSearch();
     if (action === 'theme') {
       const next = toggleTheme();

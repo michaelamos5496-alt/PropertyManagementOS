@@ -258,8 +258,11 @@
 /* Back / forward, like a browser's: two small round buttons before the breadcrumbs. */
 .topbar__history { display: flex; align-items: center; gap: 2px; flex: none; margin-right: var(--space-2); }
 .topbar__nav-btn { width: 32px; height: 32px; color: inherit; }
+.topbar__nav-btn.is-busy svg { animation: topbar-refresh .8s linear infinite; }
+@keyframes topbar-refresh { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .topbar__nav-btn.is-busy svg { animation: none; } }
 .topbar__nav-btn:disabled { opacity: .35; cursor: default; pointer-events: none; }
-@media (max-width: 640px) { .topbar__history { margin-right: 0; } .topbar__nav-btn { width: 30px; height: 30px; } }
+@media (max-width: 640px) { .topbar__history { margin-right: 0; } .topbar__nav-btn { width: 30px; height: 30px; } /* Refresh takes Forward's place, so the page name still fits. */ .topbar__nav-btn[data-action="forward"] { display: none; } }
 
 .topbar__context {
   display: flex;

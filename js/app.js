@@ -236,6 +236,8 @@ const topbar = createTopbar($('#topbar'), {
   onSignOut: () => (isCloud ? cloudSignOut() : signOut()),
   onFeedback: () => openFeedback({ path: current?.path || '/' }),
   getCloud: () => (isCloud ? {
+    flush: cloud.flush,
+    syncStatus: cloud.syncStatus,
     isAdmin: Boolean(cloud.context()?.isAdmin),
     hasDemo: (cloud.context()?.companies || []).some((c) => c.isDemo),
     hasOwnCompany: (cloud.context()?.companies || []).some((c) => !c.isDemo),

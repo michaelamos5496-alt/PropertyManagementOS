@@ -17,10 +17,12 @@ main:focus { outline: none; }
 main { flex: 1; overflow-y: auto; }
 .loading { padding: 40vh 24px 0; color: var(--ink3); text-align: center; }
 .view { display: grid; gap: 18px; padding: 28px 18px 32px; }
-.view > h1 { font-size: 30px; font-weight: 400; letter-spacing: -.02em; line-height: 1.15; }
+.view > h1, .view > .row h1 { font-size: 30px; font-weight: 400; letter-spacing: -.02em; line-height: 1.15; }
 .view h2, .sheet h2 { font-size: 17px; font-weight: 600; line-height: 1.35; }
 .view section > h2 { margin-bottom: 10px; }
 .hero { margin: -28px -18px 0; padding: max(24px, env(safe-area-inset-top)) 20px 26px; border-radius: 0 0 30px 30px; color: #fff; background: linear-gradient(rgba(18,42,38,.6), rgba(18,42,38,.5)), #2E5551 url("../assets/images/hero-flow.svg") 25% 40% / cover; }
+.refresh { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); color: inherit; }
+.hero .refresh { border-color: rgba(255,255,255,.3); background: rgba(255,255,255,.14); } .refresh:disabled { opacity: .5; } .hero .refreshed { margin-top: 10px; color: #fff; }
 .hero h1 { margin-top: 30px; font-size: 18px; font-weight: 500; }
 .co { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 500; }
 .co b, .co img { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 12px; background: #fff; color: #2F4A39; object-fit: contain; }
