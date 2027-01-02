@@ -196,7 +196,7 @@ function mock(method, url, headers, raw) {
   if (path === '/api/access') return accessApi(body, me);
   if (path === '/api/portal') {
     if (state.portal === undefined) return { status: 502, body: { error: 'server_error' } }; // migration 0018 not run yet
-    if (body.action === 'invite') { state.portal = 'invited'; return { status: 200, body: { ref: '50000000-0000-4000-8000-000000000001', code: 'WXYZ-2345', expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString() } }; }
+    if (body.action === 'invite') { state.portal = 'invited'; state.portalFor = body.tenantId; state.portalInvites = (state.portalInvites || 0) + 1; return { status: 200, body: { ref: '50000000-0000-4000-8000-000000000001', code: 'WXYZ-2345', expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString() } }; }
     if (body.action === 'off') { state.portal = 'off'; return { status: 200, body: { ok: true } }; }
     return { status: 200, body: { state: state.portal, lastSeen: null } };
   }
@@ -508,6 +508,38 @@ await step('tenant portal access', async () => {
   await shot('03b-portal-link');
   await ev(`document.querySelector('[data-modal-close], .modal__close, [aria-label="Close"]').click(); true`); await sleep(500);
   check('the card then offers a new link or turning it off', await ev(`!!document.querySelector('[data-portal-off]')`) && /haven’t chosen their PIN/.test(await text('[data-portal-card]')));
+  // Adding a tenant through the form makes their link without being asked.
+  await ev(`(async()=>{const f=await import('/js/components/tenancyForms.js'); const org=(await import('/js/services/demoDatabase.js')).db.organisations[0].id;
+    f.openTenantForm({ orgId: org, onSaved: (t) => { location.hash = '#/tenants/' + t.id; } }); return true})()`);
+  await until(`document.querySelector('#tenant-form')`, 'tenant form');
+  for (const [k, v] of Object.entries({ name: 'Yaa Asante', phone: '0244999888', email: 'yaa@example.com', postalAddress: '1 Ring Road, Accra', idNumber: 'GHA-123456780-1' })) await type(`#tenant-form [name=${k}]`, v);
+  await click('[form=tenant-form][type=submit]');
+  await until(`document.querySelector('[data-portal-link]')`, 'link after adding a tenant');
+  const sends = await ev(`({ title: document.querySelector('.modal:has([data-portal-link]) .modal__title').textContent, wa: decodeURIComponent(document.querySelector('[data-portal-wa]')?.href || ''), mail: decodeURIComponent(document.querySelector('[data-portal-email]')?.href || ''), hash: location.hash })`);
+  check('adding a tenant sets up their portal and offers WhatsApp and email', /Yaa Asante’s portal is ready/.test(sends.title) && /wa\.me\/233244999888/.test(sends.wa) && /Kwahu Lettings/.test(sends.wa) && /\/portal#5/.test(sends.wa) && /^mailto:yaa@example\.com\?subject=/.test(sends.mail) && /\/portal#5/.test(sends.mail), JSON.stringify(sends));
+  check('the tenant was on the server before the link was made', JSON.stringify(docOf(KWAHU)).includes('Yaa Asante') && state.portalFor && JSON.stringify(docOf(KWAHU)).includes(state.portalFor));
+  await sleep(300); await shot('03c-tenant-added');
+  await ev(`document.querySelector('.modal [data-modal-close]').click(); true`); await sleep(500);
+  check('their profile shows the portal as set up', /haven’t chosen their PIN/.test(await text('[data-portal-card]')));
+  // A real import: two new tenants from a spreadsheet, then their links.
+  await ev(`(async()=>{window.__opened=[]; window.open=()=>({ location: { set href(v) { window.__opened.push(v); } }, close() {} });
+    const i=await import('/js/components/importDialog.js'); const d=(await import('/js/services/demoDatabase.js')).db; const property=d.properties[0];
+    i.openImportDialog({ property, orgId: d.organisations[0].id, onDone() {} });
+    const head='Unit or room,Category,Rent per,Tenant name,Tenant phone,Tenant email,Tenant address,ID number,Lease start,Lease end,Lease rent';
+    const csv=[head,'P-1,Apartment,Monthly,Kwesi Boadu,0244555111,kwesi@example.com,Osu,GHA-123456781-1,01/12/2026,30/11/2027,1200','P-2,Apartment,Monthly,Adwoa Nti,0244555222,adwoa@example.com,Osu,GHA-123456782-1,01/12/2026,30/11/2027,1300'].join('\\n');
+    const dt=new DataTransfer(); dt.items.add(new File([csv],'units.csv',{type:'text/csv'})); const input=document.querySelector('[data-file]'); input.files=dt.files; input.dispatchEvent(new Event('change',{bubbles:true})); return true})()`);
+  await until(`document.querySelector('[data-run]:not([disabled])')`, 'import preview');
+  await click('[data-run]');
+  await until(`document.querySelector('[data-portal-links]')`, 'import finished, with portal links offered');
+  await click('[data-portal-links]');
+  await until(`document.querySelectorAll('.modal [data-tenant]').length === 2`, 'the two imported tenants');
+  const invitesBefore = state.portalInvites;
+  await click('[data-send=wa]'); await until(`window.__opened.length === 1`, 'WhatsApp from the list');
+  await click('[data-send=wa]'); await until(`window.__opened.length === 2`, 'WhatsApp again');
+  check('after an import, each tenant’s link is made once and opens in WhatsApp', state.portalInvites === invitesBefore + 1 && await ev(`window.__opened.every((u) => u.startsWith('https://wa.me/233'))`) && /Opened in WhatsApp/.test(await text('.modal:has([data-send])')));
+  await shot('03d-portal-list');
+  await ev(`document.querySelector('.modal:has([data-send]) [data-modal-close]').click(); true`); await sleep(400);
+  await ev(`document.querySelector('.modal [data-modal-close]')?.click(); true`); await sleep(400);
   state.portal = undefined;
   await ev(`location.hash = '#/'; true`); await sleep(400);
 });

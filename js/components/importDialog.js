@@ -16,6 +16,7 @@ import { downloadCSV } from '../utils/csv.js';
 import { openModal } from './modal.js';
 import { icon } from './icons.js';
 import { toast } from './toast.js';
+import { openPortalLinkList } from './portalLinks.js';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
@@ -297,6 +298,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
     const madeRooms = new Map(); // room → { bed letter → bed id } created in this import
     const madeBuildings = new Map(); // building name → id created in this import
     const madeFloors = new Map(); // `${buildingId}|${level}` → floor id created in this import
+    const added = []; // new tenants, to send their portal links
     const done = { buildings: 0, floors: 0, units: 0, tenants: 0, leases: 0, rows: 0, variants: 0 };
     // Variants first: the kinds of the new units (existing ones are reused).
     const variantIds = new Map((plan.variants || []).filter((v) => v.id).map((v) => [v.key, v.id]));
@@ -358,6 +360,7 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
           tenantId = t.id;
           made.set(r.tenant.phone, t.id);
           done.tenants += 1;
+          added.push(t);
         }
         if (r.lease) {
           const lease = await repo.createLease(orgId, { tenantId, unitId, ...r.lease.input });
@@ -388,8 +391,10 @@ export function openImportDialog({ property, orgId, onDone, newProperty = false 
         ${toFix.length ? html`<p class="meta">${pluralize(toFix.length, 'row')} still ${toFix.length === 1 ? 'needs' : 'need'} fixing. Download them, correct them and import that file.</p>` : ''}
       </div>`);
     mount(foot, html`
+      ${added.length && repo.portalAvailable() ? html`<button class="btn btn--secondary" type="button" data-portal-links>${icon('message', 15)} Send portal links</button>` : ''}
       ${toFix.length ? html`<button class="btn btn--secondary" type="button" data-fix-done>${icon('download', 15)} Rows to fix</button>` : ''}
       ${newProperty ? html`<a class="btn btn--primary" href="#/properties/${property.id}" data-modal-close>Open ${property.name}</a>` : html`<button class="btn btn--primary" type="button" data-modal-close>Done</button>`}`);
+    dialog.element.querySelector('[data-portal-links]')?.addEventListener('click', () => openPortalLinkList(added));
     dialog.element.querySelector('[data-fix-done]')?.addEventListener('click', () => downloadFixList(toFix));
     if (newProperty) toast({ title: `${property.name} created`, text: done.rows ? `${pluralize(done.rows, 'row')} imported` : 'Add its units from the property page.', tone: 'success' });
     else if (done.rows) toast({ title: `Imported ${pluralize(done.rows, 'row')}`, text: property.name, tone: 'success' });

@@ -20,6 +20,8 @@ import { stayNights } from '../services/rentSchedule.js';
 import { genderFromName } from '../data/firstNames.js';
 import { depositFromPercent, leaseMonths } from '../data/catalog.js';
 
+import { welcomeTenant } from './portalLinks.js';
+
 const { RENT_FREQUENCIES, TENANT_ID_TYPES, TERMINATION_REASONS, UNIT_TYPES, HOSTEL_GENDERS } = repo.catalog;
 
 const phoneRule = (label, { optional = true } = {}) => (v) => {
@@ -143,7 +145,8 @@ export function openTenantForm({ orgId, tenant = null, onSaved }) {
     if (!validate()) return;
     const data = readForm(form);
     save(form, submit, () => (editing ? repo.updateTenant(tenant.id, data) : repo.createTenant(orgId, data)), {
-      dialog, onSaved,
+      dialog,
+      onSaved: (saved) => { onSaved?.(saved); if (!editing) welcomeTenant(saved); },
       success: (saved) => ({ title: editing ? `${saved.name} updated` : `${saved.name} added`, text: editing ? 'Tenant profile saved.' : 'Next: sign a lease for them from their profile.' }),
     });
   });

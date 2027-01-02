@@ -197,7 +197,7 @@ export default async function tenantDetailPage(ctx) {
         openWhatsApp(t.phone, `Hello ${greetingName(t.name, t.type === 'company')}, this is ${company}. Your rent balance is ${money(T.outstanding)}${overdue}. Please pay as soon as you can, and send us the payment reference. Thank you.`);
       }));
       const portalCard = root.querySelector('[data-portal-card]');
-      if (portalCard) cleanup.add(mountTenantPortalCard(portalCard, { tenant: t, landlord }));
+      if (portalCard) cleanup.add(mountTenantPortalCard(portalCard, { tenant: t }));
       bindLeaseActions(root, cleanup, (id) => t.leases.find((l) => l.id === id));
       return cleanup.run;
     },
