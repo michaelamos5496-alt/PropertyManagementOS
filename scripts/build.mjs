@@ -19,7 +19,7 @@
  *     Security for anyone who opened the site);
  *   - pilot or production would run on demonstration data.
  *
- * Only the app is published: index.html, css/, js/, assets/. The database
+ * Only the app is published: index.html, portal.html (the tenant portal), css/, js/, assets/. The database
  * files, docs, tests and scripts are not.
  */
 import { cp, mkdir, rm, writeFile, readFile, readdir } from 'node:fs/promises';
@@ -75,7 +75,7 @@ async function build() {
   const script = envScript(vars); // throws → build fails → nothing deployed
   await rm(OUT, { recursive: true, force: true });
   await mkdir(OUT, { recursive: true });
-  for (const item of ['index.html', 'css', 'js', 'assets']) await cp(join(ROOT, item), join(OUT, item), { recursive: true });
+  for (const item of ['index.html', 'portal.html', 'css', 'js', 'assets']) await cp(join(ROOT, item), join(OUT, item), { recursive: true });
   await writeFile(join(OUT, 'env.js'), script);
   await assertNoSecrets(vars);
   const env = JSON.parse(script.slice(script.indexOf('{'), script.lastIndexOf('}') + 1));

@@ -559,6 +559,14 @@ export const newSetupCode = (userId) => wrap(async () => {
   return r;
 });
 
+/** A tenant's portal access: 'status' | 'invite' (a new one-time link) | 'off'. */
+export const tenantPortal = (action, tenantId) => wrap(async () => {
+  if (action === 'invite') await flush(); // a tenant added a moment ago must be on the server first
+  const r = await sb.callServer('/api/portal', { action, companyId: state.company.id, tenantId });
+  if (!r) { const e = new Error(ERRORS.not_configured); e.code = 'not_configured'; throw e; }
+  return r.code ? { ...r, link: `${location.origin}/portal#${r.ref}.${r.code}` } : r;
+});
+
 export const setMemberAccess = (userId, { role = null, status = null, authority = null } = {}) => wrap(() => sb.rpc('set_member', {
   p_company: state.company.id, p_user: userId, p_role: role, p_status: status, p_authority: authority,
 }));

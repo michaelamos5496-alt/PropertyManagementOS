@@ -194,6 +194,12 @@ function mock(method, url, headers, raw) {
   const me = userOf(headers.Authorization || headers.authorization);
   const path = u.pathname;
   if (path === '/api/access') return accessApi(body, me);
+  if (path === '/api/portal') {
+    if (state.portal === undefined) return { status: 502, body: { error: 'server_error' } }; // migration 0018 not run yet
+    if (body.action === 'invite') { state.portal = 'invited'; return { status: 200, body: { ref: '50000000-0000-4000-8000-000000000001', code: 'WXYZ-2345', expiresAt: new Date(Date.now() + 7 * 86400_000).toISOString() } }; }
+    if (body.action === 'off') { state.portal = 'off'; return { status: 200, body: { ok: true } }; }
+    return { status: 200, body: { state: state.portal, lastSeen: null } };
+  }
   if (path === '/auth/v1/token') {
     const grant = u.searchParams.get('grant_type');
     const user = grant === 'password'
@@ -483,6 +489,27 @@ await step('saving and persistence', async () => {
   const afterReload = await ev(`(async()=>{const d=(await import('/js/services/demoDatabase.js')).db; return {names:d.properties.map(p=>p.name), org:d.organisations[0]?.id, h1:document.querySelector('#view h1')?.innerText, hash:location.hash}})()`);
   check('after a refresh the session and the property are still there', afterReload?.names?.includes('Osu Court'), JSON.stringify(afterReload));
   check('nothing about the company is kept in this browser’s storage', await ev(`!Object.keys(localStorage).some(k=>/demo-db|estateos\\.db/.test(k)) && !JSON.stringify(localStorage).includes('Osu Court')`));
+});
+
+await step('tenant portal access', async () => {
+  const id = await ev(`(async()=>{const r=await import('/js/services/repository.js'); const org=(await import('/js/services/demoDatabase.js')).db.organisations[0].id;
+    const x = await r.createTenant(org, { type:'individual', name:'Efua Sarpong', phone:'0244123456', email:'efua@example.com', gender:'female', idType:'ghana_card', idNumber:'GHA-123456789-1', postalAddress:'12 Oxford Street, Osu', occupation:'Teacher', nationality:'Ghanaian', emergencyName:'Kojo Sarpong', emergencyPhone:'0244123457', emergencyRelation:'Brother' }).catch(e=>({error:e.message})); return x.error || x.id})()`);
+  await ev(`location.hash = '#/tenants/${id}'; true`);
+  await until(`document.querySelector('[data-portal-card]')`, 'tenant page');
+  await sleep(500);
+  check('without the portal on the server, the card stays hidden', await ev(`document.querySelector('[data-portal-card]').hidden`), String(id));
+  state.portal = 'off';
+  await ev(`location.hash = '#/tenants'; true`); await sleep(400); await ev(`location.hash = '#/tenants/${id}'; true`);
+  await until(`document.querySelector('[data-portal-invite]')`, 'portal card');
+  await click('[data-portal-invite]');
+  await until(`document.querySelector('[data-portal-link]')`, 'portal link');
+  const link = await ev(`document.querySelector('[data-portal-link]').value`);
+  check('staff get a private portal link, ready for WhatsApp', /\/portal#50000000-0000-4000-8000-000000000001\.WXYZ-2345$/.test(link) && await ev(`[...document.querySelectorAll('a')].some((a) => a.href.startsWith('https://wa.me/233244123456?text=') && decodeURIComponent(a.href).includes('/portal#'))`), link);
+  await shot('03b-portal-link');
+  await ev(`document.querySelector('[data-modal-close], .modal__close, [aria-label="Close"]').click(); true`); await sleep(500);
+  check('the card then offers a new link or turning it off', await ev(`!!document.querySelector('[data-portal-off]')`) && /haven’t chosen their PIN/.test(await text('[data-portal-card]')));
+  state.portal = undefined;
+  await ev(`location.hash = '#/'; true`); await sleep(400);
 });
 
 await step('feedback', async () => {

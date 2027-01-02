@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { envScript, loadLocalEnv } from './build.mjs';
 import inviteHandler from '../api/invite.js';
 import accessHandler from '../api/access.js';
+import portalHandler from '../api/portal.js';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PORT = Number(process.env.PORT) || 4310;
@@ -42,6 +43,7 @@ const server = createServer(async (req, res) => {
     // The developer's FIE Console: /admin is the app's page too.
     if (pathname === '/admin/') { res.writeHead(308, { Location: `/admin${url.search}` }).end(); return; }
     if (pathname === '/admin') pathname = '/index.html';
+    if (pathname === '/portal') pathname = '/portal.html'; // the tenant portal (cleanUrls on Vercel)
     if (pathname.endsWith('/')) pathname += 'index.html';
 
     // /env.js: built from .env.local (if present), as Vercel builds it from
@@ -60,9 +62,9 @@ const server = createServer(async (req, res) => {
 
     // The server-side invite function (as Vercel runs api/invite.js). It
     // reads SUPABASE_SERVICE_ROLE_KEY from .env.local, never sent to a page.
-    if (pathname === '/api/invite' || pathname === '/api/access') {
+    if (pathname === '/api/invite' || pathname === '/api/access' || pathname === '/api/portal') {
       Object.assign(process.env, { ...(await loadLocalEnv()), ...process.env });
-      await (pathname === '/api/invite' ? inviteHandler : accessHandler)(req, res);
+      await ({ '/api/invite': inviteHandler, '/api/access': accessHandler, '/api/portal': portalHandler })[pathname](req, res);
       return;
     }
 

@@ -271,6 +271,13 @@ const cloudCreateMember = async (orgId, input = {}) => {
     if (rec) commit({ type: 'team:invited', id: m.id });
   });
 };
+/**
+ * The tenant portal (real companies only): whether a tenant can open it, a
+ * new one-time link, or turning it off. The server checks the role again.
+ */
+export const portalAvailable = () => isCloud && !cloud.currentCompany()?.isDemo && (can('tenants', 'manage') || can('leases', 'manage'));
+export const tenantPortal = (action, tenantId) => cloud.tenantPortal(action, tenantId);
+
 let lastInvite = null;
 let lastSetup = null;
 /** What happened to the last invitation: { status: 'added'|'invited', emailed, reason }. */

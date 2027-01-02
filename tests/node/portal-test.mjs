@@ -1,0 +1,69 @@
+// api/portal.js with a fake Supabase (no network), and the tenant's figures
+// against the office ledger. The SQL itself (0018) needs a real Postgres.
+const P = process.argv[2];
+const { createPortal, hashPin, pinMatches } = await import(P + '/api/portal.js');
+const { summarise } = await import(P + '/js/portal/summary.js');
+const { db } = await import(P + '/js/services/demoDatabase.js');
+await import(P + '/js/services/repository.js');
+const { balancesOf } = await import(P + '/js/services/ledger.js');
+const { ymd } = await import(P + '/js/utils/dates.js');
+const t = (name, cond, extra = '') => console.log(cond ? 'ok  ' : 'FAIL', name, cond ? '' : extra);
+
+const REF = '22222222-2222-4222-8222-222222222222';
+const CO = '11111111-1111-4111-8111-111111111111';
+const SERVICE = 'service-key-never-sent-to-browsers';
+let calls = [];
+let rpc = {};
+const reply = (status, data) => ({ ok: status < 400, status, text: async () => JSON.stringify(data ?? null) });
+const fakeFetch = async (url, init) => {
+  const path = new URL(url).pathname;
+  if (path === '/auth/v1/user') return init.headers.Authorization === 'Bearer good' ? reply(200, { id: REF }) : reply(401, {});
+  const fn = path.split('/').pop();
+  calls.push({ fn, body: JSON.parse(init.body) });
+  return fn in rpc ? (typeof rpc[fn] === 'function' ? rpc[fn]() : reply(200, rpc[fn])) : reply(200, null);
+};
+const env = { SUPABASE_URL: 'https://fake.supabase.co', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: SERVICE };
+const api = createPortal(env, fakeFetch);
+const post = (body, headers = {}) => api({ method: 'POST', headers, body });
+const reset = (fns = {}) => { calls = []; rpc = { svc_rate: true, ...fns }; };
+
+reset();
+t('only POST', (await api({ method: 'GET' })).status === 405);
+t('not configured: refuses', (await createPortal({}, fakeFetch)({ method: 'POST', body: {} })).status === 503);
+t('unknown action or bad ref refused, nothing called', (await post({ action: 'x', ref: REF })).status === 400 && (await post({ action: 'info', ref: '1' })).status === 400 && !calls.length);
+for (const action of ['status', 'invite', 'off']) t(`${action} needs a signed-in staff member`, (await post({ action, companyId: CO, tenantId: 'ten-1' }, { authorization: 'Bearer bad' })).status === 401 && !calls.length);
+reset({ svc_portal_invite: () => reply(400, { message: 'outside_clearance' }) });
+t('the database’s refusal is passed on', (await post({ action: 'invite', companyId: CO, tenantId: 'ten-1' }, { authorization: 'Bearer good' })).status === 403);
+reset();
+const made = await post({ action: 'invite', companyId: CO, tenantId: 'ten-1' }, { authorization: 'Bearer good' });
+t('the link code reaches the database only as a hash', made.status === 200 && !JSON.stringify(calls).includes(made.body.code) && calls[0].body.p_code_hash.length === 64);
+
+const stored = await hashPin('482913');
+t('PINs are salted hashes', stored !== await hashPin('482913') && !stored.includes('482913') && await pinMatches('482913', stored) && !(await pinMatches('482914', stored)) && !(await pinMatches('482913', '')));
+reset({ svc_portal_attempt: { pinHash: stored, epoch: 3, attemptsLeft: 4 }, svc_portal_data: { company: {} } });
+const bad = await post({ action: 'signin', ref: REF, pin: '905172' });
+t('a wrong PIN opens nothing and never returns the hash', bad.status === 401 && !bad.cookie && !JSON.stringify(bad).includes(stored));
+const good = await post({ action: 'signin', ref: REF, pin: '482913' });
+t('the right PIN sets a cookie scripts can’t read', /HttpOnly; Secure; SameSite=Strict/.test(good.cookie) && !JSON.stringify(good).includes(SERVICE));
+const cookie = good.cookie.split(';')[0];
+calls = [];
+t('data is asked for with the cookie’s own ref and epoch', (await post({ action: 'data', ref: CO }, { cookie })).status === 200 && calls[0].body.p_ref === REF && calls[0].body.p_epoch === 3);
+t('a changed cookie is refused', (await post({ action: 'data' }, { cookie: cookie.replace('.3.', '.4.') })).status === 401 && (await post({ action: 'data' }, { cookie: cookie.replace(REF, CO) })).status === 401);
+reset({ svc_rate: false });
+t('rate limited', (await post({ action: 'signin', ref: REF, pin: '482913' })).status === 429 && (await post({ action: 'info', ref: REF })).status === 429);
+
+// The same figures as the office, for every tenant in the sample data.
+const today = ymd();
+const wrong = db.tenants.filter((x) => {
+  const own = db.charges.filter((c) => c.tenantId === x.id);
+  const live = db.allocations.filter((a) => !a.releasedAt);
+  const sum = (list) => list.reduce((n, r) => n + r.amountMinor, 0);
+  const s = summarise({
+    leases: db.leases.filter((l) => l.tenantId === x.id),
+    charges: own.filter((c) => !c.cancelledAt).map((c) => ({ ...c, amountMinor: c.amountMinor + sum(db.adjustments.filter((a) => a.chargeId === c.id)), paidMinor: sum(live.filter((a) => a.chargeId === c.id)) })),
+    payments: db.payments.filter((p) => p.tenantId === x.id && p.status !== 'reversed').map((p) => ({ ...p, lines: live.filter((a) => a.paymentId === p.id) })),
+  }, today);
+  const office = balancesOf(own);
+  return s.owedMinor !== office.outstanding || s.overdueMinor !== office.overdue;
+});
+t(`all ${db.tenants.length} tenants see what the office sees`, !wrong.length, wrong.slice(0, 3).map((x) => x.name).join());

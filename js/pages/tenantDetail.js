@@ -22,6 +22,7 @@ import { openTenantForm, openLeaseForm } from '../components/tenancyForms.js';
 import { PAYMENT_STATUS, DEPOSIT_STATUS, statusOf } from '../components/financeViews.js';
 import { openApplyCreditForm, openFollowUpForm } from '../components/financeForms.js';
 import { openWhatsApp, greetingName, waNumber, waLink } from '../utils/whatsapp.js';
+import { mountTenantPortalCard } from '../components/tenantPortalCard.js';
 import { sendReceipt } from '../components/sendOnWhatsApp.js';
 
 const notFound = () => ({
@@ -132,6 +133,8 @@ export default async function tenantDetailPage(ctx) {
       </article>
     </div>
 
+    ${!t.archived && repo.portalAvailable() ? html`<article class="card" style="margin-top:var(--space-5)" data-portal-card hidden></article>` : ''}
+
     <article class="card card--flush" style="margin-top:var(--space-5)">
       ${cardHead('Lease history', html`<span class="meta">${pluralize(t.leases.length, 'lease')}</span>`)}
       ${t.leases.length ? leaseHistoryTable(t.leases) : html`<div style="padding:0 var(--space-5) var(--space-5)">${emptyState({ iconName: 'lease', title: 'No leases yet' })}</div>`}
@@ -193,6 +196,8 @@ export default async function tenantDetailPage(ctx) {
         const overdue = T.overdue > 0 ? (T.overdue < T.outstanding ? `, of which ${money(T.overdue)} is overdue` : ', and it is overdue') : '';
         openWhatsApp(t.phone, `Hello ${greetingName(t.name, t.type === 'company')}, this is ${company}. Your rent balance is ${money(T.outstanding)}${overdue}. Please pay as soon as you can, and send us the payment reference. Thank you.`);
       }));
+      const portalCard = root.querySelector('[data-portal-card]');
+      if (portalCard) cleanup.add(mountTenantPortalCard(portalCard, { tenant: t, landlord }));
       bindLeaseActions(root, cleanup, (id) => t.leases.find((l) => l.id === id));
       return cleanup.run;
     },

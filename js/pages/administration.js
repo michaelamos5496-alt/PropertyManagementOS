@@ -37,6 +37,7 @@ const FEEDBACK_STATUS = { new: ['New', 'warning'], reviewing: ['Reviewing', ''],
 /** Plain words for what each recorded action means. */
 const ACTIONS = {
   'member.added': 'Person added', 'member.invited': 'Person invited', 'member.changed': 'Level or role changed', 'member.removed': 'Person removed',
+  'tenant.portal_link': 'Tenant portal link', 'tenant.portal_off': 'Tenant portal turned off', 'tenant.portal_joined': 'Tenant opened their portal',
   'member.setup_code': 'New setup link', 'member.reset_link': 'Password reset link', 'member.pin_set': 'PIN chosen', 'member.locked': 'Locked (wrong PINs)',
   'member.unlocked': 'Unlocked', 'member.made_ceo_by_support': 'Made CEO by FIE', 'member.suspended_by_support': 'Suspended by FIE',
   'member.reactivated_by_support': 'Reactivated by FIE', 'member.permissions_changed': 'Access changed', 'member.permissions_reset': 'Access reset',
