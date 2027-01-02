@@ -248,6 +248,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-portal__points svg { display: block; margin: 0 auto; color: var(--link); }
 .home-portal__points h3 { margin: 8px 0 4px; font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
 .home-portal__points p { color: var(--muted); font-size: 16px; }
+.home-portal__devices { margin-top: 84px; }
 .home .home-portal__note { margin-top: 44px; color: var(--muted); font-size: 14px; text-align: center; }
 
 /* Features on black */

@@ -9,11 +9,16 @@ const MAX_INPUT_BYTES = 15 * 1024 * 1024;
 
 export class ImageError extends Error {}
 
-/** Read, downscale and re-encode an image file. Resolves to a data URL. */
-export async function imageFileToDataUrl(file, { maxWidth = 1200, maxHeight = 900, quality = 0.72 } = {}) {
+/** Throws unless this is a photo the app can use. */
+export function checkImageFile(file) {
   if (!file) throw new ImageError('No file selected.');
   if (!ACCEPTED.includes(file.type)) throw new ImageError('Choose a JPEG, PNG or WebP photo.');
   if (file.size > MAX_INPUT_BYTES) throw new ImageError('That photo is larger than 15 MB. Choose a smaller one.');
+}
+
+/** Read, downscale and re-encode an image file. Resolves to a data URL. */
+export async function imageFileToDataUrl(file, { maxWidth = 1200, maxHeight = 900, quality = 0.72 } = {}) {
+  checkImageFile(file);
 
   let bitmap;
   try {

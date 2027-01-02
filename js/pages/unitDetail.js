@@ -136,7 +136,7 @@ export default async function unitDetailPage(ctx) {
         ${cardHead('Tenancy', editable && u.status !== 'maintenance' ? html`<button class="btn btn--${u.lease ? 'ghost' : 'primary'} btn--sm" type="button" data-action="lease">${icon('plus', 14)} ${u.lease || u.upcomingLease ? 'Next lease' : 'New lease'}</button>` : '')}
         ${u.lease && u.tenant ? html`
           <a class="row gap-3 tenancy-person" ${repo.can('tenants') ? html`href="#/tenants/${u.tenant.id}"` : ''} style="margin-bottom:16px">
-            ${avatar(u.tenant.name, { size: 'lg', square: u.tenant.type === 'company' })}
+            ${avatar(u.tenant.name, { size: 'lg', square: u.tenant.type === 'company', tenant: u.tenant.id })}
             <div style="min-width:0">
               <div class="h3">${u.tenant.name}</div>
               <div class="meta">${!repo.can('tenants') ? 'Current tenant' : u.tenant.type === 'company' ? `Contact: ${u.tenant.contactName}` : u.tenant.phone}${!fin ? '' : u.balance ? html` · <span class="text-danger">${money(u.balance)} due</span>` : ' · paid up'}</div>

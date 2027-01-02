@@ -302,6 +302,7 @@ function mock(method, url, headers, raw) {
       n.updatedAt = new Date().toISOString();
       return { status: 200, body: { ok: true } };
     }
+    if (state.notices && fn === 'tenant_faces') { if (body.p_ids) state.faceCalls = (state.faceCalls || 0) + 1; return { status: 200, body: state.photos.filter((f) => f.kind === 'profile' && (!body.p_ids || body.p_ids.includes(f.entity))).map((f) => ({ tenant: f.entity, id: f.id, ...(body.p_ids ? { data: f.data } : {}) })) }; }
     if (state.notices && fn === 'tenant_photo_list') return { status: 200, body: state.photos.filter((f) => f.kind === body.p_kind && (f.entity === body.p_entity)) };
     if (state.notices && fn === 'set_tenant_photo') {
       state.photos = state.photos.filter((f) => f.kind !== 'profile');
@@ -470,10 +471,12 @@ await step('the FIE website at the main address', async () => {
   check('setup offers do it yourself and guided (free) and done for you (paid)', await (async () => { const t = await text('#home-setup'); return await ev(`document.querySelectorAll('.home-setup__card').length === 3`) && /Do it yourself/.test(t) && /Guided setup/.test(t) && /Done for you/.test(t) && /Paid service/.test(t); })());
   check('how it works has four numbered steps', await ev(`document.querySelectorAll('.home-step').length === 4`));
   const imgs = await ev(`Promise.all([...document.querySelectorAll('.home img')].map((i) => fetch(i.src).then((r) => r.ok && /image/.test(r.headers.get('content-type')), () => false)))`);
-  check('its pictures load (desktop, tablet, phone and the tenant portal), of the fictional demo company only', imgs.length === 6 && await ev(`document.querySelectorAll('.home-devices [data-shot]').length === 3`) && imgs.every(Boolean) && !/G29/.test(await text('.home')), JSON.stringify(imgs));
+  check('its pictures load (desktop, tablet, phone and the tenant portal), of the fictional demo company only', imgs.length === 9 && await ev(`document.querySelectorAll('.home-devices [data-shot]').length === 3`) && imgs.every(Boolean) && !/G29/.test(await text('.home')), JSON.stringify(imgs));
   check('the tenant portal is shown as included, with what tenants can do', await (async () => { const t = await text('#home-portal'); return /Included with FIE/.test(t) && !/Coming soon|mockup/i.test(t) && /Report a repair/.test(t) && /Message the office/.test(t); })());
   check('the plan shows the yearly and 3-year prices, and no monthly plans', await (async () => { const t = await text('#home-pricing'); return /for 1 year/.test(t) && /for 3 years/.test(t) && /Save GH₵ 3,000/.test(t) && await ev(`document.querySelectorAll('.home-plan__option').length === 2`) && !/a month/i.test(t) && await ev(`document.querySelectorAll('.home-plan').length === 1`); })());
   check('the FAQ says plainly that FIE does not collect rent online', /does not take payments/.test(await ev(`document.querySelector('#home-faq').textContent`)));
+  check('the website tells about bills, every device and the logo as the app icon', await (async () => { const t = await ev(`document.querySelector('.home').textContent`); return /Bills for anything/.test(t) && /On every device/.test(t) && /An app with your logo/.test(t); })());
+  for (const id of await ev(`[...document.querySelectorAll('.home-nav__links [data-scroll]')].map((b) => b.dataset.scroll)`)) check(`the menu’s “${id}” goes to its section`, await ev(`(async()=>{const h=document.querySelector('.home');h.scrollTo({top:0,behavior:'instant'});document.querySelector('.home-nav__links [data-scroll="${id}"]').click();for(let i=0;i<40;i++){await new Promise(r=>setTimeout(r,100));const s=document.querySelector('#home-${id}');if(s&&Math.abs(s.getBoundingClientRect().top)<140)return true}return false})()`));
   await click('.home-faq__item summary');
   check('FAQ answers open', await ev(`document.querySelector('.home-faq__item').open`));
   check('the website fits the screen', !(await overflow()));
@@ -693,7 +696,21 @@ await step('tenant payments and photos', async () => {
   // The tenant's own photo.
   await ev(`location.hash = '#/tenants/${who.id}'`); await until(`document.querySelector('[data-portrait]')`, 'Add photo on the profile');
   await ev(`(async()=>{const b=await(await fetch('data:image/jpeg;base64,${jpeg}')).blob();const d=new DataTransfer();d.items.add(new File([b],'me.jpg',{type:'image/jpeg'}));const i=document.querySelector('[data-portrait]');i.files=d.files;i.dispatchEvent(new Event('change',{bubbles:true}))})()`);
-  await until(`document.querySelector('.tenant-portrait')?.naturalWidth > 0`, 'photo on the profile');
+  await until(`document.querySelector('.cropper img')&&!document.querySelector('[data-crop-save]').disabled`, 'crop step');
+  await sleep(300); await shot('03k-crop');
+  check('nothing is saved before the photo is fitted', !state.photos.some((f) => f.kind === 'profile'));
+  await ev(`(()=>{const z=document.querySelector('[data-zoom]');z.value='2';z.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-crop-save]').click();return true})()`);
+  await until(`document.querySelector('.tenant-portrait')?.naturalWidth === 480 && document.querySelector('.tenant-portrait').naturalHeight === 480`, 'square photo on the profile');
+  await ev(`location.hash = '#/tenants'`);
+  await until(`document.querySelector('[data-face="${who.id}"] .avatar__photo')?.naturalWidth === 480`, 'photo in the tenant list');
+  check('the photo replaces the initials in the tenant list, and only theirs', await ev(`document.querySelectorAll('[data-face]:not([data-face="${who.id}"]) .avatar__photo').length === 0`));
+  await shot('03k-faces');
+  await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'/',bubbles:true}))`); await until(`document.querySelector('.palette__input, [role=combobox]')`, 'search');
+  await ev(`(()=>{const i=document.querySelector('.palette__input, [role=combobox]');i.value=${JSON.stringify(who.name)};i.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  await until(`document.querySelector('.palette__item-icon[data-face="${who.id}"] .avatar__photo')`, 'photo in search');
+  check('and in search, without fetching it again', state.faceCalls === 1, String(state.faceCalls));
+  await ev(`document.querySelector('.modal-layer')&&document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`); await sleep(400);
+  await ev(`location.hash = '#/tenants/${who.id}'`); await until(`document.querySelector('.tenant-portrait')?.naturalWidth > 0`, 'photo on the profile');
   check('staff can add a tenant’s photo', state.photos.some((f) => f.kind === 'profile' && f.entity === who.id));
   await shot('03k-tenant-photo');
 
@@ -775,6 +792,40 @@ await step('a password reset link for someone the email can’t reach', async ()
   check('the dialog says how to pass it on safely', /privately/.test(dialogs) && /kojo@example\.com/.test(dialogs) && /group chat/.test(dialogs), dialogs.slice(0, 300));
   await shot('05b-reset-link');
   await click('[data-modal-close]');
+});
+
+await step('adding an employee by filling in the form', async () => {
+  const open = async () => { await send('Page.navigate', { url: `${BASE}#/team` }); await until(`document.querySelector('.toolbar [data-action=add-member]')`, 'Add team member button'); await sleep(500); await click('.toolbar [data-action=add-member]'); await until(`document.querySelector('#member-form')`, 'add member form'); await sleep(300); };
+  const picked = (name) => ev(`document.querySelector('#member-form input[name=${name}]:checked')?.value || ''`);
+  const made = async (name) => { await until(`document.querySelector('[data-qr] svg')`, `setup link for ${name}`); await ev(`document.querySelector('[data-qr]').closest('.modal-layer').querySelector('[data-modal-close]').click()`); await until(`!document.querySelector('.modal-layer')`, 'the setup link closes'); return state.members.find((m) => m.display_name === name); };
+  await open();
+  check('with one property, it is ticked already', await ev(`document.querySelectorAll('#member-form [name=propertyIds]:checked').length === 1`));
+  await type('#member-form [name=name]', 'Adwoa Form');
+  await ev(`document.querySelector('#member-form [name=email]').value = 'not an email'`); // as a browser might autofill
+  await click('#member-form [name=role][value=maintenance_officer]');
+  await click('[data-submit]');
+  const adwoa = await made('Adwoa Form');
+  check('name, job role, Create account: the employee is added and gets a setup link', adwoa?.role === 'maintenance_officer' && adwoa.authority === 'member');
+  await open();
+  await type('#member-form [name=name]', 'Yaa Form');
+  await click('#member-form [name=propertyIds]:checked');
+  await click('[data-submit]'); await sleep(400);
+  check('with no property ticked it says what to do', /Tick at least one property/.test(await text('#member-form [data-field=propertyIds]')));
+  await click('#member-form [name=scope][value=all]');
+  await click('[data-submit]');
+  check('choosing All properties then adds them', Boolean(await made('Yaa Form')));
+  // A company with no properties yet can add people too.
+  await ev(`(async()=>{const f=await import('/js/components/teamForms.js'); f.openMemberForm({orgId:'no-properties-here'})})()`);
+  await until(`document.querySelector('#member-form')`, 'form without properties');
+  await click('#member-form [name=role][value=maintenance_officer]'); await sleep(200);
+  check('with no properties yet, All properties is chosen and it says why', await picked('scope') === 'all' && /haven’t added any properties yet/.test(await text('#member-form')));
+  await sleep(400);
+  await shot('05b-member-no-properties');
+  await ev(`document.querySelector('#member-form').closest('.modal-layer').querySelector('[data-modal-close]').click()`);
+  await until(`!document.querySelector('.modal-layer')`, 'the form closes');
+  // Leave the company as it was for the steps below.
+  await ev(`(async()=>{const r=await import('/js/services/repository.js'); const d=(await import('/js/services/demoDatabase.js')).db; for (const m of d.team.filter((x)=>/ Form$/.test(x.name))) await r.removeMember(m.id)})()`);
+  check('both test employees are removed again', !state.members.some((m) => / Form$/.test(m.display_name)));
 });
 
 let efuaLink1 = null;

@@ -129,7 +129,17 @@ export async function openMemberAccessDialog({ member, onSaved }) {
 export async function openMemberForm({ orgId, member = null, onSaved }) {
   const editing = Boolean(member);
   const [catalog, properties, allowed] = await Promise.all([repo.listRoles(), repo.listProperties(orgId), repo.grantableFor(member?.id || null)]);
-  const m = member || { role: 'facility_officer', authority: 'member', scope: 'assigned', propertyIds: [], group: 'facilities', signIn: isCloud ? 'pin' : 'email' };
+  // A new person starts on choices that can be saved as they stand: a job role
+  // this person may give, and with no properties yet, all of them.
+  const firstRole = allowed.roles.includes('facility_officer') ? 'facility_officer' : allowed.roles.find((id) => id !== 'owner');
+  const m = member || {
+    role: firstRole,
+    authority: 'member',
+    scope: properties.length && catalog.roles.find((r) => r.id === firstRole)?.scope === 'assigned' ? 'assigned' : 'all',
+    propertyIds: properties.length === 1 ? [properties[0].id] : [],
+    group: 'facilities',
+    signIn: isCloud ? 'pin' : 'email',
+  };
   const selected = new Set(m.propertyIds || []);
   const roleOf = (id) => catalog.roles.find((r) => r.id === id);
   const currentAuthority = m.authority || 'member';
@@ -142,7 +152,7 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
 
   const dialog = openModal({
     title: editing ? `Edit ${member.name}` : 'Add a team member',
-    subtitle: editing ? 'Profile, role and clearance' : 'Create a mini account. They sign in with their email and see only what their role and properties allow.',
+    subtitle: editing ? 'Profile, role and clearance' : 'Create a mini account for an employee. They see only what their job role and properties allow.',
     size: 'wide',
     className: 'modal--form',
     body: html`
@@ -196,11 +206,12 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
                 <label class="scope-option"><input type="radio" name="scope" value="assigned" ${m.scope === 'assigned' ? 'checked' : ''}><span>${icon('pin', 16)} Only properties they’re in charge of</span></label>
               </div>`,
           })}
+          ${properties.length ? '' : html`<p class="meta">${icon('info', 14)} You haven’t added any properties yet. Once you have, you can limit this person to some of them from their profile.</p>`}
           <div data-scope-pick>
             ${group({
               name: 'propertyIds',
               label: html`Properties in their charge <span class="meta" data-pick-count></span>`,
-              hint: 'They see these properties’ rooms, tenants and maintenance, and nothing at other properties.',
+              hint: 'Tick at least one. They see only these properties, and nothing at the others.',
               body: html`
                 <div class="check-grid">
                   ${properties.map((p) => html`
@@ -241,7 +252,7 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
     const role = ceo ? roleOf('owner') : roleOf(form.elements.role.value);
     const fullRole = ['owner', 'manager'].includes(role?.id);
     // Owners and portfolio managers always see every property.
-    form.querySelectorAll('input[name="scope"]').forEach((input) => { input.disabled = fullRole && input.value === 'assigned'; });
+    form.querySelectorAll('input[name="scope"]').forEach((input) => { input.disabled = (fullRole || (!properties.length && m.scope !== 'assigned')) && input.value === 'assigned'; });
     if (fullRole) form.querySelector('input[name="scope"][value="all"]').checked = true;
     const assigned = form.querySelector('input[name="scope"]:checked')?.value === 'assigned';
     pick.hidden = !assigned;
@@ -251,13 +262,19 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
       <p class="eyebrow">What a ${role.label.toLowerCase()} can do</p>
       ${accessList(role.access, catalog)}` : '');
   };
+  const clearPick = () => {
+    const wrap = form.querySelector('[data-field="propertyIds"]');
+    wrap.classList.remove('has-error');
+    $('.field__error', wrap).textContent = '';
+  };
   form.addEventListener('change', (event) => {
     if (event.target.name === 'role') {
       // A new role starts from its usual clearance.
       const role = roleOf(event.target.value);
       const scope = form.querySelector(`input[name="scope"][value="${role.scope}"]`);
-      if (scope) scope.checked = true;
+      if (scope && (properties.length || role.scope !== 'assigned')) scope.checked = true;
     }
+    if (['role', 'scope', 'propertyIds'].includes(event.target.name) && form.querySelector('[data-field="propertyIds"].has-error')) clearPick();
     sync();
   });
   sync();
@@ -265,14 +282,18 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
   const usesPinNow = () => isCloud && (editing ? m.signIn === 'pin' : form.querySelector('input[name="signIn"]:checked')?.value === 'pin');
   const validate = bindValidation(form, {
     name: (v) => (v.trim().length >= 2 ? '' : 'Enter the person’s full name.'),
-    email: (v) => (usesPinNow() ? (v ? rules.email(v) : '') : (v ? rules.email(v) : 'Enter their email address. It is their sign-in.')),
+    email: (v) => (usesPinNow() ? '' : // hidden, so never blocks the form
+       (v ? rules.email(v) : 'Enter their email address. It is their sign-in.')),
     phone: (v) => (!v || /^(\+233|0)\d{9}$|^\+\d{7,15}$/.test(v.replace(/[\s-]/g, '')) ? '' : 'Enter a valid phone number, e.g. 024 412 3456.'),
+    propertyIds: () => (form.querySelector('input[name="scope"]:checked')?.value === 'assigned' && !form.querySelector('input[name="propertyIds"]:checked')
+      ? 'Tick at least one property for this person, or choose “All properties”.' : ''),
   });
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!validate()) return;
     const data = readForm(form, ['propertyIds']);
+    if (!editing && usesPinNow()) data.email = ''; // a browser may have filled the hidden box
     const label = submit.textContent;
     setBusy(submit, true, label);
     try {

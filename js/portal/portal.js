@@ -13,6 +13,7 @@ import { FIE_ICON } from '../components/brand.js';
 import { waNumber, waLink } from '../utils/whatsapp.js';
 import { fromMinor, parseMoney } from '../utils/money.js';
 import { imageFileToDataUrl } from '../utils/images.js';
+import { openCropper } from '../utils/cropper.js';
 import { ymd, toDay, daysBetweenDays } from '../utils/dates.js';
 import { PAYMENT_METHODS, MOMO_NETWORKS, RENT_FREQUENCIES, MAINTENANCE_CATEGORIES } from '../data/catalog.js';
 import { useCompanyIcon, useLastIcon } from '../utils/appIcon.js';
@@ -230,6 +231,7 @@ document.addEventListener('change', async (event) => {
   const fail = (text) => { if (err?.isConnected) err.textContent = text; else alert(text); };
   if (err) err.textContent = '';
   el.value = '';
+  if (el.dataset.addPhoto === 'profile:') return cropPortrait(files[0]);
   if (el.dataset.pick) {
     const max = Number(el.dataset.pick);
     try { for (const f of files) { if (picked.length >= max) { fail(`You can add up to ${max} photos.`); break; } picked.push(await shrink(f)); } } catch (e) { fail(e.message); }
@@ -243,20 +245,37 @@ document.addEventListener('change', async (event) => {
       await addPhoto(kind, rest.join(':'), await shrink(files[0]));
       await reload();
       const reports = $('[data-reports]');
-      if (kind === 'profile') drawPortrait();
-      else if (reports) mount(reports, html`${reportList()}`); // the form below keeps what is typed
+      if (reports) mount(reports, html`${reportList()}`); // the form below keeps what is typed
       else show(false);
     } catch (e) { label.classList.remove('busy'); el.disabled = false; fail(e.message); }
   }
 });
 
-/* Their own photo, so the office knows who they are. */
+/* Their own photo, so the office knows who they are. They fit it into the round frame first. */
+let crop = null;
+async function cropPortrait(source) {
+  crop = null;
+  mount(sheet, html`<div class="row"><h2 id="sheet-title">Fit your photo</h2><button class="x" type="button" data-close aria-label="Close">${icon('close', 20)}</button></div>
+    <p class="sub">Drag to move it. Pinch or use the slider to zoom.</p><div class="cropbox" data-crop></div>
+    <p class="err" role="alert"></p><button class="btn" type="button" data-crop-save disabled>Save photo</button>`);
+  if (!sheet.open) sheet.showModal();
+  const box = sheet.querySelector('[data-crop]');
+  try { crop = await openCropper(box, source); if (box.isConnected) sheet.querySelector('[data-crop-save]').disabled = false; } catch (e) { if (box.isConnected) sheet.querySelector('.err').textContent = e.message; }
+}
+async function saveCrop(button) {
+  button.disabled = true;
+  try { await addPhoto('profile', '', crop.toDataUrl()); } catch (e) { button.disabled = false; sheet.querySelector('.err').textContent = e.message; return; }
+  await reload();
+  sheet.close();
+  drawPortrait();
+  drawAvatar();
+}
 function drawPortrait() {
   const box = $('[data-portrait]');
   if (!box) return;
   const [photo] = photosOf('profile');
   mount(box, html`<span class="portrait">${photo && loaded.has(photo.id) ? html`<img src="${loaded.get(photo.id)}" alt="Your photo">` : icon('user', 26)}</span>
-    <div class="grow"><h2>Your photo</h2><p class="sub">Only you and the office see it.</p><span class="photoline"><label class="link file">${photo ? 'Change' : 'Add photo'}<input ${FILES} data-add-photo="profile:"></label>${photo ? html`<button class="link" type="button" data-remove-portrait>Remove</button>` : ''}</span><p class="err" role="alert"></p></div>`);
+    <div class="grow"><h2>Your photo</h2><p class="sub">Only you and the office see it.</p><span class="photoline"><label class="link file">${photo ? 'Change' : 'Add photo'}<input ${FILES} data-add-photo="profile:"></label>${photo ? html`<button class="link" type="button" data-crop-portrait>Crop</button><button class="link" type="button" data-remove-portrait>Remove</button>` : ''}</span><p class="err" role="alert"></p></div>`);
   if (photo && !loaded.has(photo.id)) photoSrc(photo.id).then(drawPortrait).catch(() => {});
 }
 
@@ -491,7 +510,8 @@ const officeCard = () => html`<section><h2>Your landlord’s office</h2><div cla
 function drawAvatar() {
   const box = $('[data-avatar]');
   const [photo] = photosOf('profile');
-  if (!box || !photo) return;
+  if (!box) return;
+  if (!photo) { box.textContent = initials(); return; }
   if (loaded.has(photo.id)) mount(box, html`<img src="${loaded.get(photo.id)}" alt="">`);
   else photoSrc(photo.id).then(drawAvatar).catch(() => {});
 }
@@ -749,8 +769,10 @@ document.addEventListener('click', async (event) => {
   } else if (b?.hasAttribute('data-remove-portrait')) {
     if (b.dataset.sure === undefined) { b.dataset.sure = ''; b.textContent = 'Press again to remove'; return; }
     b.disabled = true;
-    try { await api('removePhoto'); data.photos = data.photos.filter((f) => f.kind !== 'profile'); drawPortrait(); } catch (e) { b.disabled = false; $('[data-portrait] .err').textContent = e.message; }
-  } else if (b?.hasAttribute('data-print')) window.print();
+    try { await api('removePhoto'); data.photos = data.photos.filter((f) => f.kind !== 'profile'); drawPortrait(); drawAvatar(); } catch (e) { b.disabled = false; $('[data-portrait] .err').textContent = e.message; }
+  } else if (b?.hasAttribute('data-crop-save')) saveCrop(b);
+  else if (b?.hasAttribute('data-crop-portrait')) photoSrc(photosOf('profile')[0].id).then(cropPortrait).catch((e) => { $('[data-portrait] .err').textContent = e.message; });
+  else if (b?.hasAttribute('data-print')) window.print();
   else if (b?.hasAttribute('data-retry')) start();
   else if (b?.hasAttribute('data-refresh')) refreshNow(b);
   else if (b?.hasAttribute('data-signout')) {

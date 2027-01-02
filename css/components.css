@@ -1,6 +1,7 @@
 /* ==========================================================================
    EstateOS — Components
    ========================================================================== */
+@import url("cropper.css");
 
 /* ---- Buttons ------------------------------------------------------------- */
 .btn {
@@ -197,6 +198,7 @@
 .avatar--lg { --avatar-size: 48px; }
 .avatar--square { border-radius: 10px; }
 .avatar--photo { overflow: hidden; background: var(--color-surface-2, #e9ece8); }
+.palette__item-icon.avatar--photo { padding: 0; border-radius: 50%; }
 .avatar__photo { width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; border-radius: inherit; display: block; }
 
 /* ---- Cards -------------------------------------------------------------------- */

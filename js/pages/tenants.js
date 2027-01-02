@@ -83,7 +83,7 @@ export default async function tenantsPage(ctx) {
             <tbody>
               ${rows.map((t) => html`
                 <tr data-href="#/tenants/${t.id}" tabindex="0">
-                  <td><div class="row gap-3">${avatar(t.name, { size: 'sm', square: t.type === 'company' })}<div><a class="table__primary" href="#/tenants/${t.id}">${t.name}</a><span class="table__sub">${t.type === 'company' ? `Company · ${t.contactName}` : t.occupation || 'Individual'}</span></div></div></td>
+                  <td><div class="row gap-3">${avatar(t.name, { size: 'sm', square: t.type === 'company', tenant: t.id })}<div><a class="table__primary" href="#/tenants/${t.id}">${t.name}</a><span class="table__sub">${t.type === 'company' ? `Company · ${t.contactName}` : t.occupation || 'Individual'}</span></div></div></td>
                   ${showStatus ? html`<td>${statusBadge(TENANT_STATUS, t.status)}</td>` : ''}
                   <td>${where(t)}</td>
                   <td class="num" style="white-space:nowrap">${t.phone}${waNumber(t.phone) ? html` <a class="tenant-wa" href="${waLink(t.phone, `Hello ${greetingName(t.type === 'company' ? t.contactName || t.name : t.name)}. `)}" target="_blank" rel="noopener" title="WhatsApp ${t.name}" aria-label="WhatsApp ${t.name}">${icon('message', 14)}</a>` : ''}</td>
@@ -98,7 +98,7 @@ export default async function tenantsPage(ctx) {
           ${rows.slice(0, shown).map((t) => html`
             <li>
               <a class="tenant-card" href="#/tenants/${t.id}">
-                ${avatar(t.name, { size: 'sm', square: t.type === 'company' })}
+                ${avatar(t.name, { size: 'sm', square: t.type === 'company', tenant: t.id })}
                 <span class="tenant-card__body">
                   <span class="tenant-card__top">
                     <span class="tenant-card__name">${t.name}</span>

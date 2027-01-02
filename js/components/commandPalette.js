@@ -151,7 +151,7 @@ export function openCommandPalette({ orgId, initialQuery = '', actions = [], nav
             index += 1;
             return html`
               <button class="palette__item" type="button" role="option" id="palette-opt-${index}" data-index="${index}" aria-selected="${index === selected}">
-                <span class="palette__item-icon">${icon(item.icon, 16)}</span>
+                <span class="palette__item-icon" ${item.face ? html`data-face="${decodeURIComponent(item.face)}"` : ''}>${icon(item.icon, 16)}</span>
                 <span class="grow">
                   <span class="list-row__title" style="display:block">${highlight(item.title, query)}</span>
                   ${item.subtitle ? html`<span class="list-row__sub" style="display:block">${item.subtitle}</span>` : ''}
@@ -187,7 +187,7 @@ export function openCommandPalette({ orgId, initialQuery = '', actions = [], nav
     if (id !== requestId) return; // a newer keystroke superseded this one
 
     renderResults([
-      { label: 'Tenants', items: found.tenants.map((r) => ({ ...r, icon: 'user' })) },
+      { label: 'Tenants', items: found.tenants.map((r) => ({ ...r, icon: 'user', face: /^#\/tenants\/([^/?]+)/.exec(r.href || '')?.[1] || '' })) },
       { label: 'Units & rooms', items: found.units.map((r) => ({ ...r, icon: 'door' })) },
       { label: 'Properties', items: found.properties.map((r) => ({ ...r, icon: 'building' })) },
       { label: 'Pages', items: pages },

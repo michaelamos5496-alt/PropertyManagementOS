@@ -104,7 +104,7 @@ export default async function leaseDetailPage(ctx) {
           ${cardHead('Tenant', html`<a class="btn btn--ghost btn--sm" href="#/tenants/${l.tenantId}">Profile ${icon('arrowRight', 14)}</a>`)}
           ${t ? html`
             <div class="row gap-3" style="margin-bottom:12px">
-              ${avatar(t.name, { size: 'lg', square: t.type === 'company' })}
+              ${avatar(t.name, { size: 'lg', square: t.type === 'company', tenant: t.id })}
               <div><div class="h3">${t.name}</div><div class="meta">${t.type === 'company' ? `Contact: ${t.contactName}` : t.occupation || 'Individual'} · ${TENANT_STATUS[t.status].label}</div></div>
             </div>
             <dl class="kv">

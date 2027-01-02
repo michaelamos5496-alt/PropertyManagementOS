@@ -323,7 +323,7 @@ export default async function overviewPage(ctx) {
           <div class="list">
             ${payments.slice(0, 5).map((p) => html`
               <a class="list-row" href="#/payments/${p.id}">
-                ${avatar(p.tenantName, { size: 'sm' })}
+                ${avatar(p.tenantName, { size: 'sm', tenant: p.tenantId })}
                 <span class="list-row__body">
                   <span class="list-row__title" style="display:block">${p.tenantName}</span>
                   <span class="list-row__sub" style="display:block">${p.propertyName} · ${p.unitLabel}</span>

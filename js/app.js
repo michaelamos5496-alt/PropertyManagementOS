@@ -35,6 +35,7 @@ import { isCloud, isPublicDemo, environment, DEMO_DB_KEY } from './services/envi
 import * as sb from './services/supabase.js';
 import * as cloud from './services/cloudWorkspace.js';
 import { useCompanyIcon, useLastIcon, logoVersion, drawAppIcons } from './utils/appIcon.js';
+import { startFaces } from './components/faces.js';
 import * as cloudAuth from './components/cloudAuth.js';
 import { openFeedback } from './components/feedback.js';
 import { createSyncBanner } from './components/syncBanner.js';
@@ -762,6 +763,7 @@ async function bootCloud() {
   await refreshChrome();
   refreshMessages();
   refreshNotices();
+  startFaces();
   await firstPage();
   // The splash or the sign-in screen stays until the first page is drawn,
   // so the empty app frame never shows on its own.

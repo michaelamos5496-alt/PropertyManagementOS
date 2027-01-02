@@ -72,7 +72,7 @@ export default async function financePage(ctx) {
           <div class="ledger-list">
             ${o.outstandingTenants.slice(0, 7).map((t) => html`
               <a class="ledger-row" href="#/tenants/${t.tenantId}?tab=financial">
-                ${avatar(t.tenantName, { size: 'sm' })}
+                ${avatar(t.tenantName, { size: 'sm', tenant: t.tenantId })}
                 <span style="min-width:0"><span class="ledger-row__title" style="display:block">${t.tenantName}</span>
                 <span class="ledger-row__sub" style="display:block">${t.propertyName} · Unit ${t.unitLabel}</span></span>
                 <span class="ledger-row__amount num ${t.overdue ? 'text-danger' : ''}">${money(t.outstanding)}<small>${t.daysOverdue ? `oldest ${pluralize(t.daysOverdue, 'day')} overdue` : 'due today'}</small></span>

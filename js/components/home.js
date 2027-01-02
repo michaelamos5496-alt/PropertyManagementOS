@@ -30,7 +30,7 @@ const PLANS = [
       { amount: 'GH₵ 6,000', per: 'for 1 year', note: '' },
       { amount: 'GH₵ 15,000', per: 'for 3 years', note: 'Save GH₵ 3,000' },
     ],
-    features: ['Unlimited staff accounts', 'Price fixed for 3 years on the 3-year licence', 'Rent tracking and reports', 'Receipts and statements', 'WhatsApp receipts and reminders', 'Tenant portal', 'Messages with tenants', 'Payments confirmed from the portal', 'Import from Excel', 'Your logo and company name', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup', 'Free 15-day trial first'],
+    features: ['Unlimited staff accounts', 'Price fixed for 3 years on the 3-year licence', 'Rent tracking and reports', 'Receipts and statements', 'WhatsApp receipts and reminders', 'Tenant portal', 'Messages with tenants', 'Bills sent to tenants', 'Payments confirmed from the portal', 'Import from Excel', 'Your logo, company name and app icon', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup', 'Free 15-day trial first'],
   },
 ];
 
@@ -66,9 +66,12 @@ const FEATURES = [
   ['image', 'Your brand, not ours', 'Your logo and company name on your workspace, your team’s sign-in page, receipts and statements.'],
   ['user', 'Tenant portal', 'Tenants see their balance, receipts and lease on their own phone. Add a tenant and their private link is ready to send by WhatsApp or email.'],
   ['mail', 'Messages with tenants', 'Write to one tenant, or to everyone at a property at once. Each message reaches the colleagues whose role and properties it concerns.'],
+  ['file', 'Bills for anything', 'Water, electricity, a repair: write a bill with the reason, a reference and a date to pay by. It shows in the tenant’s portal, and counts towards what they owe from its due date.'],
   ['checkCircle', 'Payments to confirm', 'Tenants send the transaction ID and reference after they pay. FIE flags anything missing, your office checks the money arrived, and only then is it recorded.'],
   ['wrench', 'Maintenance', 'Log repairs or let tenants report them with photos, set priorities and follow them through to the fix. Tenants see the progress.'],
   ['chart', 'Reports and dashboards', 'Collection, occupancy and outstanding rent in clear, animated charts, with tenant statements ready to print or send.'],
+  ['home', 'An app with your logo', 'Add FIE or the tenant portal to a phone’s home screen or a computer’s desktop, and it carries your company’s logo.'],
+  ['grid', 'On every device', 'The dashboard and the tenant portal both fit phones, tablets and laptops. Nothing to install.'],
   ['users', 'Your whole team', 'Managers, accounts, facility and maintenance officers, each with the access their role needs, for all properties or only some. Staff sign in with an email or a simple PIN. Every change is recorded.'],
 ];
 
@@ -77,7 +80,8 @@ const FAQ = [
   ['Do my staff need to install anything?', 'No. FIE runs in the web browser on phones, tablets and computers. Team members sign in with your company’s name, their name and a PIN; on a shared device FIE signs them out when they leave it.'],
   ['Does FIE collect rent online?', 'No. FIE records the payments you receive, by cash, bank transfer or Mobile Money, issues the receipt and keeps every balance up to date. It does not take payments from tenants itself. In the portal, tenants see your Mobile Money number or bank account, pay you directly, then send you the transaction ID to confirm.'],
   ['What if a tenant forgets the transaction ID?', 'The portal reminds them before they send. If they still leave out the ID, the reference or the sender’s name, FIE flags the payment. Your office can fill in the details, ask the tenant, or mark it as not received. What the tenant owes only changes when your office records the payment.'],
-  ['What can tenants do in their portal?', 'They see what they owe, every receipt and their lease, see how to pay you and tell you when they have, report a repair with photos and follow it, and exchange messages with your office. They open a private link you send them and choose their own PIN. Each tenant sees only their own records, and you can turn access off at any time.'],
+  ['What can tenants do in their portal?', 'They see what they owe, the bills you send them, every receipt and their lease, see how to pay you and tell you when they have, report a repair with photos and follow it, and exchange messages with your office. They open a private link you send them and choose their own PIN. Each tenant sees only their own records, and you can turn access off at any time.'],
+  ['Can I bill a tenant for something other than rent?', 'Yes. Write a bill with what it is for, the amount, a date to pay by and, if you like, a reference and a note. The tenant sees it in their portal and can send you the payment details from there. You can send it on WhatsApp too.'],
   ['Who sees a tenant’s message?', 'The colleagues it concerns. Messages about rent go to people with access to finance, repairs to people with access to maintenance, and so on, and staff limited to certain properties only see messages from tenants there. New messages show while FIE or the portal is open; there is no SMS or email alert.'],
   ['Which currency does FIE use?', 'Each company chooses its own currency when its workspace is set up, and all of its rent, payments and reports use it.'],
   ['Can I let a room by the bed?', 'Yes. A room can be split into beds, and each bed is let on its own lease to its own tenant, with its own rent.'],
@@ -90,7 +94,7 @@ const FAQ = [
   ['Who sets everything up?', 'You choose: set it up yourself or with free guidance from the FIE team, or have the team enter all your properties, tenants and leases for you as a paid service.'],
   ['Can I bring in my existing records?', 'Yes. Download FIE’s Excel template, or use your own sheet, and import your units, tenants and leases in one go, or create a whole new property from a spreadsheet. FIE previews everything before saving, tidies dates, phone numbers and amounts, and suggests a fix for anything it can’t read.'],
   ['Can I send receipts on WhatsApp?', 'Yes. Receipts, tenant and deposit statements and balance reminders open in WhatsApp with the message already typed, from your own number. Nothing is sent until you press Send, and there is no SMS account to pay for.'],
-  ['Will FIE carry my company’s name?', 'Yes. Add your logo, company name and registration number in Settings. They appear in your workspace, on your team’s sign-in page and on every receipt and statement.'],
+  ['Will FIE carry my company’s name?', 'Yes. Add your logo, company name and registration number in Settings. They appear in your workspace, on your team’s sign-in page and on every receipt and statement. Your logo is also the icon when someone adds FIE or the tenant portal to their home screen. An iPhone keeps the icon it was added with, so after a new logo, remove the app and add it again.'],
 ];
 
 // The hero: FIE on a desktop, a tablet and a phone, in the website's current
@@ -190,12 +194,18 @@ const PORTAL_SHOTS = [
   ['pay', 'Make a payment screen: the company’s Mobile Money number, the name to check and the reference to use'],
 ];
 const PORTAL_POINTS = [
-  ['home', 'What they owe', 'Their balance, anything overdue, the next payment and their lease.'],
+  ['home', 'What they owe', 'Their balance, anything overdue, and your bills with the reason and reference.'],
   ['receipt', 'Every receipt', 'All their payments, with a receipt to print or save for each.'],
   ['wallet', 'How to pay you', 'Your Mobile Money number or bank account, step by step. Then they send the transaction ID for your office to confirm.'],
   ['wrench', 'Report a repair', 'They say what is wrong, add photos and follow it to the fix.'],
   ['message', 'Message the office', 'It reaches the right colleague, and the answer comes back in the portal.'],
   ['lock', 'A private link and PIN', 'Nothing to install. Each tenant sees only their own records.'],
+];
+/** The same portal on bigger screens, and a bill opened on a phone: [device, picture, width, height, alt] */
+const PORTAL_DEVICES = [
+  ['desktop', 'laptop', 1440, 900, 'The tenant portal on a laptop: the home, what is owed and a bill from the office'],
+  ['tablet', 'tablet', 820, 1180, 'The tenant portal on a tablet'],
+  ['phone', 'bill', 780, 1600, 'A bill on a phone: what it is for, the reference, the date to pay by and the office’s note'],
 ];
 const portalSrc = (name) => `assets/images/home/portal-${name}${currentTheme() === 'dark' ? '-dark' : ''}.jpg`;
 
@@ -286,7 +296,7 @@ export function showHome({ signedIn = false, who = '' } = {}) {
             <header class="home-head">
               <p class="home-portal__soon">Included with FIE</p>
               <h2 class="home-title" id="portal-title">A portal for your tenants.</h2>
-              <p class="home-sub">Tenants check their rent, see how to pay, report repairs and write to your office from their own phone.</p>
+              <p class="home-sub">Tenants check their rent, see how to pay, report repairs and write to your office from a phone, tablet or laptop.</p>
             </header>
             <div class="home-portal__phones">
               ${PORTAL_SHOTS.map(([name, alt]) => html`<div class="home-portal__phone"><img src="${portalSrc(name)}" alt="${alt}" width="780" height="1600" loading="lazy" decoding="async" data-portal-shot="${name}"></div>`)}
@@ -294,6 +304,13 @@ export function showHome({ signedIn = false, who = '' } = {}) {
             <ul class="home-portal__points">
               ${PORTAL_POINTS.map(([ic, title, text]) => html`<li>${icon(ic, 22)}<h3>${title}</h3><p>${text}</p></li>`)}
             </ul>
+            <div class="home-devices home-portal__devices">
+              ${PORTAL_DEVICES.map(([device, name, w, h, alt]) => html`
+                <div class="home-device home-device--${device}">
+                  <div class="home-device__body"><img src="${portalSrc(name)}" alt="${alt}" width="${w}" height="${h}" loading="lazy" decoding="async" data-portal-shot="${name}"></div>
+                  ${device === 'desktop' ? html`<div class="home-device__stand" aria-hidden="true"></div>` : ''}
+                </div>`)}
+            </div>
             <p class="home-portal__note">The portal doesn’t take money: tenants pay you directly and your office confirms it. The screens show a made-up company.</p>
           </div>
         </section>
@@ -438,13 +455,12 @@ export function showHome({ signedIn = false, who = '' } = {}) {
       });
     }
 
-    const sections = { benefits: '#home-benefits', how: '#home-how', setup: '#home-setup', features: '#home-features', pricing: '#home-pricing', faq: '#home-faq' };
     page.addEventListener('click', (event) => {
       const scroll = event.target.closest('[data-scroll]');
       if (scroll) {
         const id = scroll.dataset.scroll;
         if (id === 'top') page.scrollTo({ top: 0, behavior: 'smooth' });
-        else page.querySelector(sections[id])?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else page.querySelector(`#home-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
       }
       const theme = event.target.closest('[data-theme-toggle]');
@@ -505,12 +521,11 @@ function animatePage(page, { animate, scroll, stagger }) {
   rise($$('.home-hero__lede, .home-hero__cta, .home-hero__demo'), { delay: 0.45, y: 24, gap: 0.1, blur: false });
 
   // The devices: the desktop rises, then the tablet and phone come in from the sides.
-  const devices = page.querySelector('.home-devices');
-  if (devices) once(devices, () => {
+  $$('.home-devices').forEach((devices) => once(devices, () => {
     [['desktop', { y: [90, 0], scale: [0.94, 1] }, 0.5], ['tablet', { x: [-70, 0], y: [50, 0] }, 0.8], ['phone', { x: [70, 0], y: [50, 0] }, 0.95]].forEach(([device, from, delay]) => {
       animate(devices.querySelector(`.home-device--${device}`), { opacity: [0, 1], ...from }, { ...SPRING, delay });
     });
-  }, 0);
+  }, devices.closest('.home-hero') ? 0 : 0.2));
 
   // Tiles: the tile, then its picture.
   $$('.tile').forEach((tile) => once(tile, () => {

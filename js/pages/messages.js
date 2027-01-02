@@ -64,7 +64,7 @@ export async function openNewMessage({ orgId, tenantId = '', onSent }) {
 
 const row = (t, open) => html`
   <a class="thread-row ${open ? 'is-open' : ''}" href="${messages.threadHref(t.tenantId, t.topic)}" ${open ? html`aria-current="true"` : ''}>
-    ${avatar(t.tenantName, { size: 'sm' })}
+    ${avatar(t.tenantName, { size: 'sm', tenant: t.tenantId })}
     <span class="thread-row__body"><strong>${t.tenantName}</strong><span class="meta">${TOPICS[t.topic]} · ${timeAgo(t.at)}</span><span class="thread-row__text">${t.fromTenant ? '' : 'Office: '}${t.text}</span></span>
     ${t.unread ? html`<span class="nav-link__count nav-link__count--alert" aria-label="${t.unread} new">${t.unread}</span>` : ''}
   </a>`;

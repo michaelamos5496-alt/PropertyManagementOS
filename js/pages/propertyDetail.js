@@ -674,7 +674,7 @@ function tenantsTab(p) {
               const bal = balanceOf(t.id);
               return html`
                 <tr data-href="#/tenants/${t.id}" tabindex="0">
-                  <td><div class="row gap-3">${avatar(t.name, { size: 'sm', square: t.type === 'company' })}<div><a class="table__primary" href="#/tenants/${t.id}">${t.name}</a>${t.type === 'company' ? html`<span class="table__sub">Contact: ${t.contactName}</span>` : ''}</div></div></td>
+                  <td><div class="row gap-3">${avatar(t.name, { size: 'sm', square: t.type === 'company', tenant: t.id })}<div><a class="table__primary" href="#/tenants/${t.id}">${t.name}</a>${t.type === 'company' ? html`<span class="table__sub">Contact: ${t.contactName}</span>` : ''}</div></div></td>
                   <td><a href="#/properties/${p.id}/units/${t.unitId}">${t.unitLabel}</a></td>
                   <td>${badge(RELATION_LABEL[t.relation] || t.relation, RELATION_TONE[t.relation])}</td>
                   <td class="num">${t.phone}</td>
@@ -767,7 +767,7 @@ function paymentsTab(p) {
           <div class="list">
             ${p.payments.slice(0, 10).map((pay) => html`
               <a class="list-row" href="#/payments/${pay.id}">
-                ${avatar(pay.tenantName, { size: 'sm' })}
+                ${avatar(pay.tenantName, { size: 'sm', tenant: pay.tenantId })}
                 <span class="list-row__body">
                   <span class="list-row__title" style="display:block">${pay.tenantName}</span>
                   <span class="list-row__sub" style="display:block">Unit ${pay.unitLabel} · ${pay.method} · ${pay.receiptNumber}${pay.reversed ? ' · reversed' : ''}</span>
