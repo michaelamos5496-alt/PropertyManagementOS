@@ -20,6 +20,10 @@ for (const a of [null, 'missing', 'down']) {
 answer = { version: 'abc', data: Buffer.from('png').toString('base64') };
 const m = JSON.parse((await get(`c=${CO}&app=portal`)).body);
 t('the company’s icon, for round and square icons', m.id === '/portal' && m.icons.length === 2 && m.icons.every((i) => i.src.includes(`c=${CO}`) && i.src.endsWith('v=abc')));
+const T1 = '22222222-2222-4222-8222-222222222222';
+const own = JSON.parse((await get(`c=${CO}&app=portal&t=${T1}`)).body);
+t('a tenant’s icon opens their own portal', own.start_url === `/portal?t=${T1}` && own.id === own.start_url && own.scope === '/portal');
+t('anything else in t is ignored', JSON.parse((await get({ c: CO, app: 'portal', t: '//evil.example' })).body).start_url === '/portal' && JSON.parse((await get(`c=${CO}&app=app&t=${T1}`)).body).start_url === '/#/');
 const now = await get(`c=${CO}&kind=icon&v=abc`); const old = await get(`c=${CO}&kind=icon&v=old`);
 t('the picture is kept by browsers only under its own version', now.body.toString() === 'png' && /immutable/.test(now.headers['Cache-Control']) && old.headers['Cache-Control'] === 'no-store');
 t('no server key: FIE’s icon', JSON.parse((await get(`c=${CO}`, {})).body).icons.length === 3);

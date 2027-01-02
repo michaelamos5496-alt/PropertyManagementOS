@@ -7,16 +7,16 @@
 const KEY = (app) => `fie.app-icon.${app}`;
 const read = (app) => { try { return JSON.parse(localStorage.getItem(KEY(app)) || 'null'); } catch { return null; } };
 
-/** Point the page's icon links at this company's icon. version '' = no logo of its own. */
-export function useCompanyIcon(app, company, version) {
+/** Point the page's icon links at this company's icon. version '' = no logo of its own; tenant = whose portal the icon opens. */
+export function useCompanyIcon(app, company, version, tenant = '') {
   const base = `/api/icon?c=${encodeURIComponent(company)}&app=${app}`;
   for (const link of document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"], link[rel="manifest"]')) {
     link.dataset.fie ??= link.getAttribute('href');
-    const href = link.rel === 'manifest' ? base : version ? `${base}&kind=icon&v=${version}` : link.dataset.fie;
+    const href = link.rel === 'manifest' ? base + (tenant && `&t=${encodeURIComponent(tenant)}`) : version ? `${base}&kind=icon&v=${version}` : link.dataset.fie;
     if (link.rel === 'icon') link.type = version || !link.dataset.fie.endsWith('.svg') ? 'image/png' : 'image/svg+xml';
     if (link.getAttribute('href') !== href) link.setAttribute('href', href);
   }
-  try { localStorage.setItem(KEY(app), JSON.stringify({ company, version })); } catch { /* private browsing */ }
+  try { localStorage.setItem(KEY(app), JSON.stringify({ company, version, tenant })); } catch { /* private browsing */ }
 }
 /** Back to FIE's own icon, and forget the company's (signed out). */
 export function useFieIcon(app) {
@@ -29,7 +29,7 @@ export function useFieIcon(app) {
 /** What this device used last, so the icon is right while a signed-in company is still loading. */
 export function useLastIcon(app) {
   const last = read(app);
-  if (last?.company) useCompanyIcon(app, last.company, last.version || '');
+  if (last?.company) useCompanyIcon(app, last.company, last.version || '', last.tenant || '');
 }
 
 /** The logo's fingerprint, as the database works it out (logo_version). '' without a logo. */

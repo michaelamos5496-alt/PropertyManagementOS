@@ -52,6 +52,13 @@ t('a changed cookie is refused', (await post({ action: 'data' }, { cookie: cooki
 reset({ svc_rate: false });
 t('rate limited', (await post({ action: 'signin', ref: REF, pin: '482913' })).status === 429 && (await post({ action: 'info', ref: REF })).status === 429);
 
+reset({ svc_portal_cover: { image: 'assets/images/properties/x.jpg', name: 'hidden' } });
+t('the photo behind the PIN is only a photo', JSON.stringify((await post({ action: 'cover', ref: REF })).body) === '{"image":"assets/images/properties/x.jpg"}');
+reset({ svc_portal_cover: () => reply(404, { message: 'Could not find the function' }) });
+t('before 0030 is run: no photo, no error', await post({ action: 'cover', ref: REF }).then((r) => r.status === 200 && r.body.image === null));
+reset({ svc_rate: false });
+t('asking for it is limited', (await post({ action: 'cover', ref: REF })).status === 429);
+
 // Repairs (0021).
 reset({ svc_portal_data: { company: {} } });
 t('before 0021 is run: the portal still opens, without repairs', await post({ action: 'data' }, { cookie }).then((r) => r.status === 200 && !('repairs' in r.body)));
@@ -125,3 +132,6 @@ const flat = await fin.updateCharge(many.id, { description: 'Water, agreed', amo
 t('changing only the amount keeps items and amount in step', flat.amountMinor === 10000 && flat.bill.lines[0].amountMinor === 10000 && flat.bill.lines[0].description === 'Water, agreed');
 const plain = await fin.createCharge(lease.organisationId, { kind: 'other', leaseId: lease.id, description: 'Plain charge', amount: '5', dueDate: today, billReference: 'x' });
 t('an ordinary charge is not a bill', !plain.bill);
+
+// Updates already seen (migration 0031).
+t('seen updates need a signed-in tenant', (await post({ action: 'seen', add: ['a'] })).status === 401);

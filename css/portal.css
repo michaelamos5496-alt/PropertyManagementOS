@@ -12,6 +12,11 @@
   --accent: light-dark(#577A63, #9CC0A8); --accentink: light-dark(#2F4A39, #BFD9C6); --soft: light-dark(#E5EBE5, #26342C);
   --bar: light-dark(#1E2321, #2A322E); --sage: #BFD9C6; --glass: rgba(24,30,27,.62);
   --warn: light-dark(#80530F, #EBC48A); --warnbg: light-dark(#F6ECDA, #3A3020); --bad: light-dark(#A04031, #F0A898); }
+/* Phones from before 2024 don't know light-dark(): the same colours, chosen by js/theme-boot.js. */
+@supports not (color: light-dark(#fff, #000)) {
+  :root { --bg: #F3F2EE; --surface: #fff; --muted: #F1F0EB; --warm: #DFE7E0; --ink: #1E2321; --ink3: #4E5552; --line: rgba(30,35,33,.1); --edge: #7C8380; --black: #1E2321; --onblack: #fff; --accent: #577A63; --accentink: #2F4A39; --soft: #E5EBE5; --bar: #1E2321; --warn: #80530F; --warnbg: #F6ECDA; --bad: #A04031; }
+  :root[data-theme=dark] { --bg: #121614; --surface: #1B201E; --muted: #262D2A; --warm: #2B3A31; --ink: #ECEEEA; --ink3: #B9BFBB; --line: rgba(236,238,234,.12); --edge: #8D9490; --black: #ECEEEA; --onblack: #121614; --accent: #9CC0A8; --accentink: #BFD9C6; --soft: #26342C; --bar: #2A322E; --warn: #EBC48A; --warnbg: #3A3020; --bad: #F0A898; }
+}
 :root[data-theme=light] { color-scheme: light; } :root[data-theme=dark] { color-scheme: dark; }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
@@ -115,7 +120,7 @@ a.item.plain { color: inherit; text-decoration: none; }
 
 /* Signing in */
 .view.signin { position: relative; display: flex; flex-direction: column; min-height: 100%; padding: 250px 0 0; background: #2B3A34; color: #fff; isolation: isolate; }
-.signin__photo { position: absolute; inset: 0 0 auto; z-index: -2; width: 100%; height: 340px; object-fit: cover; object-position: 30% 100%; }
+.signin__photo { position: absolute; inset: 0 0 auto; z-index: -2; width: 100%; height: 340px; object-fit: cover; object-position: 30% 100%; } .signin__photo--own { object-position: 50% 50%; }
 .signin::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(rgba(28,54,51,.3), rgba(28,54,51,.16) 40%, rgba(28,54,51,.4)); }
 .signin__panel { display: grid; gap: 14px; margin-top: auto; padding: 30px 22px max(26px, env(safe-area-inset-bottom)); border-radius: 36px 36px 0 0; background: rgba(36,48,43,.84); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); text-align: center; }
 .signin .co { justify-content: center; margin: 0; color: #fff; font-size: 17.5px; font-weight: 700; } .signin .co img { width: 38px; height: 38px; border-radius: 11px; }
@@ -127,6 +132,7 @@ a.item.plain { color: inherit; text-decoration: none; }
 .pad label { font-size: 13.5px; font-weight: 700; }
 .pad input { width: 100%; height: 56px; border: 1px solid var(--edge); border-radius: 99px; background: var(--surface); color: var(--ink); font: inherit; font-size: 19px; letter-spacing: .3em; text-align: center; }
 .signin .pad input { border-color: transparent; background: rgba(255,255,255,.94); color: #1E2321; color-scheme: light; }
+.signin .pad input.linkbox { font-size: 15px; letter-spacing: 0; padding-inline: 20px; }
 
 /* Forms and messages */
 .bubbles { display: flex; flex-direction: column; gap: 14px; max-height: 46vh; margin-top: 12px; overflow-y: auto; }
@@ -201,7 +207,7 @@ fieldset { margin: 0; padding: 0; border: 0; } legend { padding: 0; }
   .view-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 24px; align-items: start; }
   .sheet { margin: auto; border-radius: 32px; padding: 24px; max-height: 88%; }
   .gallery img { max-height: 70vh; object-fit: contain; }
-  .view.signin { align-items: center; justify-content: center; padding: 32px; } .signin__panel { width: 100%; max-width: 440px; margin: auto; padding: 36px 32px 32px; border-radius: 36px; } .signin__photo { height: 100%; object-position: 50% 60%; }
+  .view.signin { align-items: center; justify-content: center; padding: 32px; } .signin__panel { width: 100%; max-width: 440px; margin: auto; padding: 36px 32px 32px; border-radius: 36px; } .signin__photo { height: 100%; object-position: 50% 60%; } .signin__photo--own { object-position: 50% 50%; }
 }
 
 /* Laptops: the menu stands on the left */

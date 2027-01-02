@@ -43,6 +43,7 @@ import { createDemoStrip, fitHeroToStrip } from './components/demoStrip.js';
 import { sweepPage } from './components/rowSweep.js';
 import { ROLES } from './data/team.js';
 import { NOTICES_CHANGED, noticeNotifications, noticesToCheck, refreshNotices } from './services/paymentNotices.js';
+import { SEEN_CHANGED, loadSeen } from './services/seen.js';
 import { MESSAGES_CHANGED, messageNotifications, refreshMessages, unreadMessages } from './services/messages.js';
 import { countUp } from './utils/countUp.js';
 
@@ -260,7 +261,7 @@ const mobileActions = createMobileActions($('#mobile-actions'), {
 const mobileNav = createMobileNav($('#mobile-nav'));
 
 /* Messages from tenants: looked for while the app is on screen. */
-for (const change of [MESSAGES_CHANGED, NOTICES_CHANGED]) window.addEventListener(change, () => { if (session) refreshChrome(); });
+for (const change of [MESSAGES_CHANGED, NOTICES_CHANGED, SEEN_CHANGED]) window.addEventListener(change, () => { if (session) refreshChrome(); });
 if (isCloud) {
   const look = () => { if (session && document.visibilityState === 'visible') { refreshMessages(); refreshNotices(); } };
   setInterval(look, 30_000);
@@ -770,6 +771,7 @@ async function bootCloud() {
   applyOrganisation(companyId);
   applyShellState();
   rememberCompanyBrand();
+  loadSeen(user.id);
   await refreshChrome();
   refreshMessages();
   refreshNotices();

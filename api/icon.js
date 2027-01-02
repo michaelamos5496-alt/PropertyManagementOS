@@ -3,6 +3,7 @@
  * added to a home screen or desktop. Public: they fetch it without signing in.
  *
  *   ?c=<company id>&app=app|portal              the web app manifest
+ *   …&app=portal&t=<ref>                         the same, opening that tenant's own portal
  *   ?c=<company id>&app=…&kind=icon|mask&v=…    the PNG, drawn from the company's logo
  *
  * Without a logo of its own (or before migration 0025) it is FIE's icon.
@@ -39,10 +40,12 @@ export function createIcon(env = process.env, fetchImpl = fetch) {
       if (!found?.data) return { status: 302, headers: { Location: kind === 'mask' ? FIE_ICONS[2].src : FIE_ICONS[1].src, 'Cache-Control': 'no-store' }, body: '' };
       return { status: 200, headers: { 'Content-Type': 'image/png', 'Cache-Control': query.get('v') === found.version ? 'public, max-age=31536000, immutable' : 'no-store' }, body: Buffer.from(found.data, 'base64') };
     }
+    const tenant = app === 'portal' && UUID.test(query.get('t') || '') ? `/portal?t=${query.get('t')}` : '';
+    const own = tenant ? { id: tenant, start_url: tenant } : {};
     const found = await find(company, 'version');
     const src = (k) => `/api/icon?c=${company}&app=${app}&kind=${k}&v=${found.version}`;
     const icons = found?.version ? [png(src('icon'), 512, 'any'), png(src('mask'), 512, 'maskable')] : FIE_ICONS;
-    return { status: 200, headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ ...MANIFESTS[app], icons }) };
+    return { status: 200, headers: { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-store' }, body: JSON.stringify({ ...MANIFESTS[app], ...own, icons }) };
   };
 }
 

@@ -5,6 +5,7 @@
 
 import { canGoBack, canGoForward, goBack, goForward } from '../utils/historyNav.js';
 import { html, mount, $ } from '../utils/dom.js';
+import { isSeen, markSeen } from '../services/seen.js';
 import { store } from '../utils/store.js';
 import { timeAgo, money } from '../utils/format.js';
 import { icon } from './icons.js';
@@ -22,8 +23,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
   let actions = [];
 
   const unreadCount = () => {
-    const read = new Set(store.get().readNotificationIds);
-    return getNotifications().filter((n) => !read.has(n.id)).length;
+    return getNotifications().filter((n) => !isSeen(n.id)).length;
   };
 
   function render() {
@@ -93,17 +93,15 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
   /* ---- Popovers ---- */
 
   function notificationsContent() {
-    const read = new Set(store.get().readNotificationIds);
     const items = getNotifications();
-    const unread = items.filter((n) => !read.has(n.id)).length;
+    const unread = unreadCount();
     return html`
       <div class="popover__head">
         <span class="popover__title">Notifications ${unread ? html`<span class="badge badge--accent badge--plain">${unread} new</span>` : ''}</span>
-        ${unread ? html`<button class="btn btn--ghost btn--sm" type="button" data-notif-action="read-all">Mark all as read</button>` : ''}
       </div>
       <div class="popover__section">
         ${items.length ? items.map((n) => html`
-          <a class="notification ${read.has(n.id) ? '' : 'is-unread'}" href="${n.href}" data-notification="${n.id}">
+          <a class="notification ${isSeen(n.id) ? '' : 'is-unread'}" href="${n.href}" data-notification="${n.id}">
             <span class="list-row__icon list-row__icon--${n.kind}">${icon(n.icon === 'message' || n.icon === 'wallet' ? n.icon : n.icon === 'alert' ? 'alert' : NOTIFICATION_ICONS[n.kind] || 'info', 16)}</span>
             <span class="notification__body">
               <span class="notification__title" style="display:block">${n.title}</span>
@@ -121,23 +119,14 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
       label: 'Notifications',
       onOpen: (api) => {
         api.el.addEventListener('click', (event) => {
-          const readAll = event.target.closest('[data-notif-action="read-all"]');
-          const item = event.target.closest('[data-notification]');
-          if (readAll) {
-            store.set({ readNotificationIds: getNotifications().map((n) => n.id) });
-            api.el.innerHTML = String(notificationsContent());
-            render();
-            toast({ title: 'All notifications marked as read', tone: 'success', duration: 2400 });
-          } else if (item) {
-            const ids = new Set(store.get().readNotificationIds);
-            ids.add(item.dataset.notification);
-            store.set({ readNotificationIds: [...ids] });
-            api.close({ restoreFocus: false });
-            render();
-          }
+          if (event.target.closest('[data-notification]')) api.close({ restoreFocus: false });
         });
       },
     });
+    // Opening the list is seeing it; what was new stays highlighted until it closes.
+    markSeen(getNotifications().map((n) => n.id));
+    trigger.querySelector('.icon-btn__dot')?.remove();
+    trigger.setAttribute('aria-label', 'Notifications');
     return pop;
   }
 

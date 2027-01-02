@@ -5,7 +5,11 @@
  *
  * It talks to /api/portal and nothing else; the session is a cookie this
  * script can't read. The link is /portal#<ref>.<code>: the fragment is never
- * sent to a server, and is taken out of the address bar at once.
+ * sent to a server. It stays in the address, and on this device, until the PIN
+ * is chosen (the code then stops working): people refresh, or move from
+ * WhatsApp's browser to their own, before they have chosen one. After that the
+ * address is /portal?t=<ref>, so every tenant keeps an address of their own; it
+ * opens only their sign-in, and nothing without their PIN.
  */
 import { html, mount } from '../utils/dom.js';
 import { icon } from '../components/icons.js';
@@ -28,6 +32,12 @@ const sheet = $('#sheet');
 const REF = 'fie.portal-ref';
 const remember = (ref) => { try { localStorage.setItem(REF, ref); } catch { /* private browsing */ } };
 const remembered = () => { try { return localStorage.getItem(REF) || ''; } catch { return ''; } };
+
+/** In the address, or anywhere in a pasted message. */
+const LINK = /(?:#|[?&]t=)([0-9a-f]{8}-[0-9a-f-]{27})(?:\.([A-Z0-9-]{8,9}))?(?![A-Z0-9-])/i;
+const CODE = 'fie.portal-code';
+const keepCode = (r, c) => { try { if (c) localStorage.setItem(CODE, `${r}.${c}`); else localStorage.removeItem(CODE); } catch { /* private browsing */ } };
+const keptCode = (r) => { try { const [a, c] = (localStorage.getItem(CODE) || '').split('.'); return a === r && c ? c : ''; } catch { return ''; } };
 
 let data = null;
 let sum = null;
@@ -80,24 +90,46 @@ async function api(action, body = {}) {
 
 const FIRST_PHOTO = '/assets/images/interiors/living-luxury.jpg';
 const cta = (label) => html`<span>${label}</span><i aria-hidden="true">${icon('chevronRight', 20)}</i>`;
-const welcome = (top, title, text, body = '') => html`
-  <div class="view signin"><img class="signin__photo" src="${FIRST_PHOTO}" alt="">
+const pictureUrl = (image) => (image.startsWith('assets/') ? `/${image}` : image);
+/** The photo of the property a link is for, asked for once. '' = none, so the portal's own picture. */
+const covers = new Map();
+function coverOf(r) {
+  if (!covers.has(r)) covers.set(r, api('cover', { ref: r }).then((c) => (c.image ? pictureUrl(c.image) : ''), () => ''));
+  return covers.get(r);
+}
+const welcome = (top, title, text, body = '', own = false) => html`
+  <div class="view signin">${own ? html`<img class="signin__photo signin__photo--own" alt="" hidden>` : html`<img class="signin__photo" src="${FIRST_PHOTO}" alt="">`}
     <div class="signin__panel">${top}<h1>${title}</h1><p>${text}</p>${body}</div></div>`;
 const brand = (name, logo) => html`<div class="co"><img src="${logo || FIE_ICON}" alt=""><span>${name}</span></div>`;
 
-function message(title, text, retry = false) {
+/** Screens that need the link take it here, so nobody is left without a way in. */
+const linkForm = () => html`
+  <form class="pad" novalidate data-link>
+    <label for="link">Paste your link here</label>
+    <input class="linkbox" id="link" name="link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…/portal#…" aria-describedby="err">
+    <p class="err" id="err" role="alert"></p>
+    <button class="btn go">${cta('Continue')}</button>
+    <p class="sub">It is in the WhatsApp message or email from your landlord’s office. You choose your PIN next.</p>
+  </form>`;
+
+function message(title, text, retry = false, askLink = false) {
   tabs.hidden = true;
-  mount(main, welcome(brand('Tenant portal'), title, text, retry ? html`<button class="btn go" type="button" data-retry>${cta('Try again')}</button>` : ''));
+  mount(main, welcome(brand('Tenant portal'), title, text, askLink ? linkForm() : retry ? html`<button class="btn go" type="button" data-retry>${cta('Try again')}</button>` : ''));
 }
 
 async function signIn() {
   useFieIcon('portal');
-  if (!ref) return message('Your tenant portal', 'Open the link your landlord’s office sent you. If you can’t find it, ask them for a new one.');
+  ownAddress();
+  if (!ref) return message('Your tenant portal', 'Open the link your landlord’s office sent you, or paste it below. If you can’t find it, ask them for a new one.', false, true);
+  const cover = coverOf(ref);
   let who;
   try { who = await api('info', { ref }); } catch (e) {
-    return message(e.code === 'link_not_found' ? 'This link doesn’t work' : 'Can’t open the portal', e.message, e.code !== 'link_not_found');
+    const gone = e.code === 'link_not_found';
+    return message(gone ? 'This link doesn’t work' : 'Can’t open the portal', gone ? 'The office may have sent you a newer one. Open that, or paste it below.' : e.message, !gone, gone);
   }
-  if (who.needsSetup && !code) return message(`Hello ${who.name}`, `Open the whole link ${who.company} sent you to choose your PIN, or ask them for a new one.`);
+  code ||= keptCode(ref);
+  if (!who.needsSetup) { code = ''; keepCode(); }
+  if (who.needsSetup && !code) return message(`Hello ${who.name}`, `To choose your PIN, open the whole link ${who.company} sent you, or paste it below.`, false, true);
   const setup = who.needsSetup;
   tabs.hidden = true;
   const pin = (name, label, auto) => html`<label for="${name}">${label}</label><input id="${name}" name="${name}" type="password" inputmode="numeric" maxlength="6" autocomplete="${auto}" aria-describedby="err" required>`;
@@ -108,7 +140,13 @@ async function signIn() {
         <p class="err" id="err" role="alert"></p>
         <button class="btn go">${cta(setup ? 'Save PIN and open' : 'Open my account')}</button>
         <p class="sub">${setup ? 'Don’t share your PIN. The office will never ask you for it.' : 'Forgot your PIN? Ask the office to send you a new link.'}</p>
-      </form>`));
+      </form>`, true));
+  const img = main.querySelector('.signin__photo');
+  const src = await cover;
+  img.addEventListener('error', () => { img.src = FIRST_PHOTO; }, { once: true });
+  img.classList.toggle('signin__photo--own', Boolean(src));
+  img.src = src || FIRST_PHOTO;
+  img.hidden = false;
 }
 
 main.addEventListener('submit', async (event) => {
@@ -117,6 +155,11 @@ main.addEventListener('submit', async (event) => {
   if (form.hasAttribute('data-report')) return sendReport(form);
   if (form.hasAttribute('data-message')) return sendMessage(form);
   if (form.hasAttribute('data-pay')) return sendPayment(form);
+  if (form.hasAttribute('data-link')) {
+    if (readLink(form.link.value)) return start();
+    form.querySelector('#err').textContent = 'That isn’t the whole link. Copy all of it from the message, then paste it here.';
+    return form.link.focus();
+  }
   const setup = form.dataset.setup === 'true';
   const err = form.querySelector('#err');
   const button = form.querySelector('.btn');
@@ -129,8 +172,13 @@ main.addEventListener('submit', async (event) => {
   try {
     await api(setup ? 'setup' : 'signin', setup ? { ref, code, pin } : { ref, pin });
     code = '';
+    keepCode();
     await start();
-  } catch (e) { button.disabled = false; form.pin.value = ''; if (form.again) form.again.value = ''; fail(e.message); }
+  } catch (e) {
+    // A used or expired link: don't offer its code again.
+    if (['invalid_code', 'code_expired', 'code_blocked'].includes(e.code)) keepCode();
+    button.disabled = false; form.pin.value = ''; if (form.again) form.again.value = ''; fail(e.message);
+  }
 });
 
 /* ---- Screens ---------------------------------------------------------- */
@@ -157,8 +205,24 @@ const repairMoved = (r) => r.status !== 'open' || Boolean(r.scheduledFor);
 const repairRow = (r, seen) => { const [label, tone] = REPAIR[r.status] || REPAIR.open; const step = Math.max(0, STEPS.indexOf(r.status)); return html`<div class="item"><span class="ic">${icon(r.status === 'resolved' ? 'check' : 'wrench', 20)}</span><span><strong>${r.title}</strong><small>${CATEGORY[r.category] || r.category} · ${repairNote(r)}</small><span class="steps" aria-hidden="true">${STEPS.map((_, n) => html`<i class="${n <= step ? 'on' : ''}"></i>`)}</span>${repairMoved(r) && !seen.has(repairKey(r)) ? html`<small class="new">New update</small>` : ''}${photoLine('repair', r.id, r.status !== 'resolved', REPAIR_PHOTOS)}</span><span class="tag ${tone}">${label}</span></div>`; };
 const reportList = () => { const seen = seenUpdates(); return data.repairs.length ? html`<section><h2>Your reports</h2><div class="card list">${data.repairs.map((r) => repairRow(r, seen))}</div></section>` : ''; };
 /** Their repairs have been looked at: nothing about them counts as new any more. */
-const keepSeen = (ids) => { try { localStorage.setItem(SEEN(), JSON.stringify(ids)); } catch { /* private browsing */ } };
-const markRepairsSeen = () => { const seen = seenUpdates(); keepSeen(updates().map((u) => u.id).filter((id) => seen.has(id) || id.startsWith('repair-'))); };
+const keepSeen = (ids) => { try { localStorage.setItem(SEEN(), JSON.stringify(ids.slice(-1000))); } catch { /* private browsing */ } };
+let seenOnServer = null;
+function addSeen(ids) {
+  const seen = new Set([...seenUpdates(), ...ids]);
+  keepSeen([...seen]);
+  const add = seenOnServer ? [...seen].filter((id) => !seenOnServer.has(id)) : [];
+  if (!add.length) return;
+  const known = seenOnServer;
+  add.forEach((id) => known.add(id));
+  api('seen', { add }).catch(() => add.forEach((id) => known.delete(id)));
+}
+/** What the server remembers, joined with this phone's. Taken out of `got`: it is not one of their records. */
+function joinSeen(got) {
+  seenOnServer = Array.isArray(got.seen) ? new Set(got.seen) : null;
+  delete got.seen;
+  addSeen(seenOnServer ? [...seenOnServer] : []);
+}
+const markRepairsSeen = () => addSeen(updates().map((u) => u.id).filter((id) => id.startsWith('repair-')));
 let sent = false;
 
 async function sendReport(form) {
@@ -178,7 +242,7 @@ async function sendReport(form) {
   show();
 }
 async function reload() {
-  try { const got = await api('data'); got.repairs ??= data.repairs; got.messages ??= data.messages; keepExtras(got); data = got; sum = summarise(data, ymd()); } catch { /* shown next time */ }
+  try { const got = await api('data'); joinSeen(got); got.repairs ??= data.repairs; got.messages ??= data.messages; keepExtras(got); data = got; sum = summarise(data, ymd()); } catch { /* shown next time */ }
 }
 /** One slow answer must not make payments and photos disappear. */
 const keepExtras = (got) => { if (!got.bills && data.bills) Object.assign(got, { bills: data.bills, appIcon: data.appIcon }); if (!got.notices && data.notices) Object.assign(got, { notices: data.notices, photos: data.photos, payTo: data.payTo }); };
@@ -383,7 +447,8 @@ const when = (at) => new Date(at).toLocaleString('en-GB', { day: 'numeric', mont
 const bubble = (m) => html`<div class="bubble ${m.fromTenant ? 'me' : ''}"><small>${m.fromTenant ? 'You' : m.author ? `${m.author}, ${data.company.name}` : data.company.name} · ${TOPIC[m.topic]}</small><p>${m.text}</p><small>${when(m.at)}</small></div>`;
 const bubbles = () => (data.messages.length ? data.messages.map(bubble) : html`<p class="sub">No messages yet. Write to the office below.</p>`);
 
-/* Updates: worked out from their own records; which ones were seen stays on this phone. */
+/* Updates: worked out from their own records; which ones were seen is kept with the tenant
+   (migration 0031), and on this phone for when that can't be reached. */
 const SEEN = () => `fie.portal-seen.${ref}`;
 const seenUpdates = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN()) || '[]')); } catch { return new Set(); } };
 const openBills = () => sum.charges.filter((c) => c.bill && c.leftMinor);
@@ -415,7 +480,7 @@ async function pull(seen) {
   try { data.messages = (await api('messages', seen ? { seen } : {})).messages; } catch { /* next time */ }
 }
 function markSeen() {
-  keepSeen(updates().map((u) => u.id));
+  addSeen(updates().map((u) => u.id));
   const last = data.messages.at(-1)?.id;
   if (data.messages.some((m) => m.unread)) pull(last).then(() => { if (data) drawTabs(); });
 }
@@ -443,6 +508,7 @@ async function refresh() {
   let got;
   try { got = await api('data'); } catch { return; /* next time */ }
   if (!data || got.ref !== ref) return;
+  joinSeen(got);
   const records = (d) => JSON.stringify({ ...d, messages: null });
   const last = data.messages?.at(-1)?.id;
   got.repairs ??= data.repairs;
@@ -500,8 +566,8 @@ async function loadHomes() {
 }
 const homeOf = (id) => homes?.homes?.[id] || {};
 function housePhoto(id) {
-  const src = homes?.images?.[homeOf(id).propertyId];
-  return src ? html`<img src="${src.startsWith('assets/') ? `/${src}` : src}" alt="">` : html`<span class="nophoto">${icon('building', 56)}</span>`;
+  const src = homeOf(id).image || homes?.images?.[homeOf(id).propertyId];
+  return src ? html`<img src="${pictureUrl(src)}" alt="">` : html`<span class="nophoto">${icon('building', 56)}</span>`;
 }
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const roomList = (id) => { const h = homeOf(id); return [h.bedrooms > 0 && ['bed', h.bedrooms, h.bedrooms === 1 ? 'Bed' : 'Beds'], h.bathrooms > 0 && ['bath', h.bathrooms, h.bathrooms === 1 ? 'Bath' : 'Baths'], h.sizeSqm > 0 && ['ruler', h.sizeSqm, 'sqm']].filter(Boolean); };
@@ -687,7 +753,7 @@ const VIEWS = {
       return html`<div class="view">${head('Contact the office')}
         <p>If a payment is missing or a figure looks wrong, send the office your receipt or transfer reference.</p>${officeDetails()}</div>`;
     }
-    const topic = data.messages.findLast((m) => !m.fromTenant)?.topic || (sum.owedMinor ? 'rent' : 'general');
+    const topic = [...data.messages].reverse().find((m) => !m.fromTenant)?.topic || (sum.owedMinor ? 'rent' : 'general');
     return html`
       <div class="view">${head('Messages')}
         <div class="cols"><div class="col">
@@ -805,12 +871,12 @@ document.addEventListener('click', async (event) => {
     loaded.clear();
     homes = null;
     history.replaceState(null, '', location.pathname);
-    signIn();
+    signIn(); // puts their own address back
   }
 });
 
 /** The portal's icon is the company's logo. */
-const followIcon = () => { if (data.appIcon) useCompanyIcon('portal', data.appIcon.company, data.appIcon.version); };
+const followIcon = () => { if (data.appIcon) useCompanyIcon('portal', data.appIcon.company, data.appIcon.version, ref); };
 useLastIcon('portal');
 
 async function start() {
@@ -821,6 +887,8 @@ async function start() {
     data = got;
     ref = got.ref;
     remember(ref);
+    joinSeen(data);
+    ownAddress(true);
     sum = summarise(data, ymd());
     document.title = `${data.company.name} · Tenant portal`;
     show(false);
@@ -833,14 +901,21 @@ async function start() {
   }
 }
 
-function readLink() {
-  const link = /^#([0-9a-f-]{36})(?:\.([A-Z0-9-]{8,9}))?$/i.exec(location.hash);
+/** This tenant's own address, keeping the open tab. A link not used yet stays until they are in. */
+function ownAddress(signedIn = false) {
+  const unused = LINK.test(location.hash);
+  if (!ref || (unused && !signedIn)) return;
+  const at = `${location.pathname}?t=${ref}${unused ? '' : location.hash}`;
+  if (at !== location.pathname + location.search + location.hash) history.replaceState(null, '', at);
+}
+function readLink(from = location.hash) {
+  const link = LINK.exec(from);
   if (!link) return false;
   [, ref, code = ''] = link;
   remember(ref);
-  history.replaceState(null, '', location.pathname);
+  if (code) keepCode(ref, code);
   return true;
 }
 window.addEventListener('hashchange', () => { if (readLink()) start(); else show(); });
-if (!readLink()) ref = remembered();
+if (!readLink() && !readLink(location.search)) ref = remembered();
 start();

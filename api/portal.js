@@ -9,6 +9,7 @@
  *
  * Tenants (no FIE account; each call rate limited per network address):
  *   info    { ref }            → { company, name, needsSetup }
+ *   cover   { ref }            → { image } the photo of their property, behind the PIN
  *   setup   { ref, code, pin } → signs in (HttpOnly cookie)
  *   signin  { ref, pin }       → signs in
  *   data    {}                 → that tenant's own records only
@@ -18,6 +19,7 @@
  *   addPhoto { kind: repair|payment|profile, entity, data }   → { id }; data is a small base64 JPEG
  *   photo   { id } → { data }        removePhoto {} → their own portrait
  *   homes   {} → photos and room details of their own homes (once per visit)
+ *   seen { add }             → ids of the updates they have seen, `add` included
  *   messages { seen? }        → their messages; everything up to `seen` is read
  *   message { topic, text }    → a message to the office
  *   signout {}
@@ -105,6 +107,12 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
     const r = await svc('svc_portal_info', { p_ref: input.ref });
     return r ? json(200, r) : json(404, { error: 'link_not_found' });
   }
+  async function cover(input, headers) {
+    if (await limited('cover', headers, 60, 600)) return json(429, { error: 'too_many_attempts' });
+    // Before migration 0030 there is none: the portal shows its own picture.
+    const r = await svc('svc_portal_cover', { p_ref: input.ref }).catch(() => null);
+    return json(200, { image: r?.image || null });
+  }
   async function setup(input, headers) {
     const problem = pinProblem(input.pin);
     if (problem) return json(400, { error: 'weak_pin', message: problem });
@@ -137,7 +145,15 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
     const extras = await svc('svc_portal_extras', who).catch(() => null);
     // Bills' references and notes, and the company's app icon (migration 0025): the same.
     const more = await svc('svc_portal_bills', who).catch(() => null);
-    return json(200, { ...r, ...(more?.bills ? { bills: more.bills, appIcon: more.appIcon } : {}), ...(extras && Array.isArray(extras.notices) ? extras : {}), ...(Array.isArray(repairs) ? { repairs } : {}), ...(Array.isArray(messages) ? { messages } : {}), ref: s.ref });
+    // Updates they have already seen (migration 0031): until then, kept on the phone only.
+    const seen = await svc('svc_portal_seen', who).catch(() => null);
+    return json(200, { ...r, ...(Array.isArray(seen) ? { seen } : {}), ...(more?.bills ? { bills: more.bills, appIcon: more.appIcon } : {}), ...(extras && Array.isArray(extras.notices) ? extras : {}), ...(Array.isArray(repairs) ? { repairs } : {}), ...(Array.isArray(messages) ? { messages } : {}), ref: s.ref });
+  }
+  async function seen(input, headers) {
+    const s = readSession(headers);
+    if (!s) return json(401, { error: 'not_signed_in' });
+    const add = (Array.isArray(input.add) ? input.add : []).filter((id) => typeof id === 'string' && id && id.length <= 200).slice(0, 1000);
+    return json(200, { seen: await svc('svc_portal_seen', { p_ref: s.ref, p_epoch: s.epoch, p_add: add }) });
   }
   async function messages(input, headers) {
     const s = readSession(headers);
@@ -207,13 +223,14 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
       if (input.action === 'signout') return json(200, { ok: true }, cookie('', 0));
       if (input.action === 'data') return await data(headers);
       if (input.action === 'homes') return await homes(input, headers);
+      if (input.action === 'seen') return await seen(input, headers);
       if (input.action === 'messages') return await messages(input, headers);
       if (input.action === 'message') return await message(input, headers);
       if (input.action === 'report') return await report(input, headers);
       if (['pay', 'payDetails'].includes(input.action)) return await pay(input, headers);
       if (['addPhoto', 'photo', 'removePhoto'].includes(input.action)) return await photo(input, headers);
-      if (!['info', 'setup', 'signin'].includes(input.action) || !UUID.test(input.ref || '')) return json(400, { error: 'invalid_request' });
-      return await { info, setup, signin }[input.action](input, headers);
+      if (!['info', 'cover', 'setup', 'signin'].includes(input.action) || !UUID.test(input.ref || '')) return json(400, { error: 'invalid_request' });
+      return await { info, cover, setup, signin }[input.action](input, headers);
     } catch (e) {
       const code = e.code || 'server_error';
       return json({ no_access: 403, outside_clearance: 403, not_found: 404, not_signed_in: 401, invalid_report: 400, no_current_lease: 409, too_many_reports: 429, invalid_message: 400, too_many_messages: 429, invalid_payment: 400, invalid_photo: 400, already_sent: 409, already_reviewed: 409, too_many_payments: 429, too_many_photos: 429 }[code] || 502, { error: code });

@@ -302,6 +302,13 @@ function mock(method, url, headers, raw) {
       n.updatedAt = new Date().toISOString();
       return { status: 200, body: { ok: true } };
     }
+    if (fn === 'seen_updates_mine') {
+      if (!roleIn(me, body.p_company)) return fail(400, 'no_access');
+      const mine = `${me.id}.${body.p_company}`;
+      state.seen ??= {};
+      state.seen[mine] = [...new Set([...(state.seen[mine] || []), ...body.p_add])];
+      return { status: 200, body: state.seen[mine] };
+    }
     if (state.notices && fn === 'tenant_faces') { if (body.p_ids) state.faceCalls = (state.faceCalls || 0) + 1; return { status: 200, body: state.photos.filter((f) => f.kind === 'profile' && (!body.p_ids || body.p_ids.includes(f.entity))).map((f) => ({ tenant: f.entity, id: f.id, ...(body.p_ids ? { data: f.data } : {}) })) }; }
     if (state.notices && fn === 'tenant_photo_list') return { status: 200, body: state.photos.filter((f) => f.kind === body.p_kind && (f.entity === body.p_entity)) };
     if (state.notices && fn === 'set_tenant_photo') {
@@ -640,6 +647,19 @@ await step('tenant payments and photos', async () => {
   state.notices = [notice];
   await ev(`document.dispatchEvent(new Event('visibilitychange'))`);
   await until(`document.querySelector('[data-nav="notices"] .nav-link__count')?.textContent === '1'`, 'payment to confirm counted in the menu');
+  await until(`document.querySelector('[data-action="notifications"] .icon-btn__dot')`, 'the bell has something new');
+  await click('[data-action="notifications"]');
+  await until(`document.querySelector('[data-notification].is-unread')`, 'new notifications highlighted');
+  check('opening the bell marks everything as seen', await ev(`!document.querySelector('[data-action="notifications"] .icon-btn__dot')`));
+  await sleep(300);
+  await ev(`(()=>{for (const k of Object.keys(localStorage)) if (k.startsWith('fie.seen.')) localStorage.removeItem(k); location.reload()})()`);
+  await sleep(500);
+  await until(`document.querySelector('[data-nav="notices"] .nav-link__count')?.textContent === '1'`, 'signed in again as if on another device');
+  await sleep(500);
+  await click('[data-action="notifications"]');
+  await until(`document.querySelector('[data-notification]')`, 'the bell again');
+  check('…and it stays seen on another device', await ev(`!document.querySelector('[data-notification].is-unread')`));
+  await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
   await ev(`location.hash = '#/confirm-payments'`);
   await until(`document.querySelector('.pay-notice.is-flagged')`, 'flagged payment');
   check('a payment without its ID and reference is flagged', /Missing: transaction ID and reference/.test(await text('.pay-notice')) && /Kofi <b>Boadu<\/b>/.test(await text('.pay-notice')));

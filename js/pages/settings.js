@@ -95,7 +95,7 @@ export default async function settingsPage(ctx) {
               ${badge('Follows system', '')}
             </div>
             <div class="setting-row">
-              <div><div class="setting-row__title">Clear saved interface preferences</div><div class="setting-row__text">Resets the sidebar, selected organisation and read notifications stored in this browser.</div></div>
+              <div><div class="setting-row__title">Clear saved interface preferences</div><div class="setting-row__text">Resets the sidebar and the selected organisation stored in this browser.</div></div>
               <button class="btn btn--secondary btn--sm" type="button" data-action="clear-prefs">Clear</button>
             </div>
           </article>
