@@ -140,7 +140,12 @@ every payment is marked *manually recorded* (`verification: manual`).
 | **Team & access** | `#/team`, `#/team/:id`: mini accounts for G29's published team (names, job titles, groups and headshots from the G29 website; roles and `@example.com` emails are demonstration values), plus the demo account. Each person has a **role** (Owner, Portfolio manager, Accounts, Administration, Facilities supervisor, Facility officer) that sets *no access / view only / view & change* for each area, and a **clearance**: all properties, or only the properties in their charge. A facility officer sees only their properties, with those rooms, tenants and maintenance, and no money or leases. Owners and portfolio managers add members, change roles, **add or remove the properties in someone's charge** straight from their profile, suspend / reactivate (nothing is deleted), and *Sign in as them* to check what they see. Menus, search, the Overview, buttons and record pages all follow the role; pages outside it show *No access*. |
 | **Controls** | Integer amounts only; every financial write is audited (who, when, before/after); reversal instead of deletion; duplicate references refused; balances recomputed from allocations, never stored. Deleting a whole property, lease or tenant (typed confirmation) is the only path that removes payments, and it is audited. |
 
-**Access control is demonstration only.** The checks run in the browser
+**With real company accounts the server decides what each person is sent** (migration
+`0019_staff_see_only_their_records.sql`): records outside their properties, and details their
+role doesn't include, never leave the database, and their saves are merged into the full
+records. Deploy the app before running that migration.
+
+**In the demo, access control is demonstration only.** The checks run in the browser
 (`js/services/access.js`: lists filtered by clearance, every write checked in
 `repository.js`, pages guarded in `app.js`), so they shape what each person
 sees but are not security. With Supabase the same rules are enforced by Row

@@ -120,7 +120,7 @@ export default async function tenantDetailPage(ctx) {
         <h3 class="eyebrow" style="margin:18px 0 8px">Identification &amp; work</h3>
         ${kv([
           ...(company ? [] : [['Gender', t.genderInUse ? html`${t.genderInUse === 'female' ? 'Female' : 'Male'}${t.genderFromName ? html` <span class="meta">(from the name)</span>` : ''}` : '']]),
-          ['ID', t.idNumber ? html`${t.idTypeLabel} · <span class="num">${t.idNumber}</span>` : ''],
+          !repo.canSeeTenantId() ? null : ['ID', t.idNumber ? html`${t.idTypeLabel} · <span class="num">${t.idNumber}</span>` : ''],
           [company ? 'Business sector' : 'Occupation', t.occupation],
           company ? null : ['Employer', t.employer],
           company ? null : ['Nationality', t.nationality],

@@ -51,7 +51,15 @@ async function http(path, { method = 'GET', token, key = ANON, body, headers = {
   return { ok: res.ok, status: res.status, data, code: data?.message || data?.code || data?.error || '', hint: data?.hint || '' };
 }
 const admin = (path, opts = {}) => http(path, { ...opts, key: SERVICE, token: SERVICE });
-const rpc = (token, name, args = {}) => http(`/rest/v1/rpc/${name}`, { method: 'POST', token, body: args });
+// Like the app, a save says what the person could see when they last loaded (migration 0019).
+const views = new Map();
+const rpc = async (token, name, args = {}) => {
+  const view = views.get(`${token} ${args.p_company}`);
+  const body = name === 'save_sections' && view ? { ...args, p_versions: { ...args.p_versions, _view: view } } : args;
+  const r = await http(`/rest/v1/rpc/${name}`, { method: 'POST', token, body });
+  if (name === 'load_workspace' && r.ok) views.set(`${token} ${args.p_company}`, r.data.view);
+  return r;
+};
 const select = (token, table, query = 'select=*') => http(`/rest/v1/${table}?${query}`, { token });
 const insert = (token, table, row) => http(`/rest/v1/${table}`, { method: 'POST', token, body: row, headers: { Prefer: 'return=minimal' } });
 const patch = (token, table, filter, row) => http(`/rest/v1/${table}?${filter}`, { method: 'PATCH', token, body: row, headers: { Prefer: 'return=representation' } });

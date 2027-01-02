@@ -40,6 +40,7 @@ const state = {
   authority: null,
   version: 0,         // the company's overall version (any save bumps it)
   sections: {},       // section → version this copy was loaded or saved at
+  view: null,         // key for what this person could see when it was loaded (migration 0019)
   readable: new Set(),
   snapshot: {},       // section → JSON last loaded or saved (to find changes)
   dirty: false,
@@ -276,6 +277,8 @@ function adopt(w) {
   state.authority = w.authority;
   state.version = w.version;
   state.sections = { ...(w.sections || {}) };
+  // What this person could see when it was loaded (migration 0019): sent back with every save.
+  state.view = w.view || null;
   state.readable = new Set(w.readable || SECTIONS);
 }
 
@@ -355,7 +358,7 @@ export async function flush() {
   if (!Object.keys(sections).length) { setStatus('saved'); return; }
   state.saving = (async () => {
     try {
-      const r = await sb.rpc('save_sections', { p_company: state.company.id, p_sections: sections, p_versions: versions });
+      const r = await sb.rpc('save_sections', { p_company: state.company.id, p_sections: sections, p_versions: { ...versions, ...(state.view ? { _view: state.view } : {}) } });
       state.version = r.version;
       Object.assign(state.sections, r.sections);
       Object.assign(state.snapshot, texts);

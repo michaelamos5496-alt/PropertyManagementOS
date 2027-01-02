@@ -38,11 +38,12 @@ export * from './briefingService.js';
 export { onDataChange } from './demoDatabase.js';
 export {
   can, canSeeRecord, canSeeProperty, moduleOfPath, memberForEmail, PermissionError, withChannel, currentChannel,
+  canSeeTenantId,
 } from './access.js';
 export { ValidationError } from './errors.js';
 export { suggestAllocation } from './ledger.js';
 export { isCloud } from './environment.js';
-import { setActorByEmail, setActorByUserId, actor, actorName, accessOf, assertCan, can, moduleOfPath, canSeeRecord, PermissionError, withChannel } from './access.js';
+import { setActorByEmail, setActorByUserId, actor, actorName, accessOf, assertCan, can, moduleOfPath, canSeeRecord, canSeeTenantId, PermissionError, withChannel } from './access.js';
 import { audit } from './audit.js';
 import { saveQuietly } from './demoDatabase.js';
 import { isCloud } from './environment.js';
@@ -830,7 +831,7 @@ export async function search(orgId, query) {
         preview: {
           kind: 'tenant', id: t.id, name: t.name, typeLabel: d.typeLabel, status: d.status, statusLabel,
           contactName: t.type === 'company' ? t.contactName : null, phone: t.phone, otherPhone: t.altPhone || null, email: t.email || null,
-          idLabel: t.idNumber ? `${d.idTypeLabel || 'ID'} ${t.idNumber}` : null, occupation: t.occupation || null, employer: t.employer || null,
+          idLabel: t.idNumber && canSeeTenantId() ? `${d.idTypeLabel || 'ID'} ${t.idNumber}` : null, occupation: t.occupation || null, employer: t.employer || null,
           emergency: t.emergencyName ? `${t.emergencyName}${t.emergencyRelation ? ` (${t.emergencyRelation})` : ""}${t.emergencyPhone ? ` · ${t.emergencyPhone}` : ''}` : null,
           propertyId: d.propertyId, propertyName: d.propertyName, unitId: d.unitId, unitLabel: d.unitLabel,
           leaseId: d.leaseId, leaseStatus: d.leaseStatus, leaseStart: d.leaseStart, leaseEnd: d.leaseEnd, leaseCount: d.leaseCount,

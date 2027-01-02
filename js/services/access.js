@@ -109,6 +109,9 @@ export function can(module, level = 'view') {
   return (LEVELS[accessOf(member)[module]] ?? 0) >= LEVELS[level];
 }
 
+/** ID numbers: people who manage tenants, or see leases or money. The server sends them to nobody else (migration 0019). */
+export const canSeeTenantId = () => can('tenants', 'manage') || can('leases') || can('finance');
+
 /** Property ids the member may see, or null for every property. */
 export function scopeIds(member = actor()) {
   if (!member || member.scope !== 'assigned') return null;

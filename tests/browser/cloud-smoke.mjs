@@ -245,7 +245,7 @@ function mock(method, url, headers, raw) {
       const c = state.companies.find((x) => x.id === body.p_company); const w = state.workspaces[c.id];
       const readable = readableFor(m.role);
       return { status: 200, body: { company: { id: c.id, name: c.name, city: c.city, currency: c.currency, isDemo: c.is_demo }, role: m.role, authority: m.authority,
-        version: w.version, updatedAt: w.updatedAt, readable, sections: versionsOf(c.id),
+        version: w.version, updatedAt: w.updatedAt, readable, view: `view-${m.role}`, sections: versionsOf(c.id),
         data: Object.assign({}, ...readable.map((s) => w.sections[s].data)),
         members: state.members.filter((x) => x.company_id === c.id).map((x) => ({ userId: x.user_id, email: x.email, name: x.display_name, role: x.role, authority: x.authority, signIn: x.sign_in, status: x.status })), invites: [] } };
     }
@@ -262,6 +262,8 @@ function mock(method, url, headers, raw) {
       const m = memberOf(me, body.p_company);
       if (!m) return fail(400, 'no_access');
       const w = state.workspaces[body.p_company];
+      // Migration 0019: every save says what the person could see when they loaded.
+      if (body.p_versions?._view !== `view-${m.role}`) return fail(400, 'app_updated');
       for (const [s, data] of Object.entries(body.p_sections || {})) {
         if (!SECTIONS.includes(s)) return fail(400, 'invalid_section');
         if (Object.keys(data).some((k) => sectionOf(k) !== s)) return fail(400, 'invalid_workspace');

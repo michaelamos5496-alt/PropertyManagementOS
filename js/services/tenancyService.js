@@ -31,6 +31,7 @@ import {
   restoreLeaseCharges, supersedeLeaseSchedule,
 } from './financeService.js';
 import { ValidationError } from './errors.js';
+import { canSeeTenantId } from './access.js';
 import { ymd, toDay, addDays, addMonths, endOfTerm, isDay, daysBetweenDays } from '../utils/dates.js';
 import { date as fmtDate } from '../utils/format.js';
 import { RENT_FREQUENCIES, TENANT_ID_TYPES, TENANT_TYPES, TERMINATION_REASONS } from '../data/catalog.js';
@@ -198,7 +199,7 @@ export function describeTenant(tenant, now = new Date()) {
     status,
     archived: Boolean(tenant.archivedAt),
     typeLabel: TENANT_TYPES[tenant.type] || tenant.type,
-    missingDetails: [['email', 'email'], ['postalAddress', 'address'], ['idNumber', 'ID']].filter(([k]) => !tenant[k]).map(([, label]) => label),
+    missingDetails: [['email', 'email'], ['postalAddress', 'address'], ['idNumber', 'ID']].filter(([k]) => !tenant[k] && (k !== 'idNumber' || canSeeTenantId())).map(([, label]) => label),
     genderInUse: tenantGender(tenant),
     genderFromName: tenant.type === 'individual' && !['female', 'male', 'unknown'].includes(tenant.gender) && Boolean(tenantGender(tenant)),
     idTypeLabel: TENANT_ID_TYPES[tenant.idType] || '',
