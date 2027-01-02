@@ -21,6 +21,7 @@ import { openUnitForm, openSplitBedsForm, openCombineRoomForm, archiveWithConfir
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { tenancyCard, leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
+import { isWhole, unitName } from '../utils/unitName.js';
 
 const notFound = (propertyId) => ({
   title: 'Unit not found',
@@ -62,7 +63,7 @@ export default async function unitDetailPage(ctx) {
   const gallery = u.images.length ? html`
     <div class="unit-gallery">
       <div class="unit-gallery__main" data-swipe="always" data-swipe-label="Photos of unit ${u.label}" data-main-photo>
-        ${u.images.map((src, i) => html`<div class="unit-gallery__slide"><img src="${src}" alt="Unit ${u.label}, photo ${i + 1} of ${u.images.length}" ${i ? 'loading="lazy"' : ''} draggable="false"></div>`)}
+        ${u.images.map((src, i) => html`<div class="unit-gallery__slide"><img src="${src}" alt="${unitName(u.label)}, photo ${i + 1} of ${u.images.length}" ${i ? 'loading="lazy"' : ''} draggable="false"></div>`)}
       </div>
       ${u.images.length > 1 ? html`
         <div class="unit-gallery__thumbs" role="group" aria-label="Photos">
@@ -82,7 +83,7 @@ export default async function unitDetailPage(ctx) {
     <section class="property-head unit-head">
       <div>
         <p class="page-head__meta"><a class="unit-head__crumb" href="${propertyHref}">${p.name}</a> · ${u.placement}${u.room ? html` · <a class="unit-head__crumb" href="${roomHref}">Room ${u.room}</a>` : ''}</p>
-        <h1 class="display page-head__title" style="max-width:none">Unit ${u.label}</h1>
+        <h1 class="display page-head__title" style="max-width:none">${isWhole(u.label) ? p.name : unitName(u.label)}</h1>
         <p class="page-head__lede">${u.room ? `Bed ${u.bed} in room ${u.room} · ` : ''}${u.variantName || u.typeLabel}${u.sizeSqm ? ` · ${u.sizeSqm} m²` : ''}</p>
         <div class="property-head__tags">
           <span class="glass-tag"><span class="status-dot" style="--dot:var(--unit-${u.status})"></span>${UNIT_STATUS[u.status].label}</span>
@@ -223,15 +224,15 @@ export default async function unitDetailPage(ctx) {
     issue: () => actions.logMaintenance({ propertyId: p.id, unitId: u.id }),
     payment: () => actions.recordPayment(u.openChargeId),
     lease: () => actions.newLease({ propertyId: p.id, unitId: u.id }),
-    archive: () => archiveWithConfirm('unit', u.id, `Unit ${u.label}`),
-    restore: () => restoreArchived('unit', u.id, `Unit ${u.label}`),
-    delete: () => deleteWithConfirm('unit', u.id, `Unit ${u.label}`, { onDone: () => ctx.navigate(propertyHref) }),
+    archive: () => archiveWithConfirm('unit', u.id, `${unitName(u.label)}`),
+    restore: () => restoreArchived('unit', u.id, `${unitName(u.label)}`),
+    delete: () => deleteWithConfirm('unit', u.id, `${unitName(u.label)}`, { onDone: () => ctx.navigate(propertyHref) }),
   };
 
   return {
-    title: `Unit ${u.label} · ${p.name}`,
+    title: isWhole(u.label) ? p.name : `${unitName(u.label)} · ${p.name}`,
     hero: 'compact',
-    breadcrumbs: [{ label: 'Properties', href: '#/properties' }, { label: p.name, href: propertyHref }, ...(u.room ? [{ label: `Room ${u.room}`, href: roomHref }] : []), { label: u.room ? `Bed ${u.bed}` : `Unit ${u.label}` }],
+    breadcrumbs: [{ label: 'Properties', href: '#/properties' }, { label: p.name, href: propertyHref }, ...(u.room ? [{ label: `Room ${u.room}`, href: roomHref }] : []), { label: u.room ? `Bed ${u.bed}` : `${unitName(u.label)}` }],
     actions: editable ? [
       { id: 'more', label: 'More', icon: 'more' },
       { id: 'edit', label: 'Edit unit', icon: 'edit', variant: 'primary' },
@@ -250,7 +251,7 @@ export default async function unitDetailPage(ctx) {
           'divider',
           { id: 'archive', label: 'Archive unit', icon: 'archive', danger: true, disabled: let_ || Boolean(u.upcomingLease), hint: let_ || u.upcomingLease ? 'Let or pre-let units can’t be archived' : '' },
           { id: 'delete', label: 'Delete unit', icon: 'trash', danger: true },
-        ], (choice) => run[choice]?.(), { label: `Unit ${u.label} actions` });
+        ], (choice) => run[choice]?.(), { label: `${unitName(u.label)} actions` });
         return;
       }
       run[id]?.();
@@ -289,7 +290,7 @@ export default async function unitDetailPage(ctx) {
         const g = el.dataset.setGender;
         try {
           await repo.setRoomGender(u.id, { gender: g });
-          toast({ title: `${u.room ? `Room ${u.room}` : `Unit ${u.label}`} is ${g ? `for ${repo.catalog.HOSTEL_GENDERS[g].label.toLowerCase()}` : 'set to automatic: it follows its tenants'}`, tone: 'success' });
+          toast({ title: `${u.room ? `Room ${u.room}` : `${unitName(u.label)}`} is ${g ? `for ${repo.catalog.HOSTEL_GENDERS[g].label.toLowerCase()}` : 'set to automatic: it follows its tenants'}`, tone: 'success' });
         } catch (error) { toast({ title: 'Couldn’t change it', text: error.message, tone: 'danger' }); }
       }));
       bindLeaseActions(root, cleanup, (id) => [u.lease, u.upcomingLease, ...u.leaseHistory].find((l) => l?.id === id));

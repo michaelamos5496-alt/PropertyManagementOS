@@ -14,6 +14,7 @@ import { cardHead, emptyState, avatar } from '../components/ui.js';
 import {
   periodPicker, bindPeriodPicker, kpi, pairChart, periodFromQuery, queryNav, ledgerRow, pageHead,
 } from '../components/financeViews.js';
+import { unitName } from '../utils/unitName.js';
 
 const TX_ICON = {
   payment: ['wallet', 'in'],
@@ -74,7 +75,7 @@ export default async function financePage(ctx) {
               <a class="ledger-row" href="#/tenants/${t.tenantId}?tab=financial">
                 ${avatar(t.tenantName, { size: 'sm', tenant: t.tenantId })}
                 <span style="min-width:0"><span class="ledger-row__title" style="display:block">${t.tenantName}</span>
-                <span class="ledger-row__sub" style="display:block">${t.propertyName} · Unit ${t.unitLabel}</span></span>
+                <span class="ledger-row__sub" style="display:block">${t.propertyName} · ${unitName(t.unitLabel)}</span></span>
                 <span class="ledger-row__amount num ${t.overdue ? 'text-danger' : ''}">${money(t.outstanding)}<small>${t.daysOverdue ? `oldest ${pluralize(t.daysOverdue, 'day')} overdue` : 'due today'}</small></span>
               </a>`)}
           </div>` : emptyState({ iconName: 'checkCircle', title: 'Nothing outstanding', text: 'Every charge due so far is paid.' })}

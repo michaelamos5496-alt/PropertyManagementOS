@@ -16,6 +16,7 @@ import {
 import { openReversePaymentForm } from '../components/financeForms.js';
 import { noticesToCheck } from '../services/paymentNotices.js';
 import { sendReceipt } from '../components/sendOnWhatsApp.js';
+import { unitName } from '../utils/unitName.js';
 
 const LIMIT = 250;
 const { PAYMENT_METHODS } = repo.catalog;
@@ -73,7 +74,7 @@ export default async function paymentsPage(ctx) {
                   <td class="num nowrap">${date(p.paidOn)}</td>
                   <td class="num nowrap"><a href="#/payments/${p.id}">${p.reference}</a><span class="table__sub">${p.receiptNumber}</span></td>
                   <td><a href="#/tenants/${p.tenantId}?tab=financial">${p.tenantName}</a></td>
-                  <td>${p.propertyName}<span class="table__sub">Unit ${p.unitLabel}</span></td>
+                  <td>${p.propertyName}<span class="table__sub">${unitName(p.unitLabel)}</span></td>
                   <td>${p.method}${p.momoNetwork ? html`<span class="table__sub">${repo.catalog.MOMO_NETWORKS[p.momoNetwork] || ''}</span>` : ''}</td>
                   <td class="num subtle">${p.transactionRef || '—'}</td>
                   <td class="is-num num ${p.reversed ? 'text-muted-strike' : 'text-success'}">${money(p.amount)}</td>

@@ -44,6 +44,7 @@ import { leaseStatus, isCurrentLease, leaseLastDay } from './metrics.js';
 import { ymd, isDay, addDays, daysBetweenDays } from '../utils/dates.js';
 import { toMinor, fromMinor, parseMoney, sumMinor } from '../utils/money.js';
 import { periodBuckets, inPeriod } from '../utils/periods.js';
+import { invoiceTitle, lineAmount, parseQuantity } from '../utils/invoice.js';
 import {
   PAYMENT_METHODS, MOMO_NETWORKS, EXPENSE_CATEGORIES, DEPOSIT_TXN_TYPES, FOLLOW_UP_TYPES, UNIT_TYPES,
 } from '../data/catalog.js';
@@ -84,6 +85,7 @@ function dayField(value, field, { label = 'Date', notFuture = false, required = 
 // The audit trail lives in audit.js; re-exported for existing imports.
 export { audit } from './audit.js';
 import { audit } from './audit.js';
+import { unitName } from '../utils/unitName.js';
 
 const money = (minor, cur) => {
   const n = fromMinor(minor, cur);
@@ -263,10 +265,27 @@ export function cancelChargesAfter(lease, lastDay, reason) {
   return { count, released };
 }
 
+/** A bill's items as typed: [{ description, quantity, price }] → lines in minor units. */
+function billLines(rows, cur) {
+  if (!Array.isArray(rows) || !rows.length) fail('Add at least one item.');
+  if (rows.length > 20) fail('A bill can have up to 20 items.');
+  const lines = rows.map((r, i) => {
+    const description = text(r.description, 120);
+    if (description.length < 3) fail('Say what the bill is for.', `item-${i}`);
+    const quantity = parseQuantity(r.quantity);
+    if (!quantity) fail('Enter a quantity above zero.', `quantity-${i}`);
+    const unitMinor = amountField(r.price, `price-${i}`, { label: 'Price', currency: cur });
+    return { description, quantity, unitMinor, amountMinor: lineAmount(quantity, unitMinor) };
+  });
+  amountField(fromMinor(sumMinor(lines, (l) => l.amountMinor), cur), 'price-0', { label: 'Total', currency: cur });
+  return lines;
+}
+
 /**
  * A one-off or custom charge on a lease (custom payment arrangements,
  * service charge, a missing period…). input: { leaseId, kind, description,
- * amount, dueDate, issueDate?, periodStart?, periodEnd? }
+ * amount, dueDate, issueDate?, periodStart?, periodEnd? }. A bill may give
+ * `lines` instead of a description and amount (see billLines).
  */
 export async function createCharge(orgId, input) {
   await latency(180);
@@ -274,9 +293,10 @@ export async function createCharge(orgId, input) {
   if (!lease || lease.organisationId !== orgId) fail('Choose a lease.', 'leaseId');
   const cur = currencyOf(orgId);
   const kind = input.kind === 'rent' ? 'rent' : 'other';
-  const description = text(input.description, 120);
+  const lines = input.bill && input.lines ? billLines(input.lines, cur) : null;
+  const description = lines ? invoiceTitle(lines) : text(input.description, 120);
   if (description.length < 3) fail('Describe the charge, e.g. “Rent · Jan–Mar 2027 (instalment 1 of 2)”.', 'description');
-  const amountMinor = amountField(input.amount, 'amount', { currency: cur });
+  const amountMinor = lines ? sumMinor(lines, (l) => l.amountMinor) : amountField(input.amount, 'amount', { currency: cur });
   const dueDate = dayField(input.dueDate, 'dueDate', { label: 'Due date' });
   const periodStart = dayField(input.periodStart || dueDate, 'periodStart', { label: 'Period start' });
   const periodEnd = dayField(input.periodEnd || periodStart, 'periodEnd', { label: 'Period end' });
@@ -289,7 +309,7 @@ export async function createCharge(orgId, input) {
   const charge = chargeRecord(lease, { kind, description, amountMinor, periodStart, periodEnd, issueDate, dueDate, source: 'manual' });
   if (text(input.notes, 400)) charge.notes = text(input.notes, 400);
   // A bill: the tenant reads this reference and note in their portal (staff notes stay with the office).
-  if (input.bill) charge.bill = { reference: text(input.billReference, 60), note: text(input.billNote, 300), sentAt: nowIso() };
+  if (input.bill) charge.bill = { lines: lines || [{ description, quantity: 1, unitMinor: amountMinor, amountMinor }], reference: text(input.billReference, 60), note: text(input.billNote, 300), sentAt: nowIso() };
   audit({ organisationId: orgId, action: 'charge.created', entity: 'charge', entityId: charge.id, reference: charge.reference, summary: `${description} · ${money(amountMinor, cur)} due ${dueDate}` });
   logActivity({ organisationId: orgId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: lease.tenantId, leaseId: lease.id, type: 'charge', title: charge.bill ? 'Bill written' : 'Charge added', detail: `${byId(db.tenants, lease.tenantId)?.name} · ${description}`, amount: fromMinor(amountMinor, cur) });
   commit({ type: 'charge:created', id: charge.id });
@@ -304,15 +324,19 @@ export async function updateCharge(chargeId, input) {
   if (charge.cancelledAt) fail('This charge is cancelled.');
   const s = chargeState(charge);
   if (s.paidMinor > 0 || s.adjustmentMinor !== 0) fail('Payments or adjustments are recorded against this charge. Record an adjustment instead of editing it.');
-  const description = text(input.description, 120);
+  const typed = charge.bill && input.lines ? billLines(input.lines, charge.currency) : null;
+  const description = typed ? invoiceTitle(typed) : text(input.description, 120);
   if (description.length < 3) fail('Describe the charge.', 'description');
-  const amountMinor = amountField(input.amount, 'amount', { currency: charge.currency });
+  const amountMinor = typed ? sumMinor(typed, (l) => l.amountMinor) : amountField(input.amount, 'amount', { currency: charge.currency });
   const dueDate = dayField(input.dueDate, 'dueDate', { label: 'Due date' });
   const issueDate = dayField(input.issueDate || charge.issueDate, 'issueDate', { label: 'Issue date' });
   if (issueDate > dueDate) fail('A charge must be issued on or before its due date.', 'issueDate');
   const before = { description: charge.description, amountMinor: charge.amountMinor, dueDate: charge.dueDate, issueDate: charge.issueDate };
   const after = { description, amountMinor, dueDate, issueDate };
   const changed = Object.keys(after).filter((k) => after[k] !== before[k]);
+  // The items always add up to the amount: changing a bill without them makes it one item.
+  const lines = typed || (charge.bill && changed.some((k) => k === 'description' || k === 'amountMinor') ? [{ description, quantity: 1, unitMinor: amountMinor, amountMinor }] : charge.bill?.lines);
+  if (typed && JSON.stringify(typed) !== JSON.stringify(charge.bill.lines)) { before.items = charge.bill.lines || null; after.items = typed; changed.push('items'); }
   if (charge.bill) {
     for (const [k, v] of [['reference', text(input.billReference ?? charge.bill.reference, 60)], ['note', text(input.billNote ?? charge.bill.note, 300)]]) {
       if (v !== charge.bill[k]) { before[`bill ${k}`] = charge.bill[k]; after[`bill ${k}`] = v; changed.push(`bill ${k}`); }
@@ -320,7 +344,7 @@ export async function updateCharge(chargeId, input) {
   }
   if (!changed.length) return clone(chargeView(charge));
   Object.assign(charge, { description, amountMinor, dueDate, issueDate, updatedAt: nowIso(), updatedBy: actor() });
-  if (charge.bill) charge.bill = { ...charge.bill, reference: after['bill reference'] ?? charge.bill.reference, note: after['bill note'] ?? charge.bill.note };
+  if (charge.bill) charge.bill = { ...charge.bill, ...(lines ? { lines } : {}), reference: after['bill reference'] ?? charge.bill.reference, note: after['bill note'] ?? charge.bill.note };
   audit({
     organisationId: charge.organisationId, action: 'charge.edited', entity: 'charge', entityId: charge.id, reference: charge.reference,
     summary: `Edited ${changed.map((k) => ({ amountMinor: 'amount', dueDate: 'due date', issueDate: 'issue date', description: 'description' })[k] || k).join(', ')}`,
@@ -642,7 +666,7 @@ export async function recordPayment(orgId, input) {
   });
   logActivity({
     organisationId: orgId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: tenant.id, leaseId: lease.id, type: 'payment',
-    title: `Payment received from ${tenant.name}`, detail: `Unit ${byId(db.units, lease.unitId)?.label || ''} · ${methodLabel(method)} · ${payment.receiptNumber}`, amount: fromMinor(amountMinor, cur),
+    title: `Payment received from ${tenant.name}`, detail: `${unitName(byId(db.units, lease.unitId)?.label || '')} · ${methodLabel(method)} · ${payment.receiptNumber}`, amount: fromMinor(amountMinor, cur),
   });
   commit({ type: 'payment:recorded', id: payment.id });
   return clone(paymentView(payment));

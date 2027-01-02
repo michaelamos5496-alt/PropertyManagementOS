@@ -16,8 +16,10 @@ import { imageFileToDataUrl } from '../utils/images.js';
 import { openCropper } from '../utils/cropper.js';
 import { ymd, toDay, daysBetweenDays } from '../utils/dates.js';
 import { PAYMENT_METHODS, MOMO_NETWORKS, RENT_FREQUENCIES, MAINTENANCE_CATEGORIES } from '../data/catalog.js';
-import { useCompanyIcon, useLastIcon } from '../utils/appIcon.js';
+import { useCompanyIcon, useFieIcon, useLastIcon } from '../utils/appIcon.js';
 import { summarise } from './summary.js';
+import { invoiceLines, payToLines } from '../utils/invoice.js';
+import { isWhole } from '../utils/unitName.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
@@ -39,7 +41,7 @@ const money = (minor, cur = currency()) => `${symbol(cur)}${amount(minor, cur)}`
 const date = (day) => toDay(day).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 const firstName = () => (data.tenant.type === 'company' ? data.tenant.contactName || data.tenant.name : data.tenant.name).trim().split(/\s+/)[0];
 const home = () => sum.current[0] || sum.upcoming[0] || data.leases[0] || null;
-const place = (l) => [l?.unit, l?.property].filter(Boolean).join(', ');
+const place = (l) => [isWhole(l?.unit) ? '' : l?.unit, l?.property].filter(Boolean).join(', ');
 
 async function api(action, body = {}) {
   let res;
@@ -89,6 +91,7 @@ function message(title, text, retry = false) {
 }
 
 async function signIn() {
+  useFieIcon('portal');
   if (!ref) return message('Your tenant portal', 'Open the link your landlord’s office sent you. If you can’t find it, ask them for a new one.');
   let who;
   try { who = await api('info', { ref }); } catch (e) {
@@ -290,7 +293,7 @@ const listed = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} 
 const missingWords = (keys, method) => listed(keys.map((k) => (method === 'cash' && k === 'reference' ? 'name of who took the cash' : MISSING[k])));
 let payFor = ''; // the bill being paid, when they came from one
 const billToPay = () => sum.charges.find((c) => c.id === payFor && c.leftMinor);
-const payReference = () => { if (billToPay()?.bill.reference) return billToPay().bill.reference; const l = home(); return [l?.unit, l?.reference].filter(Boolean)[0] || data.tenant.name; };
+const payReference = () => { const b = billToPay()?.bill; if (b?.reference || b?.number) return b.reference || b.number; const l = home(); return [isWhole(l?.unit) ? l.property : l?.unit, l?.reference].filter(Boolean)[0] || data.tenant.name; };
 const copyRow = (label, value, copy = true) => html`<div class="copyrow"><span class="grow"><small>${label}</small><strong>${value}</strong></span>${copy ? html`<button class="link" type="button" data-copy="${value}" aria-label="Copy ${label}">Copy</button>` : ''}</div>`;
 function paySteps(method) {
   const { momo, bank, cash } = data.payTo || {};
@@ -390,20 +393,22 @@ function updates() {
   const today = ymd();
   const days = (day) => daysBetweenDays(today, day);
   return [
-    ...newBills().map((c) => ({ id: `bill-${c.id}`, icon: 'file', title: `New bill: ${c.description}`, text: `${money(c.leftMinor, c.currency)}, pay by ${date(c.dueDate)}`, href: '#payments' })),
-    ...sum.due.map((c) => ({ id: `due-${c.id}-${c.status}`, icon: 'alert', title: c.status === 'overdue' ? `${c.description} is overdue` : `${c.description} is due today`, text: `${money(c.leftMinor, c.currency)}, due ${date(c.dueDate)}`, href: '#payments' })),
+    ...newBills().map((c) => ({ id: `bill-${c.id}`, icon: 'file', title: `New bill: ${c.description}`, text: `${money(c.leftMinor, c.currency)}, pay by ${date(c.dueDate)}`, bill: c.id })),
+    ...sum.due.map((c) => ({ id: `due-${c.id}-${c.status}`, icon: 'alert', title: c.status === 'overdue' ? `${c.description} is overdue` : `${c.description} is due today`, text: `${money(c.leftMinor, c.currency)}, due ${date(c.dueDate)}`, ...(c.bill ? { bill: c.id } : { href: '#payments' }) })),
     ...(sum.next && !newBills().includes(sum.next) && days(sum.next.dueDate) <= 7 ? [{ id: `next-${sum.next.id}`, icon: 'calendar', title: 'Payment due soon', text: `${sum.next.description}, ${money(sum.next.leftMinor, sum.next.currency)} on ${date(sum.next.dueDate)}`, href: '#payments' }] : []),
     ...sum.current.filter((l) => days(l.terminatedOn || l.endDate) <= 60).map((l) => ({ id: `lease-${l.id}-${l.terminatedOn || l.endDate}`, icon: 'lease', title: 'Your lease ends soon', text: `${place(l)}, on ${date(l.terminatedOn || l.endDate)}`, href: '#lease' })),
     ...(data.repairs || []).filter((r) => repairMoved(r) && !(r.resolvedAt && days(r.resolvedAt.slice(0, 10)) < -30)).map((r) => ({ id: repairKey(r), icon: 'wrench', title: `${r.title}: ${(REPAIR[r.status] || REPAIR.open)[0].toLowerCase()}`, text: repairNote(r), href: '#repairs' })),
     ...(data.notices || []).filter((n) => ['asked', 'refused'].includes(n.status) && days(n.at.slice(0, 10)) >= -30).map((n) => ({ id: `notice-${n.id}-${n.status}`, icon: 'alert', title: n.status === 'asked' ? 'The office has a question about your payment' : 'Payment not received', text: `${money(n.amountMinor, n.currency)}: ${n.officeNote}`, href: '#payments' })),
-    ...data.payments.filter((p) => days(p.paidOn) >= -30).map((p) => ({ id: `pay-${p.id}`, icon: 'receipt', title: 'Payment recorded', text: `${money(p.amountMinor, p.currency)} on ${date(p.paidOn)}`, href: '#payments' })),
+    ...data.payments.filter((p) => days(p.paidOn) >= -30).map((p) => ({ id: `pay-${p.id}`, icon: 'receipt', title: `Your receipt${p.receiptNumber ? ` ${p.receiptNumber}` : ''}`, text: `The office recorded ${money(p.amountMinor, p.currency)} on ${date(p.paidOn)}. Tap to open it.`, receipt: p.id })),
   ];
 }
 const fresh = () => { const seen = seenUpdates(); return updates().filter((u) => !seen.has(u.id)); };
 const ofRepair = (u) => u.id.startsWith('repair-');
 /** New items per tab: repairs on Repairs, messages and other updates on Messages. */
 const counts = () => ({ repairs: fresh().filter(ofRepair).length, contact: canMessage() ? data.messages.filter((m) => m.unread).length + fresh().filter((u) => !ofRepair(u)).length : 0 });
-const updateList = () => { const seen = seenUpdates(); const list = updates(); return list.length ? html`<section><h2>Updates</h2><div class="card list">${list.slice(0, 6).map((u) => html`<a class="item plain" href="${u.href}"><span class="ic">${icon(u.icon, 20)}</span><span><strong>${u.title}</strong><small>${u.text}</small></span>${seen.has(u.id) ? '' : html`<span class="tag">New</span>`}</a>`)}</div></section>` : ''; };
+/** A bill or receipt opens from its update; the others lead to their page. */
+const updateRow = (u, body) => (u.bill ? html`<button class="item" type="button" data-bill="${u.bill}">${body}</button>` : u.receipt ? html`<button class="item" type="button" data-receipt="${u.receipt}">${body}</button>` : html`<a class="item plain" href="${u.href}">${body}</a>`);
+const updateList = () => { const seen = seenUpdates(); const list = updates().sort((a, b) => seen.has(a.id) - seen.has(b.id)); return list.length ? html`<section><h2>Updates</h2><div class="card list">${list.slice(0, 6).map((u) => updateRow(u, html`<span class="ic">${icon(u.icon, 20)}</span><span><strong>${u.title}</strong><small>${u.text}</small></span>${seen.has(u.id) ? '' : html`<span class="tag">New</span>`}`))}</div></section>` : ''; };
 
 /** Ask for new messages; `seen` marks everything shown as read. */
 async function pull(seen) {
@@ -704,24 +709,43 @@ const VIEWS = {
   },
 };
 
+/** A receipt or invoice: the company's letterhead, its number, and what it lists. */
+const paper = (title, number, day, body) => html`
+  <div class="row noprint"><h2 id="sheet-title">${title}</h2><button class="x" type="button" data-close aria-label="Close">${icon('close', 20)}</button></div>
+  <div class="paper"><div class="letter">${brand(data.company.name, data.company.logo)}<small>${[data.company.address, data.company.phone, data.company.email].filter(Boolean).join(' · ')}</small></div>
+    <div class="letter__no"><b>${title}</b><span>${number ? `No. ${number}` : ''}<br>${date(day)}</span></div>
+    ${body}</div>`;
+const printButton = html`<button class="btn noprint" type="button" data-print>Print or save as PDF</button>`;
+const lineRows = (rows) => html`<div class="lines">${rows.map(([name, note, value]) => html`<div><span>${name}${note ? html`<small>${note}</small>` : ''}</span><span class="num">${value}</span></div>`)}</div>`;
+const totalRow = (label, value) => html`<div class="total"><span>${label}</span><b class="num">${value}</b></div>`;
+
 function receipt(p) {
   const l = data.leases.find((x) => x.id === p.leaseId);
-  mount(sheet, html`
-    <div class="row noprint"><h2 id="sheet-title">Receipt</h2><button class="x" type="button" data-close aria-label="Close">${icon('close', 20)}</button></div>
-    <div class="paper">${brand(data.company.name, data.company.logo)}<p class="big">${money(p.amountMinor, p.currency)}</p>
-      ${dl([['Receipt', p.receiptNumber], ['Date', date(p.paidOn)], ['Received from', data.tenant.name], ['Home', place(l)], ['Paid by', method(p)], ...p.lines.map((x) => [sum.charges.find((c) => c.id === x.chargeId)?.description || 'Charge', money(x.amountMinor, p.currency)])])}</div>
-    <button class="btn noprint" type="button" data-print>Print or save as PDF</button>`);
+  const cash = (minor) => money(minor, p.currency);
+  const spare = p.amountMinor - p.lines.reduce((n, x) => n + x.amountMinor, 0);
+  mount(sheet, html`${paper('Receipt', p.receiptNumber, p.paidOn, html`
+    ${dl([['Received from', data.tenant.name], ['Home', place(l)], ['Paid by', method(p)]])}
+    ${lineRows([...p.lines.map((x) => [sum.charges.find((c) => c.id === x.chargeId)?.description || 'Charge', '', cash(x.amountMinor)]), ...(spare > 0 ? [['Kept for your next payment', '', cash(spare)]] : [])])}
+    ${totalRow('Total received', cash(p.amountMinor))}`)}${printButton}`);
   sheet.showModal();
 }
 
 function openBill(c) {
   const l = data.leases.find((x) => x.id === c.leaseId);
-  mount(sheet, html`
-    <div class="row"><h2 id="sheet-title">Bill</h2><button class="x" type="button" data-close aria-label="Close">${icon('close', 20)}</button></div>
-    <div class="paper">${brand(data.company.name, data.company.logo)}<p class="big">${money(c.leftMinor || c.amountMinor, c.currency)}</p>
-      ${dl([['For', c.description], ['Reference', c.bill.reference], ['Pay by', date(c.dueDate)], ['Status', STATUS[c.status][0]], ['Already paid', c.paidMinor && c.leftMinor ? money(c.paidMinor, c.currency) : ''], ['Home', place(l)], ['Sent', date(c.bill.sentAt.slice(0, 10))]])}
-      ${c.bill.note ? html`<p class="sub">Office: “${c.bill.note}”</p>` : ''}</div>
-    ${c.leftMinor ? (canPay() ? html`<button class="btn go" type="button" data-pay-bill="${c.id}">${cta('Make a payment')}</button>` : html`<a class="btn go" href="#contact">${cta('Contact the office to pay')}</a>`) : ''}`);
+  const cash = (minor) => money(minor, c.currency);
+  const lines = invoiceLines(c);
+  const total = lines.reduce((n, x) => n + x.amountMinor, 0);
+  const how = c.leftMinor ? payToLines(data.payTo) : [];
+  mount(sheet, html`${paper('Invoice', c.bill.number, c.bill.issueDate || c.bill.sentAt.slice(0, 10), html`
+    ${dl([['Bill to', data.tenant.name], ['Home', place(l)], ['Pay by', date(c.dueDate)], ['Reference', c.bill.reference], ['Status', STATUS[c.status][0]]])}
+    ${lineRows([...lines.map((x) => [x.description, x.quantity === 1 ? '' : `${x.quantity} × ${cash(x.unitMinor)}`, cash(x.amountMinor)]),
+      ...(c.amountMinor !== total ? [['Adjustment', '', `${c.amountMinor > total ? '+' : '−'}${cash(Math.abs(c.amountMinor - total))}`]] : []),
+      ...(c.paidMinor ? [['Already paid', '', `−${cash(c.paidMinor)}`]] : [])])}
+    ${totalRow(c.leftMinor ? 'To pay' : 'Nothing left to pay', cash(c.leftMinor))}
+    ${c.bill.note ? html`<p class="sub">Office: “${c.bill.note}”</p>` : ''}
+    ${how.length ? html`<h3>How to pay</h3>${dl(how)}` : ''}`)}
+    ${c.leftMinor ? (canPay() ? html`<button class="btn go noprint" type="button" data-pay-bill="${c.id}">${cta('Make a payment')}</button>` : html`<a class="btn go noprint" href="#contact">${cta('Contact the office to pay')}</a>`) : ''}
+    ${printButton}`);
   sheet.showModal();
 }
 

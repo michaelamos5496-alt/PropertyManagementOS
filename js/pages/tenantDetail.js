@@ -25,6 +25,7 @@ import { openWhatsApp, greetingName, waNumber, waLink } from '../utils/whatsapp.
 import { mountTenantPortalCard } from '../components/tenantPortalCard.js';
 import { mountProfilePhoto } from '../components/tenantPhotos.js';
 import { sendReceipt } from '../components/sendOnWhatsApp.js';
+import { unitName } from '../utils/unitName.js';
 
 const notFound = () => ({
   title: 'Tenant not found',
@@ -291,7 +292,7 @@ function financialTab(t, fin, editable) {
               <table class="table table--compact">
                 <thead><tr><th scope="col">Deposit</th><th scope="col" class="is-num">Expected</th><th scope="col" class="is-num">Held</th><th scope="col">Status</th></tr></thead>
                 <tbody>
-                  ${fin.deposits.map((d) => html`<tr><td class="num"><a href="#/deposits/${d.id}">${d.reference}</a><span class="table__sub">Unit ${d.unitLabel}</span></td><td class="is-num num">${money(d.expected)}</td><td class="is-num num">${money(d.held)}</td><td>${statusOf(DEPOSIT_STATUS, d.status)}</td></tr>`)}
+                  ${fin.deposits.map((d) => html`<tr><td class="num"><a href="#/deposits/${d.id}">${d.reference}</a><span class="table__sub">${unitName(d.unitLabel)}</span></td><td class="is-num num">${money(d.expected)}</td><td class="is-num num">${money(d.held)}</td><td>${statusOf(DEPOSIT_STATUS, d.status)}</td></tr>`)}
                 </tbody>
               </table>
             </div>` : html`<p class="meta" style="padding:0 24px 24px">No deposit on record.</p>`}

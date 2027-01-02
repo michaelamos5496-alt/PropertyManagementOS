@@ -16,6 +16,7 @@ import {
   CHARGE_STATUS, statusOf, selectFilter, searchFilter, bindFilters, queryNav, pageHead,
 } from '../components/financeViews.js';
 import { openFollowUpForm } from '../components/financeForms.js';
+import { unitName } from '../utils/unitName.js';
 
 const SORTS = [['days', 'Most overdue'], ['amount', 'Largest balance'], ['tenant', 'Tenant'], ['due', 'Due date']];
 const STATUSES = [['', 'Any status'], ['overdue', 'Overdue'], ['partial', 'Partially paid'], ['unpaid', 'Unpaid (not yet due)']];
@@ -61,7 +62,7 @@ export default async function arrearsPage(ctx) {
               ${a.rows.map((r) => html`
                 <tr>
                   <td><a class="table__primary" href="#/tenants/${r.tenantId}?tab=financial">${r.tenantName}</a><span class="table__sub num">${r.tenantPhone ? html`<a href="tel:${r.tenantPhone.replace(/\s/g, '')}">${r.tenantPhone}</a>` : 'No phone'}</span></td>
-                  <td>${r.propertyName}<span class="table__sub">Unit ${r.unitLabel}</span></td>
+                  <td>${r.propertyName}<span class="table__sub">${unitName(r.unitLabel)}</span></td>
                   <td><a href="#/charges/${r.id}">${r.description}</a><span class="table__sub">${r.reference}${r.leaseReference ? html` · <a href="#/leases/${r.leaseId}">${r.leaseReference}</a>` : ''}</span></td>
                   <td class="is-num num">${money(r.amountDue)}</td>
                   <td class="is-num num">${money(r.amountPaid)}</td>

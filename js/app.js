@@ -34,7 +34,7 @@ import { installFigureFit } from './utils/fit.js';
 import { isCloud, isPublicDemo, environment, DEMO_DB_KEY } from './services/environment.js';
 import * as sb from './services/supabase.js';
 import * as cloud from './services/cloudWorkspace.js';
-import { useCompanyIcon, useLastIcon, logoVersion, drawAppIcons } from './utils/appIcon.js';
+import { useCompanyIcon, useFieIcon, useLastIcon, logoVersion, drawAppIcons } from './utils/appIcon.js';
 import { startFaces } from './components/faces.js';
 import * as cloudAuth from './components/cloudAuth.js';
 import { openFeedback } from './components/feedback.js';
@@ -59,6 +59,7 @@ const routes = [
   { path: '/finance', load: () => import('./pages/finance.js') },
   { path: '/charges', load: () => import('./pages/charges.js') },
   { path: '/charges/:id', load: () => import('./pages/chargeDetail.js') },
+  { path: '/invoices/:id', load: () => import('./pages/invoice.js') },
   { path: '/payments', load: () => import('./pages/payments.js') },
   { path: '/payments/:id', load: () => import('./pages/paymentDetail.js') },
   { path: '/confirm-payments', load: () => import('./pages/confirmPayments.js') },
@@ -564,7 +565,12 @@ const SIGNED_IN_AS = 'fie.signed-in-as';
 function signedInAs() { try { return localStorage.getItem(SIGNED_IN_AS) || ''; } catch { return ''; } }
 function setSignedInAs(kind) { try { if (kind) localStorage.setItem(SIGNED_IN_AS, kind); else localStorage.removeItem(SIGNED_IN_AS); } catch { /* private mode */ } }
 
-if (isCloud && !/^\/admin/.test(location.pathname)) useLastIcon('app');
+/** Inside a company: its icon at once. Signed out: FIE's. The website (data-home) keeps FIE's either way. */
+function startIcon() {
+  if (!isCloud || /^\/admin/.test(location.pathname)) return;
+  if (sb.hasStoredSession()) useLastIcon('app'); else useFieIcon('app');
+}
+if (!document.documentElement.hasAttribute('data-home')) startIcon();
 
 /** This device's sign-in screens show the company's logo and name (not for a demo company). */
 function rememberCompanyBrand() {
@@ -591,6 +597,7 @@ async function cloudSignOut() {
   try { await cloud.flush(); } catch { /* signing out anyway */ }
   await sb.signOut();
   setSignedInAs(null);
+  useFieIcon('app');
   // From the FIE Console, back to the website (not the console's own sign-in).
   if (/^\/admin\/?$/.test(location.pathname)) { location.replace('/'); return; }
   location.hash = '#/';
@@ -640,12 +647,14 @@ async function bootCloud() {
     if (homeChoice === 'signout') {
       try { await sb.signOut(); } catch { /* signed out locally anyway */ }
       setSignedInAs(null);
+      useFieIcon('app');
       location.replace('/');
       return;
     }
     // Inside the app from here on: reloading keeps you in, not on the website.
     history.replaceState(null, '', `${location.pathname}${location.search}#/`);
     restartSplash();
+    startIcon();
   }
   // A team member's setup link (or its QR code): straight to "choose your PIN".
   const joining = cloudAuth.consumeJoinLink();
@@ -671,6 +680,7 @@ async function bootCloud() {
   const atConsole = /^\/admin\/?$/.test(location.pathname);
   user ||= await sb.restoreSession();
   if (!user) {
+    if (!atConsole) useFieIcon('app'); // e.g. the sign-in had expired
     window.__fieBooted = true;
     // Put the sign-in (or the request form) in place first, then fade the
     // splash, so the empty app never shows in between.

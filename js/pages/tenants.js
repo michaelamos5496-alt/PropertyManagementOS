@@ -10,6 +10,7 @@ import { icon } from '../components/icons.js';
 import { avatar, emptyState, statusBadge, LEASE_STATUS, TENANT_STATUS } from '../components/ui.js';
 import { openTenantForm } from '../components/tenancyForms.js';
 import { waNumber, waLink, greetingName } from '../utils/whatsapp.js';
+import { unitName } from '../utils/unitName.js';
 
 const VIEWS = [
   { id: 'current', label: 'Current' },
@@ -54,7 +55,7 @@ export default async function tenantsPage(ctx) {
   }
 
   const where = (t) => (t.unitLabel
-    ? html`<a href="#/properties/${t.propertyId}">${t.propertyName}</a><span class="table__sub">Unit ${t.unitLabel}</span>`
+    ? html`<a href="#/properties/${t.propertyId}">${t.propertyName}</a><span class="table__sub">${unitName(t.unitLabel)}</span>`
     : html`<span class="subtle">No lease yet</span>`);
 
   const leaseCell = (t) => {
@@ -105,7 +106,7 @@ export default async function tenantsPage(ctx) {
                     ${!fin ? '' : t.balance ? html`<span class="tenant-card__balance text-danger num">${money(t.balance)}</span>` : t.leaseId && t.status !== 'past' ? html`<span class="tenant-card__balance text-success">Paid up</span>` : ''}
                   </span>
                   <span class="tenant-card__sub">${t.type === 'company' ? `Company · ${t.contactName}` : t.occupation || 'Individual'}${showStatus ? html` · ${TENANT_STATUS[t.status]?.label || t.status}` : ''}</span>
-                  <span class="tenant-card__where">${t.unitLabel ? `${t.propertyName} · Unit ${t.unitLabel}` : 'No lease yet'}</span>
+                  <span class="tenant-card__where">${t.unitLabel ? `${t.propertyName} · ${unitName(t.unitLabel)}` : 'No lease yet'}</span>
                   <span class="tenant-card__meta">
                     ${t.leaseId ? html`<span>${t.status === 'upcoming' ? `Starts ${date(t.leaseStart)}` : `${t.status === 'past' ? 'Ended' : 'Ends'} ${date(t.leaseEnd)}`}</span>` : ''}
                     ${['expiring', 'notice', 'expired'].includes(t.leaseStatus) && t.status !== 'past' ? statusBadge(LEASE_STATUS, t.leaseStatus) : ''}

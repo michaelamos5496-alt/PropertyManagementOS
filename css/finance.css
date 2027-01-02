@@ -166,6 +166,40 @@ a.kpi-tile:focus-visible { outline: 2px solid var(--color-accent); outline-offse
 .review-grid dd.figure { font-size: var(--text-lg); }
 .review-grid--compact { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--color-surface-muted); }
 
+/* ---- Writing a bill: laid out as the invoice ------------------------------------- */
+.modal--invoice { --modal-w: 860px; }
+.inv { display: grid; gap: var(--space-5); padding: var(--space-5); border: 1px solid var(--color-line); border-radius: var(--radius-lg); background: var(--color-surface); }
+.inv__head { display: flex; align-items: center; gap: var(--space-3); padding-bottom: var(--space-4); border-bottom: 1.5px solid var(--color-ink); }
+.inv__head img { flex: none; width: 44px; height: 44px; border-radius: var(--radius-sm); object-fit: contain; background: #fff; }
+.inv__org, .inv__title { display: flex; flex-direction: column; min-width: 0; }
+.inv__org { flex: 1; }
+.inv__title { flex: none; text-align: right; }
+.inv__title strong { font-size: var(--text-lg); letter-spacing: .04em; text-transform: uppercase; }
+.inv__meta { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
+.inv__lines { display: grid; gap: var(--space-3); }
+.inv-line { display: grid; grid-template-columns: minmax(0, 1fr) 76px 120px 112px 34px; gap: var(--space-3); align-items: start; }
+.inv-line__amount { display: flex; flex-direction: column; gap: 6px; text-align: right; }
+.inv-line__amount output { min-height: 40px; display: flex; align-items: center; justify-content: flex-end; font-size: var(--text-sm); }
+.inv-line [data-line-remove] { align-self: start; margin-top: 3px; }
+.inv-line:first-child [data-line-remove] { margin-top: 27px; }
+.inv__sum { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--color-line); }
+.inv__total { display: flex; align-items: baseline; gap: var(--space-4); margin-left: auto; font-size: var(--text-sm); }
+.inv__total output { font-size: var(--text-xl); font-weight: var(--weight-semibold); }
+.inv__pay { display: grid; gap: 4px; font-size: var(--text-sm); }
+.portal-note { margin: 0 0 var(--space-4); text-align: right; }
+@media (min-width: 641px) { .inv-line:not(:first-child) .field__label { display: none; } }
+@media (max-width: 640px) {
+  .inv { padding: var(--space-4); }
+  .inv__head { flex-wrap: wrap; }
+  .inv__title { width: 100%; text-align: left; }
+  .inv__meta { grid-template-columns: minmax(0, 1fr); }
+  .inv-line { grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr) 34px; padding-bottom: var(--space-4); border-bottom: 1px solid var(--color-line); }
+  .inv-line:last-child { padding-bottom: 0; border: 0; }
+  .inv-line > .field:first-child { grid-column: 1 / -1; }
+  .inv-line [data-line-remove], .inv-line:first-child [data-line-remove] { margin-top: 27px; }
+  .portal-note { text-align: left; }
+}
+
 /* ---- Printable documents (A4) --------------------------------------------------- */
 .doc-toolbar { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; margin-bottom: var(--space-4); }
 .doc-stage { display: flex; justify-content: center; padding-bottom: var(--space-8); }
@@ -271,7 +305,7 @@ a.kpi-tile:focus-visible { outline: 2px solid var(--color-accent); outline-offse
 .finance-period { margin-bottom: var(--space-5); }
 
 /* Breathing room between the page header and the first block. */
-.finance-head + .kpi-grid, .finance-head + .aging-groups, .finance-head + .fin-filters, .finance-head + .toolbar, .finance-head + .fin-detail, .finance-head + .void-banner, .finance-head + .card { margin-top: var(--space-5); }
+.finance-head + .doc-toolbar, .finance-head + .kpi-grid, .finance-head + .aging-groups, .finance-head + .fin-filters, .finance-head + .toolbar, .finance-head + .fin-detail, .finance-head + .void-banner, .finance-head + .card { margin-top: var(--space-5); }
 
 /* Reports inside the A4 document: fit the page, let text columns wrap. */
 .doc .table-wrap { margin: 0; overflow-x: auto; }

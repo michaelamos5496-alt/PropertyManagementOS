@@ -11,6 +11,7 @@ import { icon } from '../components/icons.js';
 import { cardHead } from '../components/ui.js';
 import { auditList, pageHead, notFoundPage } from '../components/financeViews.js';
 import { openExpenseForm, openVoidExpenseForm } from '../components/financeForms.js';
+import { unitName } from '../utils/unitName.js';
 
 export default async function expenseDetailPage(ctx) {
   const { params, orgId } = ctx;
@@ -23,7 +24,7 @@ export default async function expenseDetailPage(ctx) {
     ['Category', e.categoryLabel],
     ['Property', e.propertyId ? html`<a href="#/properties/${e.propertyId}">${e.propertyName}</a>` : 'Company-wide'],
     ...(e.buildingName ? [['Building', e.buildingName]] : []),
-    ...(e.unitId ? [['Room / unit', html`<a href="#/properties/${e.propertyId}/units/${e.unitId}">Unit ${e.unitLabel}</a>`]] : []),
+    ...(e.unitId ? [['Room / unit', html`<a href="#/properties/${e.propertyId}/units/${e.unitId}">${unitName(e.unitLabel)}</a>`]] : []),
     ['Vendor / payee', e.vendor || '—'],
     ['Paid by', e.methodLabel],
     ['Transaction ref.', e.transactionRef || '—'],

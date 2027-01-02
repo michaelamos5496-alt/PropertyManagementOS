@@ -42,6 +42,7 @@ import * as repo from './repository.js';
 import { actor, can, assertCan, withChannel, PermissionError } from './access.js';
 import { ValidationError } from './errors.js';
 import { redact } from './audit.js';
+import { unitName } from '../utils/unitName.js';
 
 /* ---------------------------------------------------------------------- */
 /* Input schemas                                                           */
@@ -292,7 +293,7 @@ const OPS = {
       if (!a.rows.length) return { draft: null, note: `${tenant.name} has no overdue rent.` };
       const cur = a.rows[0].currency;
       const lines = a.rows.map((r) => `• ${r.description || r.period} — ${cur} ${r.balance} (due ${r.dueDate})`);
-      const message = `Dear ${tenant.contactName || tenant.name},\n\nThis is a friendly reminder that the following rent is overdue for Unit ${tenant.unitLabel || a.rows[0].unitLabel}, ${tenant.propertyName || a.rows[0].propertyName}:\n\n${lines.join('\n')}\n\nTotal outstanding: ${cur} ${a.total}.\n\nIf you have already paid, please share the payment reference so we can update our records. Thank you.`;
+      const message = `Dear ${tenant.contactName || tenant.name},\n\nThis is a friendly reminder that the following rent is overdue for ${unitName(tenant.unitLabel || a.rows[0].unitLabel)}, ${tenant.propertyName || a.rows[0].propertyName}:\n\n${lines.join('\n')}\n\nTotal outstanding: ${cur} ${a.total}.\n\nIf you have already paid, please share the payment reference so we can update our records. Thank you.`;
       return { draft: { to: { name: tenant.name, phone: tenant.phone || '', email: tenant.email || '' }, message, charges: a.rows.map((r) => pick(r, ARREARS_FIELDS)) }, note: 'Not sent. FIE has no messaging connection yet.' };
     },
   },

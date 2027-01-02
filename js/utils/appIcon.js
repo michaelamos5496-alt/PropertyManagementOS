@@ -1,6 +1,8 @@
 /**
  * The icon this page gets on a home screen, desktop or browser tab: the
  * company's logo, or FIE's while it has none (api/icon.js, migration 0025).
+ * Only while signed in to that company: the website, the sign-in pages and
+ * anyone signed out always get FIE's icon.
  */
 const KEY = (app) => `fie.app-icon.${app}`;
 const read = (app) => { try { return JSON.parse(localStorage.getItem(KEY(app)) || 'null'); } catch { return null; } };
@@ -16,7 +18,15 @@ export function useCompanyIcon(app, company, version) {
   }
   try { localStorage.setItem(KEY(app), JSON.stringify({ company, version })); } catch { /* private browsing */ }
 }
-/** What this device used last, so the icon is right before anyone has signed in. */
+/** Back to FIE's own icon, and forget the company's (signed out). */
+export function useFieIcon(app) {
+  for (const link of document.querySelectorAll('link[data-fie]')) {
+    if (link.rel === 'icon') link.type = link.dataset.fie.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
+    link.setAttribute('href', link.dataset.fie);
+  }
+  try { localStorage.removeItem(KEY(app)); } catch { /* private browsing */ }
+}
+/** What this device used last, so the icon is right while a signed-in company is still loading. */
 export function useLastIcon(app) {
   const last = read(app);
   if (last?.company) useCompanyIcon(app, last.company, last.version || '');

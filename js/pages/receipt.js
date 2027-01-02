@@ -17,6 +17,7 @@ import { icon } from '../components/icons.js';
 import { FIE_ICON } from '../components/brand.js';
 import { toast } from '../components/toast.js';
 import { letterhead, notFoundPage, contactLine, receiptMessage } from '../components/financeViews.js';
+import { portalButton, portalNote, sendInPortal, showPortalNote } from '../components/portalSend.js';
 import { createPdf, loadJpeg, A4 } from '../utils/pdf.js';
 import { openWhatsApp, canShareFiles, sharePdf, greetingName } from '../utils/whatsapp.js';
 
@@ -206,10 +207,11 @@ export default async function receiptPage(ctx) {
       <div class="doc-toolbar no-print">
         <a class="btn btn--ghost btn--sm" href="#/payments/${params.id}">${icon('chevronLeft', 15)} Payment</a>
         <button class="btn btn--secondary btn--sm" type="button" data-pdf>${icon('download', 15)} Download PDF</button>
-        ${void_ ? '' : html`<button class="btn btn--secondary btn--sm" type="button" data-whatsapp title="Opens WhatsApp with the message ready; you press Send">${icon('message', 15)} WhatsApp</button>`}
+        ${void_ ? '' : html`${portalButton()}<button class="btn btn--secondary btn--sm" type="button" data-whatsapp title="Opens WhatsApp with the message ready; you press Send">${icon('message', 15)} WhatsApp</button>`}
         ${void_ || !canShareFiles() ? '' : html`<button class="btn btn--secondary btn--sm" type="button" data-share>${icon('upload', 15)} Share PDF</button>`}
         <button class="btn btn--primary btn--sm" type="button" data-print>${icon('print', 15)} Print</button>
       </div>
+      ${void_ ? '' : portalNote()}
       <div class="doc-stage print-root">${doc}</div>`,
     onAction(id) {
       if (id === 'print') window.print();
@@ -220,6 +222,8 @@ export default async function receiptPage(ctx) {
       cleanup.add(delegate(root, 'click', '[data-print]', () => window.print()));
       cleanup.add(delegate(root, 'click', '[data-pdf]', () => downloadPdf().catch(failed)));
       cleanup.add(delegate(root, 'click', '[data-whatsapp]', () => openWhatsApp(r.tenantPhone, whatsappText)));
+      cleanup.add(delegate(root, 'click', '[data-portal-send]', (_e, el) => sendInPortal(el, payment.tenantId, `${whatsappText} Open Payments in your portal to see or print the receipt.`, 'receipt')));
+      if (!void_) showPortalNote(root, payment.tenantId, r.tenantName, 'receipt');
       cleanup.add(delegate(root, 'click', '[data-share]', () => buildPdf().then((pdf) => sharePdf(pdf.blob(), pdfName, whatsappText)).catch(failed)));
       return cleanup.run;
     },

@@ -13,6 +13,7 @@ import { cardHead } from '../components/ui.js';
 import { DEPOSIT_STATUS, statusOf, auditList, letterhead, notFoundPage, pageHead, depositMessage } from '../components/financeViews.js';
 import { openWhatsApp } from '../utils/whatsapp.js';
 import { openDepositTxnForm, openReverseDepositTxnForm } from '../components/financeForms.js';
+import { unitName } from '../utils/unitName.js';
 
 const SIGN = { receipt: 1, deduction: -1, refund: -1, forfeiture: -1 };
 
@@ -33,7 +34,7 @@ export default async function depositDetailPage(ctx) {
       ${letterhead(d.organisation, 'Deposit statement', `${d.reference}\nPrinted ${date(new Date().toISOString().slice(0, 10))}`)}
       <dl class="doc-grid">
         <div class="doc-field"><dt>Tenant</dt><dd>${d.tenantName}${d.tenantPhone ? ` · ${d.tenantPhone}` : ''}</dd></div>
-        <div class="doc-field"><dt>Property · unit</dt><dd>${d.propertyName} · Unit ${d.unitLabel}</dd></div>
+        <div class="doc-field"><dt>Property · unit</dt><dd>${d.propertyName} · ${unitName(d.unitLabel)}</dd></div>
         <div class="doc-field"><dt>Lease</dt><dd>${d.lease ? `${d.lease.reference} · ${date(d.lease.startDate)} – ${date(d.lease.lastDay)}` : '—'}</dd></div>
         <div class="doc-field"><dt>Status</dt><dd>${DEPOSIT_STATUS[d.status]?.label}</dd></div>
       </dl>
@@ -50,7 +51,7 @@ export default async function depositDetailPage(ctx) {
     </article>`;
 
   const page = html`
-    ${pageHead({ meta: `${d.reference} · ${d.leaseReference || ''}`, title: `Deposit · ${d.tenantName}`, lede: `Unit ${d.unitLabel}, ${d.propertyName}. Held on the tenant’s behalf; not income.` })}
+    ${pageHead({ meta: `${d.reference} · ${d.leaseReference || ''}`, title: `Deposit · ${d.tenantName}`, lede: `${unitName(d.unitLabel)}, ${d.propertyName}. Held on the tenant’s behalf; not income.` })}
     <div class="fin-detail no-print">
       <div class="fin-detail__main">
         <section class="card">
@@ -90,7 +91,7 @@ export default async function depositDetailPage(ctx) {
           ${cardHead('Details')}
           <dl class="kv">
             <dt>Tenant</dt><dd><a href="#/tenants/${d.tenantId}?tab=financial">${d.tenantName}</a></dd>
-            <dt>Property</dt><dd><a href="#/properties/${d.propertyId}">${d.propertyName}</a> · Unit ${d.unitLabel}</dd>
+            <dt>Property</dt><dd><a href="#/properties/${d.propertyId}">${d.propertyName}</a> · ${unitName(d.unitLabel)}</dd>
             <dt>Lease</dt><dd>${d.lease ? html`<a href="#/leases/${d.lease.id}">${d.lease.reference}</a> <span class="subtle">${d.lease.status}</span>` : '—'}</dd>
             <dt>Received on</dt><dd>${d.receivedOn ? date(d.receivedOn) : '—'}</dd>
             <dt>Refunded on</dt><dd>${d.refundedOn ? date(d.refundedOn) : '—'}</dd>

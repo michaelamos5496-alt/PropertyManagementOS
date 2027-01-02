@@ -33,6 +33,7 @@ import { suggestLabels, shiftToLevel, latestFirst } from '../utils/unitLabels.js
 import { describeLease, describeTenant } from './tenancyService.js';
 import { occupancyOf, leaseStatus, daysUntil } from './metrics.js';
 import { chargeView, paymentView, outstandingOfCharges } from './ledger.js';
+import { WHOLE_HOUSE, isWhole, unitName } from '../utils/unitName.js';
 
 /* ---------------------------------------------------------------------- */
 /* Validation                                                              */
@@ -225,7 +226,7 @@ export async function getUnit(unitId) {
       .slice(0, 6),
     payments: db.payments.filter((p) => p.unitId === unitId).map(paymentView).sort((a, b) => (a.paidOn < b.paidOn ? 1 : -1)).slice(0, 6),
     maintenance: db.maintenance.filter((m) => m.unitId === unitId).sort((a, b) => new Date(b.reportedAt) - new Date(a.reportedAt)),
-    activity: db.activities.filter((a) => a.unitId === unitId || (a.propertyId === unit.propertyId && a.detail?.includes(`Unit ${unit.label}`))).slice(0, 12),
+    activity: db.activities.filter((a) => a.unitId === unitId || (a.propertyId === unit.propertyId && a.detail?.includes(`${unitName(unit.label)}`))).slice(0, 12),
     previousId: index > 0 ? siblings[index - 1].id : null,
     nextId: index >= 0 && index < siblings.length - 1 ? siblings[index + 1].id : null,
   });
@@ -452,6 +453,10 @@ export async function createProperty(orgId, input) {
       created += 1;
     }
   }
+
+  // A standalone house let to one tenant: its only unit is the house itself.
+  const only = db.units.filter((u) => u.propertyId === id);
+  if (setup.whole && fields.type === 'house' && only.length === 1) only[0].label = WHOLE_HOUSE;
 
   for (const doc of docs) db.documents.push(documentRecord(id, orgId, doc));
 
@@ -736,7 +741,7 @@ export async function archiveBuilding(buildingId) {
 function assertLabelsFree(propertyId, units) {
   const live = new Set(liveUnitsOf(propertyId).map((u) => u.label.toLowerCase()));
   const clash = units.find((u) => live.has(u.label.toLowerCase()));
-  if (clash) fail(`Unit ${clash.label} would clash with a live unit of the same name. Rename or archive that unit first.`);
+  if (clash) fail(`${unitName(clash.label)} would clash with a live unit of the same name. Rename or archive that unit first.`);
 }
 
 export async function restoreBuilding(buildingId) {
@@ -1011,6 +1016,9 @@ export async function restoreFloor(floorId) {
 /* ---------------------------------------------------------------------- */
 
 function addUnitRecord(property, input) {
+  // A second part of a house: it is no longer let whole.
+  const whole = liveUnitsOf(property.id).find((u) => isWhole(u.label));
+  if (whole) whole.label = 'Main house';
   const unit = {
     id: newId('unit'),
     organisationId: property.organisationId,
@@ -1142,7 +1150,7 @@ export async function createUnit(propertyId, input) {
   logActivity({
     organisationId: property.organisationId, propertyId, unitId: unit.id, type: 'unit',
     title: beds ? `${UNIT_TYPES[unit.type].label} with ${beds} beds added` : `${UNIT_TYPES[unit.type].label} added`,
-    detail: `${beds ? `Room ${fields.label}` : `Unit ${unit.label}`} · ${placementOf(unit).placement}`,
+    detail: `${beds ? `Room ${fields.label}` : `${unitName(unit.label)}`} · ${placementOf(unit).placement}`,
   });
   commit({ type: 'unit:created', id: unit.id });
   return clone({ ...describeUnit(unit), unitsCreated: made.length, bedIds: made.filter((u) => u.room).map((u) => ({ id: u.id, bed: u.bed, label: u.label })) });
@@ -1263,7 +1271,7 @@ export async function updateUnit(unitId, input) {
   const after = placementOf(unit).placement;
   logActivity({
     organisationId: property.organisationId, propertyId: property.id, unitId, type: 'unit',
-    title: before !== after ? 'Unit moved' : 'Unit updated', detail: `Unit ${unit.label}${before !== after ? ` · ${before} → ${after}` : ''}`,
+    title: before !== after ? 'Unit moved' : 'Unit updated', detail: `${unitName(unit.label)}${before !== after ? ` · ${before} → ${after}` : ''}`,
   });
   commit({ type: 'unit:updated', id: unitId });
   return clone(describeUnit(unit));
@@ -1323,7 +1331,7 @@ export async function setRoomGender(unitId, input) {
   const units = unit.room ? liveUnitsOf(property.id).filter((u) => u.room === unit.room) : [unit];
   const now = new Date().toISOString();
   for (const u of units) Object.assign(u, { gender, updatedAt: now });
-  const name = unit.room ? `Room ${unit.room}` : `Unit ${unit.label}`;
+  const name = unit.room ? `Room ${unit.room}` : `${unitName(unit.label)}`;
   logActivity({
     organisationId: property.organisationId, propertyId: property.id, unitId, type: 'unit', title: 'Room gender changed',
     detail: `${name} · ${gender ? HOSTEL_GENDERS[gender].label : `as the hostel (${HOSTEL_GENDERS[property.gender]?.label || 'Mixed'})`}`,
@@ -1350,7 +1358,7 @@ export async function archiveUnit(unitId) {
   const unit = requireLive(byId(db.units, unitId), 'Unit');
   if (unit.leaseId || unit.status === 'occupied') fail('This unit is let. Archive becomes available once the tenancy ends.');
   Object.assign(unit, { archivedAt: new Date().toISOString(), archivedWith: null });
-  logActivity({ organisationId: unit.organisationId, propertyId: unit.propertyId, unitId, type: 'archive', title: 'Unit archived', detail: `Unit ${unit.label}` });
+  logActivity({ organisationId: unit.organisationId, propertyId: unit.propertyId, unitId, type: 'archive', title: 'Unit archived', detail: `${unitName(unit.label)}` });
   commit({ type: 'unit:archived', id: unitId });
   return clone(describeUnit(unit));
 }
@@ -1367,7 +1375,7 @@ export async function restoreUnit(unitId) {
   }
   assertLabelsFree(unit.propertyId, [unit]);
   Object.assign(unit, { archivedAt: null, archivedWith: null });
-  logActivity({ organisationId: unit.organisationId, propertyId: unit.propertyId, unitId, type: 'unit', title: 'Unit restored', detail: `Unit ${unit.label} · ${placementOf(unit).placement}` });
+  logActivity({ organisationId: unit.organisationId, propertyId: unit.propertyId, unitId, type: 'unit', title: 'Unit restored', detail: `${unitName(unit.label)} · ${placementOf(unit).placement}` });
   commit({ type: 'unit:restored', id: unitId });
   return clone(describeUnit(unit));
 }

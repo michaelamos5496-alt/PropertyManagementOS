@@ -127,7 +127,7 @@ export const demoPropertySpecs = [
     rentRange: { house: [26000, 26000] },
     amenities: ['5 bedrooms', 'Boys’ quarters', 'Garden', 'Pool'],
     buildings: [
-      { code: 'H', name: 'Main House', floors: [floor(0, 1, 'house', { labels: ['Villa'] })] },
+      { code: 'H', name: 'Main House', floors: [floor(0, 1, 'house', { labels: ['Whole house'] })] },
     ],
   },
   {

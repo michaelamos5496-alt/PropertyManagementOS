@@ -17,6 +17,7 @@ import { icon } from './icons.js';
 import { statusBadge, priorityTag, MAINTENANCE_STATUS, UNIT_STATUS } from './ui.js';
 import { toast } from './toast.js';
 import { mountPhotos } from './tenantPhotos.js';
+import { unitName } from '../utils/unitName.js';
 
 export const issueHref = (m) => (m.unitId
   ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}`
@@ -24,7 +25,7 @@ export const issueHref = (m) => (m.unitId
 
 function readinessText(m) {
   if (!m.unitId) return 'Common area: no room’s availability is affected.';
-  const unit = `Unit ${m.unitLabel}`;
+  const unit = `${unitName(m.unitLabel)}`;
   if (m.unitStatus === 'occupied') {
     return m.blocksOccupancy
       ? `${unit} is let${m.tenantName ? ` to ${m.tenantName}` : ''}. If the tenancy ends before this is resolved, the unit goes off the market until it is.`
@@ -49,7 +50,7 @@ export function issueCard(m, { editable = true } = {}) {
       ${m.description ? html`<p style="max-width:80ch;margin-bottom:16px">${m.description}</p>` : html`<p class="subtle" style="margin-bottom:16px">No details were recorded.</p>`}
       ${m.reportedByTenant ? html`<div data-issue-photos="${m.id}" data-title="${m.title}"></div>` : ''}
       <dl class="kv">
-        <dt>Where</dt><dd><a href="#/properties/${m.propertyId}">${m.propertyName}</a> · ${m.unitId ? html`<a href="#/properties/${m.propertyId}/units/${m.unitId}">Unit ${m.unitLabel}</a>` : 'Common area'}</dd>
+        <dt>Where</dt><dd><a href="#/properties/${m.propertyId}">${m.propertyName}</a> · ${m.unitId ? html`<a href="#/properties/${m.propertyId}/units/${m.unitId}">${unitName(m.unitLabel)}</a>` : 'Common area'}</dd>
         ${m.tenantName && m.unitId ? html`<dt>Tenant</dt><dd>${repo.can('tenants') ? html`<a href="#/tenants/${m.tenantId}">${m.tenantName}</a>` : m.tenantName}${m.tenantPhone ? html` · <a href="tel:${m.tenantPhone.replace(/\s/g, '')}">${m.tenantPhone}</a>` : ''}</dd>` : ''}
         <dt>Category</dt><dd>${m.category}</dd>
         <dt>Reported</dt><dd>${date(m.reportedAt.slice(0, 10))} (${timeAgo(m.reportedAt)})${m.reportedByTenant ? ' by the tenant, in the tenant portal' : ''}</dd>
@@ -79,7 +80,7 @@ export function issueCard(m, { editable = true } = {}) {
           ${m.unitId ? html`
             <label class="row gap-2" style="align-items:center;cursor:pointer">
               <input type="checkbox" data-issue-blocks="${m.id}" ${m.blocksOccupancy ? 'checked' : ''}>
-              <span>Unit ${m.unitLabel} can’t be let until this is resolved</span>
+              <span>${unitName(m.unitLabel)} can’t be let until this is resolved</span>
             </label>` : ''}
         </div>` : ''}
     </article>`;
@@ -91,7 +92,7 @@ export function bindIssueCard(root, cleanup) {
     el.disabled = true;
     try {
       const m = await repo.updateMaintenance(el.dataset.issueStatus || el.dataset.issueBlocks || el.dataset.issueVendor || el.dataset.issueVisit, patch);
-      const unit = m.unitId ? ` · Unit ${m.unitLabel}` : '';
+      const unit = m.unitId ? ` · ${unitName(m.unitLabel)}` : '';
       const text = 'blocksOccupancy' in patch ? (patch.blocksOccupancy ? `Off the market until resolved${unit}` : `No longer affects availability${unit}`)
         : 'vendor' in patch ? (m.vendor ? `Assigned to ${m.vendor}` : 'No longer assigned')
         : 'scheduledFor' in patch ? (m.scheduledFor ? `Visit on ${date(m.scheduledFor)}` : 'Visit date cleared')

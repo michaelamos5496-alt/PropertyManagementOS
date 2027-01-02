@@ -56,6 +56,7 @@ import * as portfolio from './portfolioService.js';
 import * as tenancy from './tenancyService.js';
 import * as finance from './financeService.js';
 import * as deletion from './deletionService.js';
+import { unitName } from '../utils/unitName.js';
 
 /* ---------------------------------------------------------------------- */
 /* Permission checks on every write                                        */
@@ -277,6 +278,8 @@ const cloudCreateMember = async (orgId, input = {}) => {
  * new one-time link, or turning it off. The server checks the role again.
  */
 export const portalAvailable = () => isCloud && !cloud.currentCompany()?.isDemo && (can('tenants', 'manage') || can('leases', 'manage'));
+/** Does this company have a tenant portal at all? (The demo has none.) */
+export const hasPortal = () => isCloud && !cloud.currentCompany()?.isDemo;
 export const tenantPortal = (action, tenantId) => cloud.tenantPortal(action, tenantId);
 /** After a bill is written: has it reached this tenant's portal? 'none' (no portal here) | 'unsaved' | 'unknown' | 'off' | 'invited' | 'expired' | 'locked' | 'active'. */
 export async function billDelivery(tenantId) {
@@ -802,7 +805,7 @@ export async function listNotifications(orgId) {
   // Repairs tenants reported in the portal, until they are resolved.
   const reported = can('maintenance') ? ofOrg(db.maintenance, orgId).filter((m) => m.reportedByTenant && m.status !== 'resolved').map(enrich).map((m) => ({
     id: `ntf-${m.id}`, organisationId: orgId, kind: m.priority === 'high' || m.priority === 'urgent' ? 'danger' : 'warning', icon: 'wrench', at: m.reportedAt,
-    title: `Tenant reported: ${m.title}`, text: [m.propertyName, m.unitLabel && `Unit ${m.unitLabel}`].filter(Boolean).join(' · '),
+    title: `Tenant reported: ${m.title}`, text: [m.propertyName, m.unitLabel && `${unitName(m.unitLabel)}`].filter(Boolean).join(' · '),
     href: m.unitId ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}` : '#/maintenance',
   })) : [];
   return clone([...reported, ...ofOrg(db.notifications, orgId).filter((n) => allowed(n.href))].sort((a, b) => new Date(b.at) - new Date(a.at)));
@@ -840,7 +843,7 @@ export async function search(orgId, query) {
     .sort((a, b) => ({ current: 0, upcoming: 1, applicant: 2, past: 3 }[a.d.status] ?? 4) - ({ current: 0, upcoming: 1, applicant: 2, past: 3 }[b.d.status] ?? 4))
     .slice(0, 6)
     .map(({ t, d }) => {
-      const where = d.unitLabel ? `${d.propertyName} · Unit ${d.unitLabel}` : 'No lease yet';
+      const where = d.unitLabel ? `${d.propertyName} · ${unitName(d.unitLabel)}` : 'No lease yet';
       const statusLabel = { current: 'Current tenant', upcoming: 'Lease starts soon', past: 'Former tenant', applicant: 'Applicant' }[d.status] || '';
       const openIssues = d.unitId && d.status === 'current' ? db.maintenance.filter((m) => m.unitId === d.unitId && m.status !== 'resolved').length : 0;
       return {
@@ -869,7 +872,7 @@ export async function search(orgId, query) {
         .map((m) => ({ id: m.id, title: m.title, status: m.status, blocks: Boolean(m.blocksOccupancy) }));
       const ctxUnit = unitContext(u.id);
       return {
-        id: u.id, title: `Unit ${u.label}`, subtitle: `${p.name} · ${UNIT_TYPES[u.type]?.label} · ${status}${tenant ? ` · ${tenant.name}` : ''}`,
+        id: u.id, title: `${unitName(u.label)}`, subtitle: `${p.name} · ${UNIT_TYPES[u.type]?.label} · ${status}${tenant ? ` · ${tenant.name}` : ''}`,
         href: `#/properties/${p.id}/units/${u.id}`,
         preview: {
           kind: 'unit', id: u.id, label: u.label, propertyId: p.id, propertyName: p.name, placement: ctxUnit.placement || null,
@@ -935,7 +938,7 @@ export async function createMaintenanceRequest(orgId, input = {}) {
   syncTenancies();
   db.activities.unshift({
     id: `act-${id}`, type: 'maintenance', organisationId: orgId, propertyId: input.propertyId, unitId: record.unitId, at: record.reportedAt,
-    title: 'Maintenance request logged', detail: `${record.title}${record.unitId ? ` · Unit ${byId(db.units, record.unitId)?.label}` : ''}`, actor: actorName(),
+    title: 'Maintenance request logged', detail: `${record.title}${record.unitId ? ` · ${unitName(byId(db.units, record.unitId)?.label)}` : ''}`, actor: actorName(),
   });
   audit({ organisationId: orgId, action: 'maintenance.created', entity: 'maintenance', entityId: id, summary: `Maintenance request created: ${record.title} (${record.priority})` });
   commit({ type: 'maintenance:created', id });

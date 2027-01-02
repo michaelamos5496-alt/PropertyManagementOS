@@ -22,6 +22,7 @@ import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { toast } from '../components/toast.js';
 import { leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref } from '../components/maintenanceViews.js';
+import { unitName } from '../utils/unitName.js';
 
 const notFound = (propertyId) => ({
   title: 'Room not found',
@@ -328,7 +329,7 @@ export default async function roomDetailPage(ctx) {
         const g = el.dataset.setGender;
         try {
           await repo.setRoomGender(first.id, { gender: g });
-          toast({ title: `${first.room ? `Room ${first.room}` : `Unit ${first.label}`} is ${g ? `for ${repo.catalog.HOSTEL_GENDERS[g].label.toLowerCase()}` : 'set to automatic: it follows its tenants'}`, tone: 'success' });
+          toast({ title: `${first.room ? `Room ${first.room}` : `${unitName(first.label)}`} is ${g ? `for ${repo.catalog.HOSTEL_GENDERS[g].label.toLowerCase()}` : 'set to automatic: it follows its tenants'}`, tone: 'success' });
         } catch (error) { toast({ title: 'Couldn’t change it', text: error.message, tone: 'danger' }); }
       }));
       bindLeaseActions(root, cleanup, (id) => leaseHistory.find((l) => l.id === id));

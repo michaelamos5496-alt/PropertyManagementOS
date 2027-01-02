@@ -11,6 +11,7 @@ import { meter, statusBadge, LEASE_STATUS } from './ui.js';
 import { openRenewLeaseForm, openTerminateLeaseForm, openLeaseStatusDialog } from './tenancyForms.js';
 import { can } from '../services/repository.js';
 import { termLabel } from '../services/rentSchedule.js';
+import { unitName } from '../utils/unitName.js';
 
 /** The tenancy card for one current or upcoming lease. */
 /** Lease link, or the unit's page for roles that can't open leases. */
@@ -22,8 +23,8 @@ export function tenancyCard(l, { showTenant = false, editable = true } = {}) {
     <div class="tenancy">
       <div class="tenancy__head">
         <div>
-          <a class="h3" href="${leaseHref(l)}">${showTenant ? l.tenantName : `Unit ${l.unitLabel}`}</a>
-          <div class="meta"><a href="#/properties/${l.propertyId}">${l.propertyName}</a>${showTenant ? ` · Unit ${l.unitLabel}` : ` · ${l.placement}`}</div>
+          <a class="h3" href="${leaseHref(l)}">${showTenant ? l.tenantName : `${unitName(l.unitLabel)}`}</a>
+          <div class="meta"><a href="#/properties/${l.propertyId}">${l.propertyName}</a>${showTenant ? ` · ${unitName(l.unitLabel)}` : ` · ${l.placement}`}</div>
         </div>
         ${statusBadge(LEASE_STATUS, l.status)}
       </div>
@@ -61,7 +62,7 @@ export function leaseHistoryTable(leases, { showTenant = false, showUnit = true 
           ${leases.map((l) => html`
             <tr data-href="${leaseHref(l)}" tabindex="0">
               ${showTenant ? html`<td><a class="table__primary" href="${leaseHref(l)}">${l.tenantName}</a></td>` : ''}
-              ${showUnit ? html`<td><a class="table__primary" href="${leaseHref(l)}">${l.propertyName}</a><span class="table__sub">Unit ${l.unitLabel}</span></td>` : ''}
+              ${showUnit ? html`<td><a class="table__primary" href="${leaseHref(l)}">${l.propertyName}</a><span class="table__sub">${unitName(l.unitLabel)}</span></td>` : ''}
               <td>${date(l.startDate)}</td>
               <td>${l.status === 'cancelled' ? html`${date(l.endDate)}<span class="table__sub">never started</span>` : html`${date(l.lastDay)}${l.terminatedOn ? html`<span class="table__sub">agreed ${date(l.endDate)}</span>` : ''}`}</td>
               <td class="is-num">${termLabel(l, 'short')}</td>

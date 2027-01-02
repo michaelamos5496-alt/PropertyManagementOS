@@ -12,6 +12,7 @@ import { emptyState, statusBadge, priorityTag, MAINTENANCE_STATUS } from '../com
 import { toast } from '../components/toast.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { issueHref } from '../components/maintenanceViews.js';
+import { unitName } from '../utils/unitName.js';
 
 const FILTERS = [
   { id: 'active', label: 'Active' },
@@ -55,7 +56,7 @@ export default async function maintenancePage(ctx) {
                     ${statusBadge(MAINTENANCE_STATUS, m.status)}
                   </span>
                   <span class="list-row__sub" style="display:block;margin-top:2px">
-                    ${m.propertyName} · ${m.unitLabel ? `Unit ${m.unitLabel}` : 'Common area'} · ${m.category} · ${m.id.toUpperCase()}
+                    ${m.propertyName} · ${m.unitLabel ? `${unitName(m.unitLabel)}` : 'Common area'} · ${m.category} · ${m.id.toUpperCase()}
                   </span>
                   ${m.description ? html`<span class="muted" style="display:block;margin-top:6px;font-size:var(--text-sm);max-width:80ch">${m.description}</span>` : ''}
                   <span class="row gap-4" style="margin-top:10px;flex-wrap:wrap;font-size:var(--text-xs)">
@@ -122,7 +123,7 @@ export default async function maintenancePage(ctx) {
       cleanup.add(delegate(root, 'click', '[data-advance]', async (_e, el) => {
         el.disabled = true;
         const record = await repo.updateMaintenanceStatus(el.dataset.advance, el.dataset.next);
-        const readiness = record.blocksOccupancy && record.unitId ? (record.status === 'resolved' ? ` Unit ${record.unitLabel} is available to let again.` : ` Unit ${record.unitLabel} stays off the market.`) : '';
+        const readiness = record.blocksOccupancy && record.unitId ? (record.status === 'resolved' ? ` ${unitName(record.unitLabel)} is available to let again.` : ` ${unitName(record.unitLabel)} stays off the market.`) : '';
         toast({ title: `${MAINTENANCE_STATUS[record.status].label}: ${record.title}`, text: `${repo.isCloud ? 'Saved.' : 'Saved in this browser.'}${readiness}`, tone: 'success' });
       }));
       return cleanup.run;

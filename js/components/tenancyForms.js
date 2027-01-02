@@ -21,6 +21,7 @@ import { genderFromName } from '../data/firstNames.js';
 import { depositFromPercent, leaseMonths } from '../data/catalog.js';
 
 import { welcomeTenant } from './portalLinks.js';
+import { unitName } from '../utils/unitName.js';
 
 const { RENT_FREQUENCIES, TENANT_ID_TYPES, TERMINATION_REASONS, UNIT_TYPES, HOSTEL_GENDERS } = repo.catalog;
 
@@ -501,7 +502,7 @@ export async function openLeaseForm({ orgId, preset = {}, onSaved }) {
     const { room: _room, ...data } = termData(readForm(form)); // the room only narrows the bed list
     save(form, submit, () => repo.createLease(orgId, data), {
       dialog, onSaved,
-      success: (l) => ({ title: `Lease signed for ${l.tenantName}`, text: `Unit ${l.unitLabel} · ${l.propertyName} · ${l.startDate === ymd() ? 'starts today' : `${l.status === 'upcoming' ? 'starts' : 'started'} ${date(l.startDate)}`}` }),
+      success: (l) => ({ title: `Lease signed for ${l.tenantName}`, text: `${unitName(l.unitLabel)} · ${l.propertyName} · ${l.startDate === ymd() ? 'starts today' : `${l.status === 'upcoming' ? 'starts' : 'started'} ${date(l.startDate)}`}` }),
     });
   });
   return dialog;
@@ -516,7 +517,7 @@ export function openRenewLeaseForm({ lease, onSaved }) {
   const term = shortStay ? 'nights' : lease.rentFrequency === 'academic' ? 'academic' : lease.termMonths && TERM_CHOICES.includes(lease.termMonths) ? lease.termMonths : 12;
   const dialog = openModal({
     title: 'Renew lease',
-    subtitle: `${lease.tenantName} · Unit ${lease.unitLabel} · ${lease.propertyName}`,
+    subtitle: `${lease.tenantName} · ${unitName(lease.unitLabel)} · ${lease.propertyName}`,
     className: 'modal--form',
     size: 'wide',
     body: html`
@@ -565,7 +566,7 @@ export function openRenewLeaseForm({ lease, onSaved }) {
     if (!validate()) return;
     save(form, submit, () => repo.renewLease(lease.id, termData(readForm(form))), {
       dialog, onSaved,
-      success: (l) => ({ title: 'Lease renewed', text: `${l.tenantName} · Unit ${l.unitLabel} · ${date(l.startDate)} – ${date(l.endDate)}` }),
+      success: (l) => ({ title: 'Lease renewed', text: `${l.tenantName} · ${unitName(l.unitLabel)} · ${date(l.startDate)} – ${date(l.endDate)}` }),
     });
   });
   return dialog;
@@ -578,7 +579,7 @@ export function openTerminateLeaseForm({ lease, onSaved }) {
   const defaultDay = lease.status === 'notice' ? lease.lastDay : today < lease.startDate ? lease.startDate : today > lease.endDate ? lease.endDate : today;
   const dialog = openModal({
     title: cancelling ? 'Cancel lease' : 'End lease early',
-    subtitle: `${lease.tenantName} · Unit ${lease.unitLabel} · ${lease.propertyName}`,
+    subtitle: `${lease.tenantName} · ${unitName(lease.unitLabel)} · ${lease.propertyName}`,
     className: 'modal--form',
     body: html`
       <form class="form" id="terminate-form" novalidate>
@@ -607,8 +608,8 @@ export function openTerminateLeaseForm({ lease, onSaved }) {
     if (!isDay(day)) { $('[data-effect]', form).textContent = ''; return; }
     const left = daysBetweenDays(day, lease.endDate);
     $('[data-effect]', form).textContent = day <= today
-      ? `Ends ${day === today ? 'today' : `on ${date(day)}`}: ${pluralize(left, 'day')} before the agreed end. Unit ${lease.unitLabel} becomes vacant now.`
-      : `On notice until ${date(day)}: ${pluralize(left, 'day')} before the agreed end. Unit ${lease.unitLabel} is vacant from ${date(addDays(day, 1))}.`;
+      ? `Ends ${day === today ? 'today' : `on ${date(day)}`}: ${pluralize(left, 'day')} before the agreed end. ${unitName(lease.unitLabel)} becomes vacant now.`
+      : `On notice until ${date(day)}: ${pluralize(left, 'day')} before the agreed end. ${unitName(lease.unitLabel)} is vacant from ${date(addDays(day, 1))}.`;
   };
   form.addEventListener('input', effect);
   form.addEventListener('change', effect);
@@ -625,7 +626,7 @@ export function openTerminateLeaseForm({ lease, onSaved }) {
     if (!validate()) return;
     save(form, submit, () => repo.terminateLease(lease.id, readForm(form)), {
       dialog, onSaved,
-      success: (l) => ({ title: cancelling ? 'Lease cancelled' : l.status === 'notice' ? 'Lease on notice' : 'Lease ended', text: `${l.tenantName} · Unit ${l.unitLabel}${cancelling ? '' : ` · last day ${date(l.lastDay)}`}` }),
+      success: (l) => ({ title: cancelling ? 'Lease cancelled' : l.status === 'notice' ? 'Lease on notice' : 'Lease ended', text: `${l.tenantName} · ${unitName(l.unitLabel)}${cancelling ? '' : ` · last day ${date(l.lastDay)}`}` }),
     });
   });
   return dialog;
@@ -635,7 +636,7 @@ export function openTerminateLeaseForm({ lease, onSaved }) {
 export function openLeaseTermsForm({ lease, onSaved }) {
   const dialog = openModal({
     title: 'Edit lease details',
-    subtitle: `${lease.tenantName} · Unit ${lease.unitLabel}`,
+    subtitle: `${lease.tenantName} · ${unitName(lease.unitLabel)}`,
     className: 'modal--form',
     body: html`
       <form class="form" id="lease-terms-form" novalidate>
@@ -708,7 +709,7 @@ export function openLeaseStatusDialog({ lease, onSaved }) {
 
   const dialog = openModal({
     title: 'Change lease status',
-    subtitle: `${l.tenantName} · Unit ${l.unitLabel} · ${l.propertyName}`,
+    subtitle: `${l.tenantName} · ${unitName(l.unitLabel)} · ${l.propertyName}`,
     className: 'modal--form',
     body: html`
       <div class="status-now">
@@ -755,12 +756,12 @@ export function openReinstateLeaseForm({ lease, onSaved }) {
   const notice = lease.status === 'notice';
   const dialog = openModal({
     title: notice ? 'Withdraw notice' : 'Reinstate lease',
-    subtitle: `${lease.tenantName} · Unit ${lease.unitLabel}`,
+    subtitle: `${lease.tenantName} · ${unitName(lease.unitLabel)}`,
     className: 'modal--form',
     body: html`
       <form class="form" id="reinstate-form" novalidate>
         ${formErrorBanner()}
-        <div class="notice">${icon('info', 16)}<span>The lease runs to its agreed end, ${date(lease.endDate)}, and Unit ${lease.unitLabel} is ${lease.startDate > ymd() ? 'booked again' : 'occupied again'}. Rent cancelled by the early end is owed again; money that became credit stays as credit to apply.${lease.depositReturned ? ` The deposit refund recorded when it ended stays on the deposit; reverse it there if it wasn’t paid.` : ''}</span></div>
+        <div class="notice">${icon('info', 16)}<span>The lease runs to its agreed end, ${date(lease.endDate)}, and ${unitName(lease.unitLabel)} is ${lease.startDate > ymd() ? 'booked again' : 'occupied again'}. Rent cancelled by the early end is owed again; money that became credit stays as credit to apply.${lease.depositReturned ? ` The deposit refund recorded when it ended stays on the deposit; reverse it there if it wasn’t paid.` : ''}</span></div>
         <div class="form-grid">${reasonField(notice ? 'e.g. Tenant decided to stay' : 'e.g. Ended by mistake')}</div>
       </form>`,
     footer: html`
@@ -775,7 +776,7 @@ export function openReinstateLeaseForm({ lease, onSaved }) {
     if (!validate()) return;
     save(form, submit, () => repo.reinstateLease(lease.id, readForm(form)), {
       dialog, onSaved,
-      success: (l) => ({ title: notice ? 'Notice withdrawn' : 'Lease reinstated', text: `${l.tenantName} · Unit ${l.unitLabel} · ${LEASE_STATUS[l.status]?.label || l.status} to ${date(l.endDate)}` }),
+      success: (l) => ({ title: notice ? 'Notice withdrawn' : 'Lease reinstated', text: `${l.tenantName} · ${unitName(l.unitLabel)} · ${LEASE_STATUS[l.status]?.label || l.status} to ${date(l.endDate)}` }),
     });
   });
   return dialog;
@@ -787,7 +788,7 @@ export function openExtendLeaseForm({ lease, onSaved }) {
   const presets = [3, 6, 12].map((m) => [m, endOfTerm(addDays(lease.endDate, 1), m)]);
   const dialog = openModal({
     title: lease.status === 'expired' ? 'Extend and reactivate lease' : 'Extend lease',
-    subtitle: `${lease.tenantName} · Unit ${lease.unitLabel} · ends ${date(lease.endDate)}`,
+    subtitle: `${lease.tenantName} · ${unitName(lease.unitLabel)} · ends ${date(lease.endDate)}`,
     className: 'modal--form',
     body: html`
       <form class="form" id="extend-form" novalidate>
@@ -820,7 +821,7 @@ export function openExtendLeaseForm({ lease, onSaved }) {
     if (!validate()) return;
     save(form, submit, () => repo.extendLease(lease.id, readForm(form)), {
       dialog, onSaved,
-      success: (l) => ({ title: 'Lease extended', text: `${l.tenantName} · Unit ${l.unitLabel} · now ends ${date(l.endDate)}` }),
+      success: (l) => ({ title: 'Lease extended', text: `${l.tenantName} · ${unitName(l.unitLabel)} · now ends ${date(l.endDate)}` }),
     });
   });
   return dialog;
@@ -831,7 +832,7 @@ export function openRescheduleLeaseForm({ lease, onSaved }) {
   const today = ymd();
   const dialog = openModal({
     title: 'Change lease dates',
-    subtitle: `${lease.tenantName} · Unit ${lease.unitLabel} · starts ${date(lease.startDate)}`,
+    subtitle: `${lease.tenantName} · ${unitName(lease.unitLabel)} · starts ${date(lease.startDate)}`,
     className: 'modal--form',
     body: html`
       <form class="form" id="reschedule-form" novalidate>
@@ -854,7 +855,7 @@ export function openRescheduleLeaseForm({ lease, onSaved }) {
   const months = lease.termMonths;
   const effect = () => {
     const s = form.elements.startDate.value;
-    $('[data-effect]', form).textContent = isDay(s) ? (s <= today ? `Active from today; Unit ${lease.unitLabel} becomes occupied.` : `Starts ${date(s)}.`) : '';
+    $('[data-effect]', form).textContent = isDay(s) ? (s <= today ? `Active from today; ${unitName(lease.unitLabel)} becomes occupied.` : `Starts ${date(s)}.`) : '';
   };
   // Moving the start keeps the term length.
   form.elements.startDate.addEventListener('change', () => {
@@ -878,7 +879,7 @@ export function openRescheduleLeaseForm({ lease, onSaved }) {
     if (!validate()) return;
     save(form, submit, () => repo.rescheduleLease(lease.id, readForm(form)), {
       dialog, onSaved,
-      success: (l) => ({ title: l.status === 'upcoming' ? 'Lease dates changed' : 'Tenant moved in', text: `${l.tenantName} · Unit ${l.unitLabel} · ${date(l.startDate)} – ${date(l.endDate)}` }),
+      success: (l) => ({ title: l.status === 'upcoming' ? 'Lease dates changed' : 'Tenant moved in', text: `${l.tenantName} · ${unitName(l.unitLabel)} · ${date(l.startDate)} – ${date(l.endDate)}` }),
     });
   });
   return dialog;

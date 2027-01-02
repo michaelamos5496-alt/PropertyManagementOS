@@ -8,12 +8,7 @@ import * as repo from '../services/repository.js';
 
 const { MOMO_NETWORKS } = repo.catalog;
 
-/** Lines for the Settings card: [label, value]. */
-export const payToLines = (p = {}) => [
-  p.momo?.number && ['Mobile Money', [MOMO_NETWORKS[p.momo.network], p.momo.number, p.momo.name].filter(Boolean).join(' · ')],
-  p.bank?.account && ['Bank', [p.bank.bank, p.bank.branch, p.bank.account, p.bank.name].filter(Boolean).join(' · ')],
-  p.cash && ['Cash', p.cash],
-].filter(Boolean);
+export { payToLines } from '../utils/invoice.js';
 
 export function openPayToForm({ orgId, payTo = {} }) {
   const { momo = {}, bank = {}, cash = '' } = payTo;

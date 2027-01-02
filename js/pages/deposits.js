@@ -11,6 +11,7 @@ import { emptyState } from '../components/ui.js';
 import {
   DEPOSIT_STATUS, statusOf, selectFilter, searchFilter, bindFilters, queryNav, pageHead, kpi,
 } from '../components/financeViews.js';
+import { unitName } from '../utils/unitName.js';
 
 const STATUSES = [['all', 'All deposits'], ['open', 'Held or still expected'], ...Object.entries(DEPOSIT_STATUS).map(([k, v]) => [k, v.label])];
 
@@ -49,7 +50,7 @@ export default async function depositsPage(ctx) {
                 <tr data-href="#/deposits/${d.id}">
                   <td class="num nowrap"><a href="#/deposits/${d.id}">${d.reference}</a><span class="table__sub">${d.leaseReference || ''}</span></td>
                   <td><a href="#/tenants/${d.tenantId}?tab=financial">${d.tenantName}</a></td>
-                  <td>${d.propertyName}<span class="table__sub">Unit ${d.unitLabel}</span></td>
+                  <td>${d.propertyName}<span class="table__sub">${unitName(d.unitLabel)}</span></td>
                   <td class="is-num num">${money(d.expected)}</td>
                   <td class="is-num num">${money(d.received)}</td>
                   <td class="num">${d.receivedOn ? date(d.receivedOn) : '—'}</td>

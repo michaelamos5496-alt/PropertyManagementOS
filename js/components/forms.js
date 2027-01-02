@@ -19,6 +19,7 @@ import * as repo from '../services/repository.js';
 /* ---------------------------------------------------------------------- */
 
 import { MAINTENANCE_CATEGORIES as CATEGORIES } from '../data/catalog.js';
+import { unitName } from '../utils/unitName.js';
 
 export async function openMaintenanceModal({ orgId, propertyId, unitId, onCreated }) {
   const properties = await repo.listProperties(orgId);
@@ -56,7 +57,7 @@ export async function openMaintenanceModal({ orgId, propertyId, unitId, onCreate
 
   const loadUnits = async (preselect) => {
     const units = await repo.listUnitsForProperty(form.elements.propertyId.value);
-    form.elements.unitId.innerHTML = String(html`<option value="">Common area</option>${units.map((u) => html`<option value="${u.id}">Unit ${u.label}</option>`)}`);
+    form.elements.unitId.innerHTML = String(html`<option value="">Common area</option>${units.map((u) => html`<option value="${u.id}">${unitName(u.label)}</option>`)}`);
     if (preselect) form.elements.unitId.value = preselect;
   };
 

@@ -184,6 +184,14 @@ handBed.status = 'maintenance';
 syncTenancies();
 t('a bed taken off the market by hand stays off', handBed.status === 'maintenance');
 
+// ---- A standalone house let to one tenant is its own unit
+const { homeName, isSingleHouse } = await import(P + '/js/utils/unitName.js');
+const villa = await repo.createProperty(org, { name: 'Palm House', type: 'house', address: '1 Palm St', area: 'Osu', city: 'Accra', region: 'Greater Accra', owner: 'Me', manager: 'Me', setup: { layout: 'direct', whole: true }, variants: [{ name: 'Whole house', unitType: 'house', bedrooms: '4', bathrooms: '3', rent: '5000', rentFrequency: 'monthly', count: '1' }] });
+const villaUnits = () => db.units.filter((u) => u.propertyId === villa.id).map((u) => u.label);
+t('a house let whole has one unit, named after the house', villaUnits().join() === 'Whole house' && isSingleHouse(await repo.getProperty(villa.id)) && homeName('Whole house', 'Palm House') === 'Palm House' && homeName('A-1', 'Palm Court') === 'Unit A-1, Palm Court');
+await repo.createUnit(villa.id, { label: 'Boys’ quarters', type: 'room', rent: 500, rentFrequency: 'monthly', status: 'vacant' });
+t('adding a part makes the house the main house', villaUnits().join() === 'Main house,Boys’ quarters' && !isSingleHouse(await repo.getProperty(villa.id)), villaUnits());
+
 // ---- Combining separate units (one per person, from an older import) into one room with beds
 const sepA = await repo.createUnit(prop.id, { label: 'Q-01', type: 'room', rent: 300, rentFrequency: 'monthly', status: 'vacant' });
 const sepB = await repo.createUnit(prop.id, { label: 'Q-01-2', type: 'room', rent: 300, rentFrequency: 'monthly', status: 'vacant' });

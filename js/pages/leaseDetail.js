@@ -16,6 +16,7 @@ import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { DEPOSIT_STATUS, PAYMENT_STATUS, statusOf } from '../components/financeViews.js';
 import { openGenerateChargesForm, openChargeForm, openDepositTxnForm } from '../components/financeForms.js';
 import { termLabel } from '../services/rentSchedule.js';
+import { unitName } from '../utils/unitName.js';
 
 const notFound = () => ({
   title: 'Lease not found',
@@ -50,7 +51,7 @@ export default async function leaseDetailPage(ctx) {
   const facts = [
     ['Tenant', html`<a href="#/tenants/${l.tenantId}">${l.tenantName}</a>`],
     ['Property', html`<a href="#/properties/${l.propertyId}">${l.propertyName}</a>`],
-    ['Room / unit', l.unit && !l.unit.archived ? html`<a href="#/properties/${l.propertyId}/units/${l.unitId}">Unit ${l.unitLabel}</a> <span class="subtle">${l.placement}</span>` : `Unit ${l.unitLabel}`],
+    ['Room / unit', l.unit && !l.unit.archived ? html`<a href="#/properties/${l.propertyId}/units/${l.unitId}">${unitName(l.unitLabel)}</a> <span class="subtle">${l.placement}</span>` : `${unitName(l.unitLabel)}`],
     ['Start', date(l.startDate)],
     ['End', l.status === 'cancelled' ? html`${date(l.endDate)} <span class="subtle">(cancelled before it started)</span>` : l.terminatedOn ? html`${date(l.lastDay)} <span class="subtle">(agreed ${date(l.endDate)})</span>` : date(l.endDate)],
     ['Term', termLabel(l)],
@@ -63,7 +64,7 @@ export default async function leaseDetailPage(ctx) {
   const page = html`
     <section class="property-head unit-head">
       <div>
-        <p class="page-head__meta">${l.reference ? html`${l.reference} · ` : ''}<a class="unit-head__crumb" href="#/properties/${l.propertyId}">${l.propertyName}</a> · Unit ${l.unitLabel}</p>
+        <p class="page-head__meta">${l.reference ? html`${l.reference} · ` : ''}<a class="unit-head__crumb" href="#/properties/${l.propertyId}">${l.propertyName}</a> · ${unitName(l.unitLabel)}</p>
         <h1 class="display page-head__title" style="max-width:none">Lease · ${l.tenantName}</h1>
         <p class="page-head__lede">${date(l.startDate)} – ${date(l.status === 'cancelled' ? l.endDate : l.lastDay)} · ${money(l.rent)} ${l.frequencyLabel.toLowerCase()}</p>
         <div class="property-head__tags">
@@ -202,7 +203,7 @@ export default async function leaseDetailPage(ctx) {
     generate: () => openGenerateChargesForm({ orgId, lease: l }),
     'add-charge': () => openChargeForm({ orgId, lease: l }),
     'deposit-receipt': () => openDepositTxnForm({ deposit: fin.deposit, type: 'receipt' }),
-    delete: () => deleteWithConfirm('lease', l.id, `${l.tenantName}’s lease of Unit ${l.unitLabel}`, { confirmText: l.tenantName, onDone: () => ctx.navigate('#/leases') }),
+    delete: () => deleteWithConfirm('lease', l.id, `${l.tenantName}’s lease of ${unitName(l.unitLabel)}`, { confirmText: l.tenantName, onDone: () => ctx.navigate('#/leases') }),
   };
   const pageActions = [{ id: 'delete', label: 'Delete', icon: 'trash' }];
   pageActions.push({ id: 'status', label: 'Change status', icon: 'sliders', variant: l.canRenew ? undefined : 'primary' });

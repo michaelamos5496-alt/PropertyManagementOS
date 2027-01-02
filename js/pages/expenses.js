@@ -12,6 +12,7 @@ import { emptyState, cardHead } from '../components/ui.js';
 import {
   selectFilter, searchFilter, bindFilters, queryNav, pageHead, periodPicker, bindPeriodPicker, periodFromQuery, kpi,
 } from '../components/financeViews.js';
+import { unitName } from '../utils/unitName.js';
 
 const { EXPENSE_CATEGORIES } = repo.catalog;
 const SORTS = [['date_desc', 'Newest first'], ['date_asc', 'Oldest first'], ['amount_desc', 'Largest amount']];
@@ -60,7 +61,7 @@ export default async function expensesPage(ctx) {
                     <td class="num nowrap">${date(e.date)}</td>
                     <td><a href="#/expenses/${e.id}">${e.title}</a><span class="table__sub">${e.reference}${e.voided ? ' · void' : ''}</span></td>
                     <td>${e.categoryLabel}</td>
-                    <td>${e.propertyName || html`<span class="subtle">Company-wide</span>`}${e.buildingName || e.unitLabel ? html`<span class="table__sub">${[e.buildingName, e.unitLabel ? `Unit ${e.unitLabel}` : ''].filter(Boolean).join(' · ')}</span>` : ''}</td>
+                    <td>${e.propertyName || html`<span class="subtle">Company-wide</span>`}${e.buildingName || e.unitLabel ? html`<span class="table__sub">${[e.buildingName, e.unitLabel ? `${unitName(e.unitLabel)}` : ''].filter(Boolean).join(' · ')}</span>` : ''}</td>
                     <td>${e.vendor || '—'}</td>
                     <td>${e.methodLabel}</td>
                     <td class="is-num num ${e.voided ? 'text-muted-strike' : ''}">${money(e.amount)}</td>

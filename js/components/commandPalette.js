@@ -14,6 +14,7 @@ import { NAV_ITEMS, navFlags } from '../navigation.js';
 import { can } from '../services/repository.js';
 import * as repo from '../services/repository.js';
 import { money, date } from '../utils/format.js';
+import { unitName } from '../utils/unitName.js';
 
 const FREQ = { daily: 'day', monthly: 'month', quarterly: 'quarter', biannual: 'half-year', annual: 'year', academic: 'academic year' };
 const tel = (phone) => `tel:${phone.replace(/\s/g, '')}`;
@@ -34,7 +35,7 @@ function tenantPreview(t) {
     ])}
     <p class="eyebrow palette__preview-section">Tenancy</p>
     ${t.unitId ? kv([
-      ['Lives in', html`<a href="#/properties/${t.propertyId}/units/${t.unitId}">Unit ${t.unitLabel}</a> · <a href="#/properties/${t.propertyId}">${t.propertyName}</a>`],
+      ['Lives in', html`<a href="#/properties/${t.propertyId}/units/${t.unitId}">${unitName(t.unitLabel)}</a> · <a href="#/properties/${t.propertyId}">${t.propertyName}</a>`],
       ['Lease', can('leases') ? html`<a href="#/leases/${t.leaseId}">${date(t.leaseStart)} – ${date(t.leaseEnd)}</a> · ${t.leaseStatus}` : `${date(t.leaseStart)} – ${date(t.leaseEnd)} · ${t.leaseStatus}`],
       ['Rent', t.rent && (can('finance') || can('leases')) ? `${money(t.rent)} a month` : null],
       ['Tenant since', t.moveInDate ? date(t.moveInDate) : null],
@@ -56,7 +57,7 @@ function tenantPreview(t) {
 function unitPreview(u) {
   return html`
     <p class="eyebrow">${u.typeLabel} · ${u.statusLabel}</p>
-    <h3 class="palette__preview-title">Unit ${u.label}</h3>
+    <h3 class="palette__preview-title">${unitName(u.label)}</h3>
     ${kv([
       ['Property', html`<a href="#/properties/${u.propertyId}">${u.propertyName}</a>`],
       ['Placement', u.placement],

@@ -25,6 +25,7 @@ import {
   formErrorBanner, setBusy, demoNotice, rules,
 } from './formKit.js';
 import * as repo from '../services/repository.js';
+import { unitName } from '../utils/unitName.js';
 
 const {
   UNIT_TYPES, RENT_FREQUENCIES, FURNISHING, UNIT_AMENITIES, SETTABLE_UNIT_STATUSES, DOCUMENT_CATEGORIES, PHOTO_LIBRARY, PROPERTY_TYPES, HOSTEL_GENDERS,
@@ -673,7 +674,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
     save(form, submit, run, {
       dialog, onSaved,
       success: (saved) => ({
-        title: saved.splitInto ? `Room ${saved.room} now has ${saved.splitInto} beds` : editing ? `Unit ${saved.label} updated` : saved.room ? `Room ${saved.room} added with ${saved.unitsCreated} beds` : `Unit ${saved.label} added`,
+        title: saved.splitInto ? `Room ${saved.room} now has ${saved.splitInto} beds` : editing ? `${unitName(saved.label)} updated` : saved.room ? `Room ${saved.room} added with ${saved.unitsCreated} beds` : `${unitName(saved.label)} added`,
         text: `${property.name} · ${saved.placement}`,
       }),
     });

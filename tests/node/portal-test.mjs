@@ -113,5 +113,15 @@ const bill = await fin.createCharge(lease.organisationId, { bill: true, kind: 'o
 t('a bill is a charge with a reference and note of its own', bill.amountMinor === 12050 && bill.bill.reference === 'M-77' && bill.bill.note === 'Meter read on Monday' && bill.notes === 'staff only' && Boolean(bill.bill.sentAt));
 const edited = await fin.updateCharge(bill.id, { description: 'Water bill', amount: '120.50', dueDate: today, billReference: 'M-78', billNote: 'Meter read on Monday' });
 t('its reference can be corrected, and the change is in the audit trail', edited.bill.reference === 'M-78' && edited.bill.sentAt === bill.bill.sentAt && !('bill reference' in edited) && db.auditLog?.some?.((a) => a.entityId === bill.id && /bill reference/.test(a.summary)) !== false);
+t('a bill without items has one', JSON.stringify(bill.bill.lines) === JSON.stringify([{ description: 'Water bill', quantity: 1, unitMinor: 12050, amountMinor: 12050 }]));
+const inv = { bill: true, kind: 'other', leaseId: lease.id, dueDate: today };
+const many = await fin.createCharge(lease.organisationId, { ...inv, lines: [{ description: 'Water', quantity: '2.5', price: '40.20' }, { description: 'Meter fee', quantity: 1, price: '0.10' }] });
+t('an invoice adds up to its items', many.amountMinor === 10060 && many.description === 'Water and 1 more' && many.bill.lines[0].amountMinor === 10050);
+const refused = async (lines, field) => fin.createCharge(lease.organisationId, { ...inv, lines }).then(() => false, (e) => e.field === field);
+t('bad items are refused where they are', await refused([{ description: 'Water', quantity: '0', price: '1' }], 'quantity-0') && await refused([{ description: 'Water', quantity: '1', price: '1' }, { description: 'Fee', quantity: '1', price: 'x' }], 'price-1') && await refused([{ description: '', quantity: '1', price: '1' }], 'item-0') && await fin.createCharge(lease.organisationId, { ...inv, lines: [] }).then(() => false, (e) => /at least one item/.test(e.message)));
+const fixed = await fin.updateCharge(many.id, { dueDate: today, lines: [{ description: 'Water', quantity: '3', price: '40.20' }] });
+t('correcting the items corrects the amount', fixed.amountMinor === 12060 && fixed.bill.lines.length === 1 && fixed.description === 'Water');
+const flat = await fin.updateCharge(many.id, { description: 'Water, agreed', amount: '100', dueDate: today });
+t('changing only the amount keeps items and amount in step', flat.amountMinor === 10000 && flat.bill.lines[0].amountMinor === 10000 && flat.bill.lines[0].description === 'Water, agreed');
 const plain = await fin.createCharge(lease.organisationId, { kind: 'other', leaseId: lease.id, description: 'Plain charge', amount: '5', dueDate: today, billReference: 'x' });
 t('an ordinary charge is not a bill', !plain.bill);

@@ -42,6 +42,7 @@ import { syncTenancies } from './tenancyService.js';
 import { audit } from './financeService.js';
 import { depositState } from './ledger.js';
 import { fromMinor, sumMinor } from '../utils/money.js';
+import { unitName } from '../utils/unitName.js';
 
 const fail = (message) => { throw new ValidationError(message); };
 
@@ -190,13 +191,13 @@ function describeForLog(kind, record) {
     case 'property': return { title: 'Property deleted', detail: record.name, propertyId: null };
     case 'building': return { title: 'Building deleted', detail: record.name, propertyId: record.propertyId };
     case 'floor': return { title: 'Floor deleted', detail: `${byId(db.buildings, record.buildingId)?.name || 'Building'} · ${record.name}`, propertyId: record.propertyId };
-    case 'unit': return { title: 'Unit deleted', detail: `Unit ${record.label}`, propertyId: record.propertyId };
+    case 'unit': return { title: 'Unit deleted', detail: `${unitName(record.label)}`, propertyId: record.propertyId };
     case 'room': return { title: 'Room deleted', detail: `Room ${record.room} and its beds`, propertyId: record.propertyId };
     case 'variant': return { title: 'Variant deleted', detail: record.name, propertyId: record.propertyId };
     case 'tenant': return { title: 'Tenant deleted', detail: record.name, propertyId: null };
     case 'lease': return {
       title: 'Lease deleted',
-      detail: `${byId(db.tenants, record.tenantId)?.name || 'Tenant'} · Unit ${byId(db.units, record.unitId)?.label || '—'}`,
+      detail: `${byId(db.tenants, record.tenantId)?.name || 'Tenant'} · ${unitName(byId(db.units, record.unitId)?.label || '—')}`,
       propertyId: record.propertyId,
     };
     case 'maintenance': return { title: 'Maintenance request deleted', detail: record.title, propertyId: record.propertyId };

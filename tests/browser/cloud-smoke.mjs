@@ -398,7 +398,11 @@ const server = spawn(process.execPath, ['scripts/serve.mjs'], {
 });
 const browser = spawn(chrome, ['--headless=new', `--remote-debugging-port=${CDP}`, `--user-data-dir=${tmpdir()}/fie-test-cloud-${Date.now()}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
 await new Promise((r) => setTimeout(r, 1800));
-const targets = await (await fetch(`http://127.0.0.1:${CDP}/json`)).json();
+let targets = null;
+for (let i = 0; i < 60 && !targets?.length; i += 1) { // Chrome can start slowly on a busy computer
+  targets = await fetch(`http://127.0.0.1:${CDP}/json`).then((r) => r.json()).catch(() => null);
+  if (!targets?.length) await new Promise((r) => { setTimeout(r, 250); });
+}
 const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
 let nextId = 0; const pending = new Map(); let errors = [];
 const send = (method, params = {}) => new Promise((res) => { const i = ++nextId; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
@@ -722,20 +726,76 @@ await step('tenant payments and photos', async () => {
   await click('[form=bill-form][type=submit]');
   check('an empty bill is refused', await ev(`/Say what the bill is for/.test(document.querySelector('#bill-form').innerText)`));
   if (await ev(`!!document.querySelector('#bill-form [name=leaseId]')`)) await ev(`(()=>{const l=document.querySelector('#bill-form [name=leaseId]');l.value=l.options[1].value;l.dispatchEvent(new Event('change',{bubbles:true}))})()`);
-  for (const [k, v] of Object.entries({ description: 'Water <b>bill</b>', amount: '120.50', billReference: 'M-77', billNote: 'Meter read on Monday' })) await type(`#bill-form [name=${k}]`, v);
-  await shot('03l-bill-form');
+  for (const [k, v] of Object.entries({ 'item-0': 'Water <b>bill</b>', 'quantity-0': '2.5', 'price-0': '40.20', billReference: 'M-77', billNote: 'Meter read on Monday' })) await type(`#bill-form [name="${k}"]`, v);
+  await click('[data-line-add]');
+  await click('[form=bill-form][type=submit]');
+  check('an unfinished item is refused', await ev(`document.querySelector('[data-field="item-1"]').classList.contains('has-error') && document.querySelector('[data-field="price-1"]').classList.contains('has-error') && !document.querySelector('[data-field="item-0"]').classList.contains('has-error')`));
+  for (const [k, v] of Object.entries({ 'item-1': 'Meter fee', 'price-1': '20' })) await type(`#bill-form [name="${k}"]`, v);
+  check('the bill adds itself up', await ev(`/120\\.50/.test(document.querySelector('#bill-form [data-total]').textContent)`), await ev(`document.querySelector('#bill-form [data-total]').textContent`));
+  await sleep(600); await shot('03l-bill-form');
+  await viewport(390, 844, true); await sleep(400);
+  check('the invoice form fits a phone', await ev(`(()=>{const b=document.querySelector('.modal--invoice .modal__body')||document.querySelector('.modal--invoice');return b.scrollWidth<=b.clientWidth+1})()`));
+  await ev(`document.querySelector('.inv-line').scrollIntoView({block:'start'})`); await sleep(200); await shot('03l2-bill-form-phone');
+  await viewport(1440, 960); await sleep(300);
   await click('[form=bill-form][type=submit]');
   await until(`document.querySelector('[data-bill-sent]')`, 'bill sent');
   const billed = docOf(KWAHU).charges.find((c) => c.bill);
-  check('the bill is on the server when FIE says it is sent', await ev(`document.querySelector('[data-bill-sent]').dataset.billSent`) === 'active' && billed?.tenantId === who.id && billed.amountMinor === 12050 && billed.bill.reference === 'M-77' && billed.bill.note === 'Meter read on Monday', JSON.stringify(billed));
+  check('the bill is on the server when FIE says it is sent', await ev(`document.querySelector('[data-bill-sent]').dataset.billSent`) === 'active' && billed?.tenantId === who.id && billed.amountMinor === 12050 && billed.bill.reference === 'M-77' && billed.bill.note === 'Meter read on Monday' && billed.bill.lines.length === 2 && billed.bill.lines[0].amountMinor === 10050, JSON.stringify(billed));
   await sleep(300); await shot('03m-bill-sent');
   await ev(`window.__wa = ''; window.open = (u) => { window.__wa = decodeURIComponent(u); return null; }; document.querySelector('[data-bill-wa]')?.click(); true`);
-  check('the bill can go on WhatsApp too', await ev(`/Water <b>bill<\\/b>.*120\\.50.*M-77/.test(window.__wa)`), await ev('window.__wa'));
+  check('the bill can go on WhatsApp too', await ev(`/Water <b>bill<\\/b> and 1 more.*120\\.50.*INV-.*M-77/.test(window.__wa)`), await ev('window.__wa'));
   await ev(`document.querySelector('.modal:has([data-bill-sent]) .modal__footer [data-modal-close], .modal:has([data-bill-sent]) [data-modal-close]').click(); true`); await sleep(500);
   await ev(`location.hash = '#/charges/${billed.id}'`);
   await until(`/Bill reference/.test(document.querySelector('main').innerText)`, 'bill page');
   check('the charge shows what the tenant was sent', await ev(`/M-77/.test(document.querySelector('main').innerText) && /Meter read on Monday/.test(document.querySelector('main').innerText) && !/undefined/.test(document.querySelector('main').innerText)`));
+  check('the charge leads to its invoice', await ev(`!!document.querySelector('a[href="#/invoices/${billed.id}"]')`));
+  await ev(`location.hash = '#/invoices/${billed.id}'`);
+  await until(`document.querySelector('.doc') && document.querySelector('[data-portal-note]')?.innerText`, 'invoice page');
+  check('the invoice lists its items, total and reference', await ev(`(()=>{const t=document.querySelector('.doc').innerText;return /INV-/.test(t)&&/Water <b>bill<\\/b>/.test(t)&&/Meter fee/.test(t)&&/100\\.50/.test(t)&&/120\\.50/.test(t)&&/M-77/.test(t)&&!/undefined|NaN/.test(t)})()`), await ev(`document.querySelector('.doc').innerText`));
+  check('staff are told the tenant can see it', await ev(`/can see this invoice in their portal/.test(document.querySelector('[data-portal-note]').innerText)`));
+  await sleep(900); await shot('03n-invoice');
+  const talk = state.messages;
+  state.messages = { list: [] };
+  await click('[data-portal-send]'); await until(`/Invoice sent/.test(document.querySelector('#toasts').innerText)`, 'sent in the portal');
+  check('the invoice can be sent as a portal message', state.messages.list.length === 1 && /INV-.*Open Payments/.test(state.messages.list.at(-1).text) && state.messages.list.at(-1).tenantId === who.id);
+  state.messages = talk;
+  await ev(`window.__pdf = null; (() => { const make = URL.createObjectURL; URL.createObjectURL = (b) => { window.__pdf = b; URL.createObjectURL = make; return make.call(URL, b); }; })(); true`);
+  await click('[data-pdf]'); await until('window.__pdf', 'invoice PDF');
+  check('the invoice downloads as a PDF', await ev(`window.__pdf.text().then((t) => t.startsWith('%PDF') && t.includes('INVOICE') && t.includes('Meter fee'))`));
+  await ev(`location.hash = '#/charges/${billed.id}'`);
+  await until(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Edit') && /CHG-/.test(document.querySelector('main').innerText)`, 'edit bill');
+  await ev(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Edit')?.click(); true`);
+  await until(`document.querySelectorAll('#bill-form [data-line]').length === 2`, 'bill opened for editing');
+  await type('#bill-form [name="price-1"]', '30'); await click('[form=bill-form][type=submit]');
+  await until(`!document.querySelector('#bill-form')`, 'bill changed');
+  check('a bill is corrected as an invoice', docOf(KWAHU).charges.find((c) => c.id === billed.id).amountMinor === 13050 || await sleep(2500).then(() => docOf(KWAHU).charges.find((c) => c.id === billed.id).amountMinor === 13050));
   state.portal = undefined;
+
+  // A standalone house: no buildings, floors or unit numbers.
+  await ev(`location.hash = '#/properties'`);
+  await until(`document.querySelector('[data-action="add-property"]') && /Every property/.test(document.querySelector('main').innerText)`, 'properties');
+  await click('[data-action="add-property"]'); await until(`document.querySelector('#property-form')`, 'property form');
+  await ev(`(()=>{const e=document.querySelector('#property-form [name=type]');e.value='house';e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  for (const [k, v] of Object.entries({ name: 'Palm House', address: '4 Palm Street', area: 'Osu', city: 'Accra', owner: 'Kwahu Lettings', 'variants.0.rent': '5000' })) await type(`#property-form [name="${k}"]`, v);
+  const shown = (sel) => ev(`[...document.querySelectorAll('#property-form ' + ${JSON.stringify(sel)})].some((e) => e.offsetParent)`);
+  check('a house is asked only for its rooms and rent', !(await shown('.choice-cards')) && !(await shown('[name=floors]')) && !(await shown('[name="variants.0.count"]')) && await shown('[name="variants.0.bedrooms"]') && await shown('[name="variants.0.rent"]') && await shown('[name=inParts]'));
+  await ev(`document.querySelector('[data-house-parts]').scrollIntoView({block:'center'})`); await sleep(500); await shot('03o-house-form');
+  await click('#property-form [name=inParts]');
+  check('a house let in parts can still have units', await shown('.choice-cards') && await shown('[name="variants.0.count"]'));
+  await click('#property-form [name=inParts]');
+  await type('#property-form [name="variants.0.rent"]', '5000');
+  await click('[form=property-form][type=submit]'); await until(`!document.querySelector('#property-form')`, 'house created');
+  await sleep(2500);
+  const villa = docOf(KWAHU).properties.find((p) => p.name === 'Palm House');
+  check('the house is its own unit', docOf(KWAHU).units.filter((u) => u.propertyId === villa?.id).map((u) => u.label).join() === 'Whole house');
+  await ev(`location.hash = '#/properties/${villa.id}?tab=structure'`); await until(`document.querySelector('#whole-house')`, 'the house in Structure');
+  check('Structure shows the house by name, without unit tiles', await ev(`/Palm House/.test(document.querySelector('#whole-house').innerText) && !document.querySelector('.unit-tile') && !/undefined|null|NaN/.test(document.querySelector('#whole-house').innerText)`), await ev(`document.querySelector('#whole-house').innerText`));
+  await sleep(1200); await shot('03p-house-structure');
+  await ev(`document.querySelector('#whole-house a.btn').click()`); await until(`document.querySelector('.unit-head h1')`, 'house page');
+  check('its page is called after the house', await ev(`document.querySelector('.unit-head h1').textContent`) === 'Palm House');
+  await ev(`location.hash = '#/properties'`); await sleep(500);
+  await ev(`import('/js/services/repository.js').then((r) => r.deleteRecord('property', '${villa.id}')).then(() => true)`); await sleep(2500);
+  check('…and nothing of it stays once deleted', !docOf(KWAHU).units.some((u) => u.propertyId === villa.id));
 
   // The app icon follows the company's logo.
   state.icon = { version: '' };
@@ -1139,8 +1199,10 @@ await step('phone widths', async () => {
 await step('signed in, the main address still shows the website', async () => {
   await viewport(1440, 960);
   await ev(`window.__stale = true`);
+  await ev(`localStorage.setItem('fie.app-icon.app', JSON.stringify({ company: '${KWAHU}', version: 'abc' }))`); // as after using a company with a logo
   await send('Page.navigate', { url: BASE });
   await until(`!window.__stale && document.querySelector('.home.is-in')`, 'website when signed in', 15000);
+  check('the website keeps FIE’s own icon, even signed in to a company with a logo', await ev(`[...document.querySelectorAll('link[rel=icon], link[rel=apple-touch-icon], link[rel=manifest]')].every((l) => l.getAttribute('href').startsWith('/assets/icons/'))`));
   check('signed in, the website offers “Open dashboard” instead of Log in', /Open dashboard/.test(await text('.home-nav')) && !/Request a demo/.test(await text('.home-nav')));
   await click('.home-nav [data-choose=signin]');
   await until(`window.__fieBooted && document.querySelector('#view h1') && !document.querySelector('.home')`, 'dashboard from the website', 20000);
@@ -1151,8 +1213,10 @@ await step('signed in, the main address still shows the website', async () => {
 await step('sign out', async () => {
   await send('Page.navigate', { url: BASE + '#/' });
   await until(`document.querySelector('#view h1')`, 'app');
+  await ev(`localStorage.setItem('fie.app-icon.app', JSON.stringify({ company: '${KWAHU}', version: 'abc' }))`); // as after using a company with a logo
   await menuItem('signout');
   await until(`document.querySelector('.signin form [name=password]')`, 'sign-in after sign-out', 15000);
+  check('signed out, the icon is FIE’s again and the company’s is forgotten', await ev(`[...document.querySelectorAll('link[rel=icon], link[rel=apple-touch-icon], link[rel=manifest]')].every((l) => l.getAttribute('href').startsWith('/assets/icons/'))`) && !(await ev(`localStorage.getItem('fie.app-icon.app')`)));
   check('signing out returns to the sign-in screen', true);
   check('the sign-in screen carries the company’s name this device signs in to', /Kwahu Lettings/.test(await text('.signin__company')));
   check('no session or company data is left in storage', await ev(`!localStorage.getItem('fie.auth') && !sessionStorage.getItem('fie.auth') && !JSON.stringify(localStorage).includes('Osu Court')`));

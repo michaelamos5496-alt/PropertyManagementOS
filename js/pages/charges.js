@@ -13,6 +13,7 @@ import {
   CHARGE_STATUS, statusOf, selectFilter, searchFilter, bindFilters, queryNav, pageHead,
 } from '../components/financeViews.js';
 import { openBillForm, openChargeForm, openGenerateChargesForm } from '../components/financeForms.js';
+import { unitName } from '../utils/unitName.js';
 
 const LIMIT = 300;
 const STATUS_FILTERS = [
@@ -58,7 +59,7 @@ export default async function chargesPage(ctx) {
                 <tr data-href="#/charges/${c.id}" class="${c.status === 'cancelled' ? 'is-muted' : ''}">
                   <td class="num nowrap"><a href="#/charges/${c.id}">${c.reference}</a><span class="table__sub">${c.leaseReference || ''}</span></td>
                   <td><a href="#/tenants/${c.tenantId}?tab=financial">${c.tenantName}</a></td>
-                  <td>${c.propertyName}<span class="table__sub">Unit ${c.unitLabel}</span></td>
+                  <td>${c.propertyName}<span class="table__sub">${unitName(c.unitLabel)}</span></td>
                   <td>${c.description}${c.adjustment ? html`<span class="table__sub">Adjusted ${c.adjustment > 0 ? '+' : '−'}${money(Math.abs(c.adjustment))}</span>` : ''}</td>
                   <td class="num nowrap">${date(c.dueDate)}${c.daysOverdue ? html`<span class="table__sub text-danger">${pluralize(c.daysOverdue, 'day')} overdue</span>` : ''}</td>
                   <td class="is-num num">${money(c.amountDue)}</td>

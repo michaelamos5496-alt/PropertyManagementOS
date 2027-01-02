@@ -36,6 +36,7 @@ import { ymd, toDay, addDays, addMonths, endOfTerm, isDay, daysBetweenDays } fro
 import { date as fmtDate } from '../utils/format.js';
 import { RENT_FREQUENCIES, TENANT_ID_TYPES, TENANT_TYPES, TERMINATION_REASONS } from '../data/catalog.js';
 import { termLabel } from './rentSchedule.js';
+import { unitName } from '../utils/unitName.js';
 
 const fail = (message, field) => { throw new ValidationError(message, field); };
 const text = (v, max = 200) => (v == null ? '' : String(v).trim()).slice(0, max);
@@ -512,7 +513,7 @@ function newLeaseRecord({ tenant, unit, startDate, endDate, termMonths, money, n
 const describeConflict = (c) => {
   const status = leaseStatus(c);
   const who = byId(db.tenants, c.tenantId)?.name || 'another tenant';
-  return `Unit ${byId(db.units, c.unitId)?.label} is ${status === 'upcoming' ? 'booked' : 'let'} to ${who} from ${fmtDate(c.startDate)} to ${fmtDate(leaseLastDay(c))}. Choose dates after ${fmtDate(leaseLastDay(c))}, or another unit.`;
+  return `${unitName(byId(db.units, c.unitId)?.label)} is ${status === 'upcoming' ? 'booked' : 'let'} to ${who} from ${fmtDate(c.startDate)} to ${fmtDate(leaseLastDay(c))}. Choose dates after ${fmtDate(leaseLastDay(c))}, or another unit.`;
 };
 
 /**
@@ -561,10 +562,10 @@ export async function createLease(orgId, input) {
   // Signing activates the lease: its full rent schedule and its deposit record.
   const schedule = ensureLeaseSchedule(lease);
   ensureLeaseDeposit(lease);
-  audit({ organisationId: orgId, action: 'lease.signed', entity: 'lease', entityId: lease.id, reference: lease.reference, summary: `${tenant.name} · Unit ${unit.label} · ${termLabel(lease)} from ${lease.startDate}; ${schedule.created.length} rent ${schedule.created.length === 1 ? 'charge' : 'charges'} scheduled` });
+  audit({ organisationId: orgId, action: 'lease.signed', entity: 'lease', entityId: lease.id, reference: lease.reference, summary: `${tenant.name} · ${unitName(unit.label)} · ${termLabel(lease)} from ${lease.startDate}; ${schedule.created.length} rent ${schedule.created.length === 1 ? 'charge' : 'charges'} scheduled` });
   logActivity({
     organisationId: orgId, propertyId: unit.propertyId, unitId: unit.id, tenantId: tenant.id, leaseId: lease.id, type: 'lease',
-    title: 'New lease signed', detail: `${tenant.name} · Unit ${unit.label} · ${termLabel(lease, 'term')} from ${fmtDate(lease.startDate)}`,
+    title: 'New lease signed', detail: `${tenant.name} · ${unitName(unit.label)} · ${termLabel(lease, 'term')} from ${fmtDate(lease.startDate)}`,
   });
   syncTenancies();
   commit({ type: 'lease:created', id: lease.id });
@@ -605,7 +606,7 @@ export async function renewLease(leaseId, input) {
   const change = renewal.rent === lease.rent ? 'same rent' : `rent ${lease.rent} → ${renewal.rent}`;
   logActivity({
     organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: unit.id, tenantId: tenant.id, leaseId: renewal.id, type: 'lease',
-    title: 'Lease renewed', detail: `${tenant.name} · Unit ${unit.label} · ${termLabel(renewal)} from ${fmtDate(renewal.startDate)} · ${change}`,
+    title: 'Lease renewed', detail: `${tenant.name} · ${unitName(unit.label)} · ${termLabel(renewal)} from ${fmtDate(renewal.startDate)} · ${change}`,
   });
   syncTenancies();
   commit({ type: 'lease:renewed', id: renewal.id });
@@ -663,7 +664,7 @@ export async function terminateLease(leaseId, input) {
   logActivity({
     organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: lease.tenantId, leaseId: lease.id, type: 'lease',
     title: status === 'upcoming' ? 'Lease cancelled' : 'Lease terminated',
-    detail: `${tenant?.name} · Unit ${unit?.label} · ${status === 'upcoming' ? 'before it started' : `last day ${fmtDate(lastDay)}`} · ${reason}`,
+    detail: `${tenant?.name} · ${unitName(unit?.label)} · ${status === 'upcoming' ? 'before it started' : `last day ${fmtDate(lastDay)}`} · ${reason}`,
   });
   syncTenancies();
   commit({ type: 'lease:terminated', id: lease.id });
@@ -723,7 +724,7 @@ export async function reinstateLease(leaseId, input = {}) {
   });
   logActivity({
     organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: unit.id, tenantId: tenant.id, leaseId: lease.id, type: 'lease',
-    title: status === 'notice' ? 'Notice withdrawn' : 'Lease reinstated', detail: `${tenant.name} · Unit ${unit.label} · runs to ${fmtDate(lease.endDate)} · ${reason}`,
+    title: status === 'notice' ? 'Notice withdrawn' : 'Lease reinstated', detail: `${tenant.name} · ${unitName(unit.label)} · runs to ${fmtDate(lease.endDate)} · ${reason}`,
   });
   syncTenancies();
   commit({ type: 'lease:reinstated', id: lease.id });
@@ -768,7 +769,7 @@ export async function extendLease(leaseId, input = {}) {
   });
   logActivity({
     organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: lease.tenantId, leaseId: lease.id, type: 'lease',
-    title: 'Lease extended', detail: `${byId(db.tenants, lease.tenantId)?.name} · Unit ${unit?.label} · now ends ${fmtDate(endDate)} · ${reason}`,
+    title: 'Lease extended', detail: `${byId(db.tenants, lease.tenantId)?.name} · ${unitName(unit?.label)} · now ends ${fmtDate(endDate)} · ${reason}`,
   });
   syncTenancies();
   commit({ type: 'lease:extended', id: lease.id });
@@ -812,7 +813,7 @@ export async function rescheduleLease(leaseId, input = {}) {
   });
   logActivity({
     organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: lease.tenantId, leaseId: lease.id, type: 'lease',
-    title: now === 'upcoming' ? 'Lease dates changed' : 'Tenant moved in', detail: `${byId(db.tenants, lease.tenantId)?.name} · Unit ${byId(db.units, lease.unitId)?.label} · ${fmtDate(startDate)} – ${fmtDate(term.endDate)} · ${reason}`,
+    title: now === 'upcoming' ? 'Lease dates changed' : 'Tenant moved in', detail: `${byId(db.tenants, lease.tenantId)?.name} · ${unitName(byId(db.units, lease.unitId)?.label)} · ${fmtDate(startDate)} – ${fmtDate(term.endDate)} · ${reason}`,
   });
   syncTenancies();
   commit({ type: 'lease:rescheduled', id: lease.id });
@@ -827,7 +828,7 @@ export async function updateLease(leaseId, input) {
   const money = moneyFields({ rent: lease.rent, rentFrequency: lease.rentFrequency, ...input, rent: lease.rent });
   Object.assign(lease, { deposit: money.deposit, paymentDay: money.paymentDay, notes: text(input.notes, 1000) });
   syncDepositExpected(lease);
-  logActivity({ organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: lease.tenantId, leaseId, type: 'lease', title: 'Lease details updated', detail: `${byId(db.tenants, lease.tenantId)?.name} · Unit ${byId(db.units, lease.unitId)?.label}` });
+  logActivity({ organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: lease.tenantId, leaseId, type: 'lease', title: 'Lease details updated', detail: `${byId(db.tenants, lease.tenantId)?.name} · ${unitName(byId(db.units, lease.unitId)?.label)}` });
   commit({ type: 'lease:updated', id: leaseId });
   return clone(describeLease(lease));
 }

@@ -18,12 +18,16 @@ import { parseMoney, fromMinor, minorToFixed } from '../utils/money.js';
 import { openModal } from './modal.js';
 import { toast } from './toast.js';
 import { icon } from './icons.js';
-import { CHARGE_STATUS, statusOf, manualNotice } from './financeViews.js';
+import { CHARGE_STATUS, statusOf, manualNotice, contactLine, invoiceMessage } from './financeViews.js';
+import { FIE_ICON } from './brand.js';
+import { portalState } from './portalSend.js';
+import { invoiceLines, invoiceNumber, lineAmount, parseQuantity, payToLines } from '../utils/invoice.js';
 import {
-  field, section, options, readForm, bindValidation, applyServerError, formErrorBanner, setBusy, demoNotice, rules,
+  field, section, options, readForm, bindValidation, applyServerError, showError, formErrorBanner, setBusy, demoNotice, rules,
 } from './formKit.js';
 import * as repo from '../services/repository.js';
 import { openWhatsApp, greetingName, waNumber } from '../utils/whatsapp.js';
+import { homeName, unitName } from '../utils/unitName.js';
 
 const {
   PAYMENT_METHODS, MOMO_NETWORKS, EXPENSE_CATEGORIES, DEPOSIT_TXN_TYPES, DEPOSIT_DEDUCTION_REASONS,
@@ -189,7 +193,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
     return html`
       <div class="wizard__context">
         <span><strong>${t.name}</strong>${t.phone ? html` · ${t.phone}` : ''}</span>
-        ${l && state.step > 1 ? html`<span>${l.reference || 'Lease'} · Unit ${l.unitLabel} · ${l.propertyName}</span>` : ''}
+        ${l && state.step > 1 ? html`<span>${l.reference || 'Lease'} · ${unitName(l.unitLabel)} · ${l.propertyName}</span>` : ''}
         ${state.context.creditMinor > 0 ? html`<span class="badge badge--info">Credit ${fmtMinor(state.context.creditMinor)}</span>` : ''}
       </div>`;
   }
@@ -224,7 +228,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
           ${leases.map((l) => html`
             <label class="pick-row ${l.id === state.leaseId ? 'is-selected' : ''}">
               <input type="radio" name="lease" value="${l.id}" ${l.id === state.leaseId ? 'checked' : ''}>
-              <span class="pick-row__main"><strong>Unit ${l.unitLabel} · ${l.propertyName}</strong>
+              <span class="pick-row__main"><strong>${unitName(l.unitLabel)} · ${l.propertyName}</strong>
                 <span class="meta">${l.reference || ''} · ${date(l.startDate)} – ${date(l.lastDay)} · ${l.status}</span></span>
               <span class="pick-row__aside num ${l.openMinor ? 'text-danger' : 'subtle'}">${l.openMinor ? `${fmtMinor(l.openMinor)} due` : l.open.length ? `${pluralize(l.open.length, 'future charge')}` : 'Settled'}</span>
             </label>`)}
@@ -316,7 +320,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
       <div class="wizard__body">
         <dl class="review-grid">
           <div><dt>Tenant</dt><dd>${state.context.tenant.name}</dd></div>
-          <div><dt>Lease · unit</dt><dd>${l.reference || '—'} · Unit ${l.unitLabel}, ${l.propertyName}</dd></div>
+          <div><dt>Lease · unit</dt><dd>${l.reference || '—'} · ${unitName(l.unitLabel)}, ${l.propertyName}</dd></div>
           <div><dt>Amount received</dt><dd class="num figure">${fmtMinor(amt)}</dd></div>
           <div><dt>Date</dt><dd>${date(p.paidOn)}</dd></div>
           <div><dt>Method</dt><dd>${PAYMENT_METHODS[p.method].label}${p.method === 'mobile_money' ? ` · ${MOMO_NETWORKS[p.momoNetwork] || ''}` : ''}</dd></div>
@@ -513,6 +517,8 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
           dialog.close();
           toast({ tone: 'success', title: 'Payment recorded', text: `${money(payment.amount)} from ${payment.tenantName} · receipt ${payment.receiptNumber}` });
           await done;
+          // Every recorded payment's receipt is in the tenant's portal: say whether they can open it. (A payment they sent themselves is confirmed to them already.)
+          if (!prefill?.noticeId) repo.billDelivery(payment.tenantId).then((where) => { const text = portalState(where, payment.tenantName, 'receipt'); if (text) toast({ tone: where === 'active' ? 'success' : 'info', title: `Receipt ${payment.receiptNumber}`, text, duration: 7000 }); });
         } catch (error) {
           state.busy = false;
           // Send the user back to the step that holds the faulty field.
@@ -645,14 +651,14 @@ export async function openChargeForm({ orgId, lease = null, charge = null, onSav
   const c = charge || { kind: 'other', description: '', amount: '', dueDate: addDays(today, 7), issueDate: today };
   const dialog = openModal({
     title: editing ? 'Edit charge' : 'Add a charge',
-    subtitle: editing ? `${charge.reference} · ${charge.tenantName}` : lease ? `${lease.tenantName} · Unit ${lease.unitLabel} · ${lease.reference || ''}` : 'A one-off or custom charge on a lease',
+    subtitle: editing ? `${charge.reference} · ${charge.tenantName}` : lease ? `${lease.tenantName} · ${unitName(lease.unitLabel)} · ${lease.reference || ''}` : 'A one-off or custom charge on a lease',
     className: 'modal--form',
     body: html`
       <form class="form" id="charge-form" novalidate>
         ${formErrorBanner()}
         ${editing ? html`<p class="meta">Editing is possible only until something is paid or adjusted on the charge. Every change is kept in the audit trail.</p>` : html`<p class="meta">Regular rent is created from the lease schedule. Use this for an instalment arrangement, a missed period, service charges or other agreed amounts.</p>`}
         <div class="form-grid">
-          ${!editing && !lease ? field({ name: 'leaseId', label: 'Lease', full: true, control: html`<select class="input" name="leaseId"><option value="">Choose a lease…</option>${options(leases.map((l) => [l.id, `${l.tenantName} · Unit ${l.unitLabel}, ${l.propertyName}${l.reference ? ` · ${l.reference}` : ''}`]), '')}</select>` }) : ''}
+          ${!editing && !lease ? field({ name: 'leaseId', label: 'Lease', full: true, control: html`<select class="input" name="leaseId"><option value="">Choose a lease…</option>${options(leases.map((l) => [l.id, `${l.tenantName} · ${unitName(l.unitLabel)}, ${l.propertyName}${l.reference ? ` · ${l.reference}` : ''}`]), '')}</select>` }) : ''}
           ${!editing ? field({ name: 'kind', label: 'Type', control: html`<select class="input" name="kind">${options([['other', 'Other charge'], ['rent', 'Rent (custom period)']], c.kind)}</select>` }) : ''}
           ${field({ name: 'description', label: 'Description', full: !editing ? false : true, control: html`<input class="input" name="description" value="${c.description}" maxlength="120" placeholder="Service charge · Q1 2027">` })}
           ${field({ name: 'amount', label: `Amount (${cur()})`, control: html`<input class="input num" name="amount" inputmode="decimal" value="${editing ? fixed(charge.amountMinor) : ''}" placeholder="0.00">` })}
@@ -757,7 +763,7 @@ export function openGenerateChargesForm({ orgId, lease = null, properties = [], 
   const nextMonthEnd = ymd(new Date(Number(today.slice(0, 4)), Number(today.slice(5, 7)) + 1, 0));
   const dialog = openModal({
     title: lease ? 'Generate rent charges' : 'Generate charges for a period',
-    subtitle: lease ? `${lease.tenantName} · Unit ${lease.unitLabel} · ${lease.reference || ''}` : 'Fill in missing rent charges from each lease’s terms',
+    subtitle: lease ? `${lease.tenantName} · ${unitName(lease.unitLabel)} · ${lease.reference || ''}` : 'Fill in missing rent charges from each lease’s terms',
     className: 'modal--form',
     body: html`
       <form class="form" id="generate-form" novalidate>
@@ -811,7 +817,7 @@ export function openDepositTxnForm({ deposit, type = 'receipt', onSaved }) {
   };
   const dialog = openModal({
     title: titles[type],
-    subtitle: `${deposit.reference} · ${deposit.tenantName} · Unit ${deposit.unitLabel}`,
+    subtitle: `${deposit.reference} · ${deposit.tenantName} · ${unitName(deposit.unitLabel)}`,
     className: 'modal--form',
     body: html`
       <form class="form" id="deposit-form" novalidate>
@@ -1006,56 +1012,116 @@ export function openApplyCreditForm({ tenantId, tenantName, credit, onSaved }) {
 /* ====================================================================== */
 
 /**
- * Write a bill for a tenant: a charge with the reason, a reference and a note
- * they can read. It shows in their portal as soon as it is saved.
- * openBillForm({ orgId, tenantId?, onSaved })
+ * Write a bill for a tenant, laid out as the invoice they will get: items
+ * with a quantity and price, a reference and a note. It is saved as a charge
+ * and shows in their portal at once. With `charge`, corrects a bill nobody
+ * has paid yet. openBillForm({ orgId, tenantId?, charge?, onSaved })
  */
-export async function openBillForm({ orgId, tenantId = '', onSaved }) {
-  const leases = (await repo.listLeases(orgId, { filter: 'all' })).filter((l) => l.status !== 'cancelled' && (!tenantId || l.tenantId === tenantId));
+export async function openBillForm({ orgId, tenantId = '', charge = null, onSaved }) {
+  const leases = (await repo.listLeases(orgId, { filter: 'all' })).filter((l) => (charge ? l.id === charge.leaseId : l.status !== 'cancelled' && (!tenantId || l.tenantId === tenantId)));
   if (!leases.length) {
-    toast({ tone: 'warning', title: 'No lease to bill', text: tenantId ? 'Sign a lease for this tenant first. Bills are kept on the lease.' : 'Sign a lease first. Bills are kept on a tenant’s lease.' });
+    toast({ tone: 'warning', title: 'No lease to bill', text: tenantId || charge ? 'Sign a lease for this tenant first. Bills are kept on the lease.' : 'Sign a lease first. Bills are kept on a tenant’s lease.' });
     return null;
   }
-  const home = (l) => `Unit ${l.unitLabel}, ${l.propertyName}`;
+  const home = (l) => homeName(l.unitLabel, l.propertyName);
   const only = leases.length === 1 ? leases[0] : null;
+  const org = repo.companyProfile(orgId);
+  const code = charge?.currency || cur();
+  const how = payToLines(org.payTo);
+  const sendLabel = charge ? 'Save changes' : 'Send bill';
+  const row = (l = {}) => html`
+    <div class="inv-line" data-line>
+      ${field({ name: 'item', label: 'Description', control: html`<input class="input" name="item" maxlength="120" value="${l.description || ''}" placeholder="Water bill for December" autocomplete="off">` })}
+      ${field({ name: 'quantity', label: 'Qty', control: html`<input class="input num" name="quantity" inputmode="decimal" maxlength="10" value="${l.quantity || 1}" autocomplete="off">` })}
+      ${field({ name: 'price', label: `Price (${cur()})`, control: html`<input class="input num" name="price" inputmode="decimal" value="${l.unitMinor ? minorToFixed(l.unitMinor, code) : ''}" placeholder="0.00" autocomplete="off">` })}
+      <div class="inv-line__amount"><span class="field__label">Amount</span><output class="num" data-line-amount>—</output></div>
+      <button class="icon-btn icon-btn--bare icon-btn--sm" type="button" data-line-remove aria-label="Remove this item">${icon('close', 15)}</button>
+    </div>`;
   const dialog = openModal({
-    title: 'Write a bill',
-    subtitle: only ? `${only.tenantName} · ${home(only)}` : tenantId ? leases[0].tenantName : 'The tenant sees it in their portal',
-    className: 'modal--form',
+    title: charge ? 'Edit bill' : 'Write a bill',
+    subtitle: charge ? 'The tenant sees the change in their portal' : 'The tenant gets it as an invoice in their portal',
+    className: 'modal--form modal--invoice',
     body: html`
       <form class="form" id="bill-form" novalidate>
         ${formErrorBanner()}
-        <div class="form-grid">
-          ${only ? '' : field({ name: 'leaseId', label: tenantId ? 'Home' : 'Tenant', full: true, control: html`<select class="input" name="leaseId"><option value="">Choose…</option>${options(leases.map((l) => [l.id, `${tenantId ? home(l) : `${l.tenantName} · ${home(l)}`}${l.status === 'active' ? '' : ` (${l.status})`}`]), '')}</select>` })}
-          ${field({ name: 'description', label: 'What is it for?', full: true, control: html`<input class="input" name="description" maxlength="120" placeholder="Water bill for December" autocomplete="off">` })}
-          ${field({ name: 'amount', label: `Amount (${cur()})`, control: html`<input class="input num" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off">` })}
-          ${field({ name: 'dueDate', label: 'Pay by', control: html`<input class="input num" type="date" name="dueDate" min="${ymd()}" value="${addDays(ymd(), 7)}">` })}
-          ${field({ name: 'billReference', label: 'Reference', optional: true, full: true, control: html`<input class="input" name="billReference" maxlength="60" placeholder="Meter, invoice or account number" autocomplete="off">` })}
-          ${field({ name: 'billNote', label: 'Note to the tenant', optional: true, full: true, control: html`<textarea class="input" name="billNote" maxlength="300"></textarea>` })}
+        <div class="inv">
+          <header class="inv__head">
+            <img src="${org.logo || FIE_ICON}" alt="" width="44" height="44">
+            <div class="inv__org"><strong>${org.name}</strong><span class="meta">${contactLine(org)}</span></div>
+            <div class="inv__title"><strong>Invoice</strong><span class="meta">${charge ? `No. ${invoiceNumber(charge)}` : 'Numbered when you send it'}</span><span class="meta">${date(charge?.issueDate || ymd())}</span></div>
+          </header>
+          <div class="inv__meta">
+            ${only ? html`<div class="field field--full"><span class="field__label">Bill to</span><strong>${only.tenantName}</strong><span class="meta">${home(only)}</span></div>`
+              : field({ name: 'leaseId', label: 'Bill to', full: true, control: html`<select class="input" name="leaseId"><option value="">Choose…</option>${options(leases.map((l) => [l.id, `${l.tenantName} · ${home(l)}${l.status === 'active' ? '' : ` (${l.status})`}`]), '')}</select>` })}
+            ${field({ name: 'dueDate', label: 'Pay by', control: html`<input class="input num" type="date" name="dueDate" min="${charge?.issueDate || ymd()}" value="${charge?.dueDate || addDays(ymd(), 7)}">` })}
+            ${field({ name: 'billReference', label: 'Reference', optional: true, control: html`<input class="input" name="billReference" maxlength="60" value="${charge?.bill.reference || ''}" placeholder="Meter or account number" autocomplete="off">` })}
+          </div>
+          <div class="inv__lines" data-lines>${charge ? invoiceLines(charge).map(row) : row()}</div>
+          <div class="inv__sum">
+            <button class="btn btn--secondary btn--sm" type="button" data-line-add>${icon('plus', 14)} Add item</button>
+            <div class="inv__total"><span>Total</span><output class="num" data-total>${money(0)}</output></div>
+          </div>
+          ${field({ name: 'billNote', label: 'Note to the tenant', optional: true, full: true, control: html`<textarea class="input" name="billNote" rows="2" maxlength="300">${charge?.bill.note || ''}</textarea>` })}
+          <div class="inv__pay"><span class="field__label">How to pay</span>${how.length ? how.map(([k, v]) => html`<div><strong>${k}</strong> ${v}</div>`) : html`<span class="meta">No payment details yet. Add them in Settings → How tenants pay, and they print on every invoice.</span>`}</div>
         </div>
-        <p class="meta">It is added to what the tenant owes, and counts as owed from its due date.</p>
+        <p class="meta">It is added to what the tenant owes, and counts as owed from its pay-by date.</p>
         ${demoNotice()}
       </form>`,
     footer: html`
       <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
-      <button class="btn btn--primary" type="submit" form="bill-form" data-submit>Send bill</button>`,
+      <button class="btn btn--primary" type="submit" form="bill-form" data-submit>${sendLabel}</button>`,
   });
   const form = $('#bill-form', dialog.element);
   const submit = $('[data-submit]', dialog.element);
+  const list = $('[data-lines]', form);
+  const rows = () => $$('[data-line]', list);
+  const at = (el, name) => $(`input[name^="${name}"]`, el);
+  const read = (el) => ({ description: at(el, 'item').value.trim(), quantity: at(el, 'quantity').value, price: at(el, 'price').value });
+  const problems = (l) => ({
+    item: l.description.length < 3 ? 'Say what the bill is for.' : '',
+    quantity: parseQuantity(l.quantity) ? '' : 'Enter a quantity above zero.',
+    price: moneyRule('Price')(l.price.trim()),
+  });
+  const draw = () => {
+    let total = 0;
+    rows().forEach((el, i) => {
+      for (const name of ['item', 'quantity', 'price']) { const input = at(el, name); input.name = `${name}-${i}`; input.closest('[data-field]').dataset.field = `${name}-${i}`; }
+      const l = read(el);
+      const quantity = parseQuantity(l.quantity);
+      const unit = parseMoney(l.price, code);
+      const sum = quantity && unit ? lineAmount(quantity, unit) : 0;
+      total += sum;
+      $('[data-line-amount]', el).textContent = sum ? money(fromMinor(sum, code)) : '—';
+      $('[data-line-remove]', el).hidden = rows().length === 1;
+    });
+    $('[data-total]', form).textContent = money(fromMinor(total, code));
+    $('[data-line-add]', form).hidden = rows().length >= 20;
+  };
+  draw();
+  list.addEventListener('input', (event) => { draw(); if (event.target.closest('.has-error')) showError(form, event.target.name, problems(read(event.target.closest('[data-line]')))[event.target.name.split('-')[0]]); });
+  form.addEventListener('click', (event) => {
+    if (event.target.closest('[data-line-add]')) { list.insertAdjacentHTML('beforeend', String(row())); draw(); at(rows().at(-1), 'item').focus(); }
+    const remove = event.target.closest('[data-line-remove]');
+    if (remove) { remove.closest('[data-line]').remove(); draw(); at(rows().at(-1), 'item').focus(); }
+  });
   const validate = bindValidation(form, {
     ...(only ? {} : { leaseId: rules.required(tenantId ? 'Home' : 'Tenant') }),
-    description: rules.minLength(3, 'Say what the bill is for.'),
-    amount: moneyRule('Amount'),
-    dueDate: (v) => dayRule('Due date')(v) || (v < ymd() ? 'Choose today or a later day.' : ''),
+    dueDate: (v) => dayRule('Pay by')(v) || (v < (charge?.issueDate || ymd()) ? 'Choose a later day.' : ''),
   });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!validate()) return;
-    const d = readForm(form);
-    const lease = only || leases.find((l) => l.id === d.leaseId);
-    setBusy(submit, true, 'Send bill');
+    const fine = validate();
+    let first = null;
+    rows().forEach((el, i) => Object.entries(problems(read(el))).forEach(([name, message]) => { showError(form, `${name}-${i}`, message); if (message) first ||= { field: `${name}-${i}`, message }; }));
+    if (first) applyServerError(form, first);
+    if (!fine || first) return;
+    const d = { ...readForm(form), lines: rows().map(read) };
+    setBusy(submit, true, sendLabel);
     let bill;
-    try { bill = await repo.createCharge(orgId, { ...d, kind: 'other', bill: true, leaseId: lease.id }); } catch (e) { setBusy(submit, false, 'Send bill'); applyServerError(form, e); return; }
+    try {
+      bill = charge ? await repo.updateCharge(charge.id, { ...d, issueDate: charge.issueDate }) : await repo.createCharge(orgId, { ...d, kind: 'other', bill: true, leaseId: only?.id || d.leaseId });
+    } catch (e) { setBusy(submit, false, sendLabel); applyServerError(form, e); return; }
+    if (charge) { dialog.close(); toast({ tone: 'success', title: 'Bill changed', text: `${bill.description} · ${money(bill.amountDue)}` }); onSaved?.(bill); return; }
     const state = await repo.billDelivery(bill.tenantId);
     dialog.close();
     onSaved?.(bill);
@@ -1079,11 +1145,13 @@ function showBillSent(bill, state, phone) {
   const wa = waNumber(phone);
   const dialog = openModal({
     title,
-    subtitle: `${bill.description} · ${money(bill.amountDue)} · pay by ${date(bill.dueDate)}`,
+    subtitle: `${invoiceNumber(bill)} · ${bill.description} · ${money(bill.amountDue)} · pay by ${date(bill.dueDate)}`,
     body: html`<p data-bill-sent="${state}">${text}</p>`,
     footer: html`
       ${wa ? html`<button class="btn btn--secondary" type="button" data-bill-wa>${icon('message', 14)} WhatsApp too</button>` : ''}
+      <button class="btn btn--secondary" type="button" data-bill-view>${icon('file', 14)} View invoice</button>
       <button class="btn btn--primary" type="button" data-modal-close>Done</button>`,
   });
-  $('[data-bill-wa]', dialog.element)?.addEventListener('click', () => openWhatsApp(phone, `Hello ${greetingName(bill.tenantName)}, this is ${repo.currentCompanyName()}. You have a new bill: ${bill.description}, ${money(bill.amountDue)}, to pay by ${date(bill.dueDate)}.${bill.bill.reference ? ` Reference: ${bill.bill.reference}.` : ''}${bill.bill.note ? ` ${bill.bill.note.replace(/[^.!?]$/, '$&.')}` : ''} Thank you.`));
+  $('[data-bill-wa]', dialog.element)?.addEventListener('click', () => openWhatsApp(phone, invoiceMessage(bill, repo.currentCompanyName())));
+  $('[data-bill-view]', dialog.element).addEventListener('click', () => { dialog.close(); location.hash = `#/invoices/${bill.id}`; });
 }

@@ -13,6 +13,7 @@ import { cardHead } from '../components/ui.js';
 import { CHARGE_STATUS, PAYMENT_STATUS, statusOf, auditList, pageHead, notFoundPage, manualNotice } from '../components/financeViews.js';
 import { openReversePaymentForm, openApplyCreditForm } from '../components/financeForms.js';
 import { sendReceipt } from '../components/sendOnWhatsApp.js';
+import { unitName } from '../utils/unitName.js';
 
 export default async function paymentDetailPage(ctx) {
   const { params, orgId } = ctx;
@@ -24,7 +25,7 @@ export default async function paymentDetailPage(ctx) {
 
   const facts = [
     ['Tenant', html`<a href="#/tenants/${p.tenantId}?tab=financial">${p.tenantName}</a>`],
-    ['Property · unit', html`<a href="#/properties/${p.propertyId}">${p.propertyName}</a> · Unit ${p.unitLabel}`],
+    ['Property · unit', html`<a href="#/properties/${p.propertyId}">${p.propertyName}</a> · ${unitName(p.unitLabel)}`],
     ['Lease', p.leaseReference ? html`<a href="#/leases/${p.leaseId}">${p.leaseReference}</a>` : '—'],
     ['Date received', date(p.paidOn)],
     ['Method', p.method],
@@ -40,7 +41,7 @@ export default async function paymentDetailPage(ctx) {
   ];
 
   const page = html`
-    ${pageHead({ meta: `${p.reference} · ${p.receiptNumber}`, title: `${money(p.amount)} from ${p.tenantName}`, lede: `${p.method} · received ${date(p.paidOn)} · Unit ${p.unitLabel}, ${p.propertyName}` })}
+    ${pageHead({ meta: `${p.reference} · ${p.receiptNumber}`, title: `${money(p.amount)} from ${p.tenantName}`, lede: `${p.method} · received ${date(p.paidOn)} · ${unitName(p.unitLabel)}, ${p.propertyName}` })}
     ${p.reversed ? html`<div class="void-banner">${icon('reverse', 18)}<div><strong>Reversed ${date(p.reversedAt.slice(0, 10))} by ${p.reversedBy}.</strong> ${p.reversalReason}. Receipt ${p.receiptNumber} is void and the charges it settled are owed again.</div></div>` : ''}
     <div class="fin-detail">
       <div class="fin-detail__main">

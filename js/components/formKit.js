@@ -68,7 +68,7 @@ export function readForm(form, arrays = []) {
   return data;
 }
 
-function showError(form, name, message) {
+export function showError(form, name, message) {
   const wrap = form.querySelector(`[data-field="${name}"]`);
   if (!wrap) return false;
   wrap.classList.toggle('has-error', Boolean(message));
