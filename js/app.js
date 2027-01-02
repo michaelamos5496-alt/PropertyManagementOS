@@ -34,6 +34,7 @@ import { installFigureFit } from './utils/fit.js';
 import { isCloud, isPublicDemo, environment, DEMO_DB_KEY } from './services/environment.js';
 import * as sb from './services/supabase.js';
 import * as cloud from './services/cloudWorkspace.js';
+import { useCompanyIcon, useLastIcon, logoVersion, drawAppIcons } from './utils/appIcon.js';
 import * as cloudAuth from './components/cloudAuth.js';
 import { openFeedback } from './components/feedback.js';
 import { createSyncBanner } from './components/syncBanner.js';
@@ -562,12 +563,27 @@ const SIGNED_IN_AS = 'fie.signed-in-as';
 function signedInAs() { try { return localStorage.getItem(SIGNED_IN_AS) || ''; } catch { return ''; } }
 function setSignedInAs(kind) { try { if (kind) localStorage.setItem(SIGNED_IN_AS, kind); else localStorage.removeItem(SIGNED_IN_AS); } catch { /* private mode */ } }
 
+if (isCloud && !/^\/admin/.test(location.pathname)) useLastIcon('app');
+
 /** This device's sign-in screens show the company's logo and name (not for a demo company). */
 function rememberCompanyBrand() {
   if (!isCloud || cloud.currentCompany()?.isDemo) return;
   const id = cloud.currentCompany()?.id;
   const p = id && repo.companyProfile(id);
   if (p?.name) cloudAuth.rememberBrand({ companyId: id, name: p.name, logo: p.logo });
+  followLogo(id, p?.logo || '');
+}
+
+/** The app's icon is the company's logo: kept up to date whenever the logo changes. */
+let iconFor = null;
+async function followLogo(id, logo) {
+  if (iconFor === id + logo) return;
+  iconFor = id + logo;
+  try {
+    const version = await logoVersion(logo);
+    if (version && repo.canEditCompanyProfile()) await cloud.syncCompanyIcon(version, () => drawAppIcons(logo)).catch(() => { /* tried again next time FIE opens */ });
+    if (iconFor === id + logo) useCompanyIcon('app', id, version);
+  } catch { /* FIE's icon stays */ }
 }
 
 async function cloudSignOut() {

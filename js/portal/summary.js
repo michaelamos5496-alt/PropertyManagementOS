@@ -8,7 +8,7 @@ export function summarise(data, today) {
   const charges = data.charges.map((c) => {
     const left = Math.max(0, c.amountMinor - c.paidMinor);
     const status = !left ? 'paid' : c.dueDate < today ? 'overdue' : c.paidMinor > 0 ? 'partial' : c.dueDate === today ? 'due' : 'upcoming';
-    return { ...c, leftMinor: left, status };
+    return { ...c, leftMinor: left, status, bill: data.bills?.[c.id] || null };
   });
   const sum = (list, key) => list.reduce((n, x) => n + x[key], 0);
   const due = charges.filter((c) => c.leftMinor && c.dueDate <= today);

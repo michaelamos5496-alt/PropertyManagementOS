@@ -30,6 +30,7 @@ export default async function chargeDetailPage(ctx) {
     ['Currency', c.currency],
     ['Created', `${date(c.createdAt.slice(0, 10))} by ${c.createdBy}${c.source === 'schedule' ? ' (lease schedule)' : ''}`],
     ...(cancelled ? [['Cancelled', `${date(c.cancelledAt.slice(0, 10))}${c.cancelledBy ? ` by ${c.cancelledBy}` : ''} · ${c.cancelReason || ''}`]] : []),
+    ...(c.bill ? [['Sent as a bill', date(c.bill.sentAt.slice(0, 10))], ...(c.bill.reference ? [['Bill reference', c.bill.reference]] : []), ...(c.bill.note ? [['Note to the tenant', c.bill.note]] : [])] : []),
     ...(c.notes ? [['Notes', c.notes]] : []),
   ];
 

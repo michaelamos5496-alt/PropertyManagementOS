@@ -23,6 +23,7 @@ import {
   field, section, options, readForm, bindValidation, applyServerError, formErrorBanner, setBusy, demoNotice, rules,
 } from './formKit.js';
 import * as repo from '../services/repository.js';
+import { openWhatsApp, greetingName, waNumber } from '../utils/whatsapp.js';
 
 const {
   PAYMENT_METHODS, MOMO_NETWORKS, EXPENSE_CATEGORIES, DEPOSIT_TXN_TYPES, DEPOSIT_DEDUCTION_REASONS,
@@ -660,6 +661,9 @@ export async function openChargeForm({ orgId, lease = null, charge = null, onSav
           ${!editing ? html`
             ${field({ name: 'periodStart', label: 'Period from', optional: true, control: html`<input class="input num" type="date" name="periodStart">` })}
             ${field({ name: 'periodEnd', label: 'Period to', optional: true, control: html`<input class="input num" type="date" name="periodEnd">` })}` : ''}
+          ${charge?.bill ? html`
+            ${field({ name: 'billReference', label: 'Reference', optional: true, full: true, control: html`<input class="input" name="billReference" maxlength="60" value="${charge.bill.reference}">` })}
+            ${field({ name: 'billNote', label: 'Note to the tenant', optional: true, full: true, control: html`<textarea class="input" name="billNote" maxlength="300">${charge.bill.note}</textarea>` })}` : ''}
           ${editing ? field({ name: 'reason', label: 'Reason for the change', optional: true, full: true, control: html`<input class="input" name="reason" maxlength="200">` })
             : field({ name: 'notes', label: 'Notes', optional: true, full: true, control: html`<textarea class="input" name="notes" maxlength="400"></textarea>` })}
         </div>
@@ -995,4 +999,91 @@ export function openApplyCreditForm({ tenantId, tenantName, credit, onSaved }) {
     save(form, submit, () => repo.applyCredit(tenantId), { dialog, onSaved, success: (r) => ({ title: 'Credit applied', text: `${money(r.applied)} to ${pluralize(r.count, 'charge')}` }) });
   });
   return dialog;
+}
+
+/* ====================================================================== */
+/* Bills                                                                   */
+/* ====================================================================== */
+
+/**
+ * Write a bill for a tenant: a charge with the reason, a reference and a note
+ * they can read. It shows in their portal as soon as it is saved.
+ * openBillForm({ orgId, tenantId?, onSaved })
+ */
+export async function openBillForm({ orgId, tenantId = '', onSaved }) {
+  const leases = (await repo.listLeases(orgId, { filter: 'all' })).filter((l) => l.status !== 'cancelled' && (!tenantId || l.tenantId === tenantId));
+  if (!leases.length) {
+    toast({ tone: 'warning', title: 'No lease to bill', text: tenantId ? 'Sign a lease for this tenant first. Bills are kept on the lease.' : 'Sign a lease first. Bills are kept on a tenant’s lease.' });
+    return null;
+  }
+  const home = (l) => `Unit ${l.unitLabel}, ${l.propertyName}`;
+  const only = leases.length === 1 ? leases[0] : null;
+  const dialog = openModal({
+    title: 'Write a bill',
+    subtitle: only ? `${only.tenantName} · ${home(only)}` : tenantId ? leases[0].tenantName : 'The tenant sees it in their portal',
+    className: 'modal--form',
+    body: html`
+      <form class="form" id="bill-form" novalidate>
+        ${formErrorBanner()}
+        <div class="form-grid">
+          ${only ? '' : field({ name: 'leaseId', label: tenantId ? 'Home' : 'Tenant', full: true, control: html`<select class="input" name="leaseId"><option value="">Choose…</option>${options(leases.map((l) => [l.id, `${tenantId ? home(l) : `${l.tenantName} · ${home(l)}`}${l.status === 'active' ? '' : ` (${l.status})`}`]), '')}</select>` })}
+          ${field({ name: 'description', label: 'What is it for?', full: true, control: html`<input class="input" name="description" maxlength="120" placeholder="Water bill for December" autocomplete="off">` })}
+          ${field({ name: 'amount', label: `Amount (${cur()})`, control: html`<input class="input num" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off">` })}
+          ${field({ name: 'dueDate', label: 'Pay by', control: html`<input class="input num" type="date" name="dueDate" min="${ymd()}" value="${addDays(ymd(), 7)}">` })}
+          ${field({ name: 'billReference', label: 'Reference', optional: true, full: true, control: html`<input class="input" name="billReference" maxlength="60" placeholder="Meter, invoice or account number" autocomplete="off">` })}
+          ${field({ name: 'billNote', label: 'Note to the tenant', optional: true, full: true, control: html`<textarea class="input" name="billNote" maxlength="300"></textarea>` })}
+        </div>
+        <p class="meta">It is added to what the tenant owes, and counts as owed from its due date.</p>
+        ${demoNotice()}
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="bill-form" data-submit>Send bill</button>`,
+  });
+  const form = $('#bill-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  const validate = bindValidation(form, {
+    ...(only ? {} : { leaseId: rules.required(tenantId ? 'Home' : 'Tenant') }),
+    description: rules.minLength(3, 'Say what the bill is for.'),
+    amount: moneyRule('Amount'),
+    dueDate: (v) => dayRule('Due date')(v) || (v < ymd() ? 'Choose today or a later day.' : ''),
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    const d = readForm(form);
+    const lease = only || leases.find((l) => l.id === d.leaseId);
+    setBusy(submit, true, 'Send bill');
+    let bill;
+    try { bill = await repo.createCharge(orgId, { ...d, kind: 'other', bill: true, leaseId: lease.id }); } catch (e) { setBusy(submit, false, 'Send bill'); applyServerError(form, e); return; }
+    const state = await repo.billDelivery(bill.tenantId);
+    dialog.close();
+    onSaved?.(bill);
+    showBillSent(bill, state, (await repo.getTenant(bill.tenantId).catch(() => null))?.phone);
+  });
+  return dialog;
+}
+
+const BILL_SENT = {
+  active: (n) => ['Bill sent', `${n} can see it in their portal now.`],
+  invited: (n) => ['Bill saved', `${n} hasn’t opened their portal yet. They will see it once they choose their PIN.`],
+  expired: (n) => ['Bill saved', `${n}’s portal link ran out. Send a new one from their profile, and they will see the bill there.`],
+  locked: (n) => ['Bill saved', `${n}’s portal is locked. Send a new link from their profile, and they will see the bill there.`],
+  off: (n) => ['Bill saved, not seen yet', `${n} doesn’t have the tenant portal. Give them access from their profile, or send the bill another way.`],
+  unsaved: () => ['Bill written, not sent yet', 'FIE couldn’t reach the server. It keeps trying; leave this page open until it says saved.'],
+  unknown: (n) => ['Bill saved', `It shows in ${n}’s portal, if they have one.`],
+  none: () => ['Bill added', 'Tenants see their bills in the tenant portal. The demo has no portal.'],
+};
+function showBillSent(bill, state, phone) {
+  const [title, text] = (BILL_SENT[state] || BILL_SENT.unknown)(bill.tenantName);
+  const wa = waNumber(phone);
+  const dialog = openModal({
+    title,
+    subtitle: `${bill.description} · ${money(bill.amountDue)} · pay by ${date(bill.dueDate)}`,
+    body: html`<p data-bill-sent="${state}">${text}</p>`,
+    footer: html`
+      ${wa ? html`<button class="btn btn--secondary" type="button" data-bill-wa>${icon('message', 14)} WhatsApp too</button>` : ''}
+      <button class="btn btn--primary" type="button" data-modal-close>Done</button>`,
+  });
+  $('[data-bill-wa]', dialog.element)?.addEventListener('click', () => openWhatsApp(phone, `Hello ${greetingName(bill.tenantName)}, this is ${repo.currentCompanyName()}. You have a new bill: ${bill.description}, ${money(bill.amountDue)}, to pay by ${date(bill.dueDate)}.${bill.bill.reference ? ` Reference: ${bill.bill.reference}.` : ''}${bill.bill.note ? ` ${bill.bill.note.replace(/[^.!?]$/, '$&.')}` : ''} Thank you.`));
 }

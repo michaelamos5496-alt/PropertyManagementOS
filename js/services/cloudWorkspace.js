@@ -575,6 +575,15 @@ export const newSetupCode = (userId) => wrap(async () => {
 export const cloudFunction = (fn, args = {}) => wrap(() => sb.rpc(fn, { p_company: state.company.id, ...args }));
 export const cloudMessages = (fn, args = {}) => wrap(() => sb.rpc(fn, { p_company: state.company.id, ...args }));
 
+/** The app icon follows the company's logo: store a new one if the logo has changed. Needs migration 0025. */
+export async function syncCompanyIcon(version, draw) {
+  const company = state.company.id;
+  if (await sb.rpc('company_icon_version', { p_company: company }) === version) return;
+  await flush(); // the server checks the icon against the logo it has
+  const { icon, mask } = await draw();
+  await sb.rpc('set_company_icon', { p_company: company, p_version: version, p_icon: icon, p_mask: mask });
+}
+
 export const tenantPortal = (action, tenantId) => wrap(async () => {
   if (action === 'invite') await flush(); // a tenant added a moment ago must be on the server first
   const r = await sb.callServer('/api/portal', { action, companyId: state.company.id, tenantId });

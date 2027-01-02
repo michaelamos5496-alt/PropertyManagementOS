@@ -15,6 +15,7 @@ import { fromMinor, parseMoney } from '../utils/money.js';
 import { imageFileToDataUrl } from '../utils/images.js';
 import { ymd, toDay, daysBetweenDays } from '../utils/dates.js';
 import { PAYMENT_METHODS, MOMO_NETWORKS, RENT_FREQUENCIES, MAINTENANCE_CATEGORIES } from '../data/catalog.js';
+import { useCompanyIcon, useLastIcon } from '../utils/appIcon.js';
 import { summarise } from './summary.js';
 
 const $ = (s) => document.querySelector(s);
@@ -136,7 +137,9 @@ const dl = (rows) => html`<dl>${rows.filter(([, v]) => v).map(([k, v]) => html`<
 const what = (p) => { const names = p.lines.map((l) => sum.charges.find((c) => c.id === l.chargeId)?.description).filter(Boolean); return names.length > 1 ? `${names[0]} and ${names.length - 1} more` : names[0] || 'Payment'; };
 const method = (p) => PAYMENT_METHODS[p.method]?.label || 'Payment';
 const payment = (p) => html`<button class="item" type="button" data-receipt="${p.id}"><span class="ic">${icon('receipt', 20)}</span><span><strong>${what(p)}</strong><small>${date(p.paidOn)} · ${method(p)}</small></span><span class="num">${money(p.amountMinor, p.currency)}</span></button>`;
-const chargeRow = (c) => html`<div class="item"><span class="grow"><strong>${c.description}</strong><small>Due ${date(c.dueDate)}${c.paidMinor && c.leftMinor ? ` · ${money(c.paidMinor, c.currency)} paid` : ''}</small></span><span class="end"><span class="num">${money(c.leftMinor || c.amountMinor, c.currency)}</span>${tag(c.status)}</span></div>`;
+/** A bill the office wrote opens with its reason, reference and note. */
+const chargeRow = (c) => (c.bill ? html`<button class="item" type="button" data-bill="${c.id}"><span class="ic">${icon('file', 20)}</span><span><strong>${c.description}</strong><small>Pay by ${date(c.dueDate)}${c.bill.reference ? ` · Ref ${c.bill.reference}` : ''}</small></span><span class="end"><span class="num">${money(c.leftMinor || c.amountMinor, c.currency)}</span>${tag(c.status)}</span></button>` : plainCharge(c));
+const plainCharge = (c) => html`<div class="item"><span class="grow"><strong>${c.description}</strong><small>Due ${date(c.dueDate)}${c.paidMinor && c.leftMinor ? ` · ${money(c.paidMinor, c.currency)} paid` : ''}</small></span><span class="end"><span class="num">${money(c.leftMinor || c.amountMinor, c.currency)}</span>${tag(c.status)}</span></div>`;
 
 /* Repairs: only what this tenant reported. Cooling is "HVAC" to the office. */
 const REPAIR = { open: ['Received', 'w'], scheduled: ['Scheduled', ''], in_progress: ['Being fixed', ''], resolved: ['Fixed', ''] };
@@ -174,7 +177,7 @@ async function reload() {
   try { const got = await api('data'); got.repairs ??= data.repairs; got.messages ??= data.messages; keepExtras(got); data = got; sum = summarise(data, ymd()); } catch { /* shown next time */ }
 }
 /** One slow answer must not make payments and photos disappear. */
-const keepExtras = (got) => { if (!got.notices && data.notices) Object.assign(got, { notices: data.notices, photos: data.photos, payTo: data.payTo }); };
+const keepExtras = (got) => { if (!got.bills && data.bills) Object.assign(got, { bills: data.bills, appIcon: data.appIcon }); if (!got.notices && data.notices) Object.assign(got, { notices: data.notices, photos: data.photos, payTo: data.payTo }); };
 
 /* Photos: of a repair, a payment or themselves. Made small here, loaded only when opened. */
 const REPAIR_PHOTOS = 4;
@@ -266,7 +269,9 @@ const PAY_WITH = ['mobile_money', 'bank_transfer', 'cash', 'other'];
 const MISSING = { transaction_id: 'transaction ID', reference: 'reference', sender: 'sender’s name' };
 const listed = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]);
 const missingWords = (keys, method) => listed(keys.map((k) => (method === 'cash' && k === 'reference' ? 'name of who took the cash' : MISSING[k])));
-const payReference = () => { const l = home(); return [l?.unit, l?.reference].filter(Boolean)[0] || data.tenant.name; };
+let payFor = ''; // the bill being paid, when they came from one
+const billToPay = () => sum.charges.find((c) => c.id === payFor && c.leftMinor);
+const payReference = () => { if (billToPay()?.bill.reference) return billToPay().bill.reference; const l = home(); return [l?.unit, l?.reference].filter(Boolean)[0] || data.tenant.name; };
 const copyRow = (label, value, copy = true) => html`<div class="copyrow"><span class="grow"><small>${label}</small><strong>${value}</strong></span>${copy ? html`<button class="link" type="button" data-copy="${value}" aria-label="Copy ${label}">Copy</button>` : ''}</div>`;
 function paySteps(method) {
   const { momo, bank, cash } = data.payTo || {};
@@ -359,12 +364,16 @@ const bubbles = () => (data.messages.length ? data.messages.map(bubble) : html`<
 /* Updates: worked out from their own records; which ones were seen stays on this phone. */
 const SEEN = () => `fie.portal-seen.${ref}`;
 const seenUpdates = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN()) || '[]')); } catch { return new Set(); } };
+const openBills = () => sum.charges.filter((c) => c.bill && c.leftMinor);
+/** Due bills are already among the updates as payments due. */
+const newBills = () => openBills().filter((c) => c.dueDate > ymd() && daysBetweenDays(c.bill.sentAt.slice(0, 10), ymd()) <= 30);
 function updates() {
   const today = ymd();
   const days = (day) => daysBetweenDays(today, day);
   return [
+    ...newBills().map((c) => ({ id: `bill-${c.id}`, icon: 'file', title: `New bill: ${c.description}`, text: `${money(c.leftMinor, c.currency)}, pay by ${date(c.dueDate)}`, href: '#payments' })),
     ...sum.due.map((c) => ({ id: `due-${c.id}-${c.status}`, icon: 'alert', title: c.status === 'overdue' ? `${c.description} is overdue` : `${c.description} is due today`, text: `${money(c.leftMinor, c.currency)}, due ${date(c.dueDate)}`, href: '#payments' })),
-    ...(sum.next && days(sum.next.dueDate) <= 7 ? [{ id: `next-${sum.next.id}`, icon: 'calendar', title: 'Payment due soon', text: `${sum.next.description}, ${money(sum.next.leftMinor, sum.next.currency)} on ${date(sum.next.dueDate)}`, href: '#payments' }] : []),
+    ...(sum.next && !newBills().includes(sum.next) && days(sum.next.dueDate) <= 7 ? [{ id: `next-${sum.next.id}`, icon: 'calendar', title: 'Payment due soon', text: `${sum.next.description}, ${money(sum.next.leftMinor, sum.next.currency)} on ${date(sum.next.dueDate)}`, href: '#payments' }] : []),
     ...sum.current.filter((l) => days(l.terminatedOn || l.endDate) <= 60).map((l) => ({ id: `lease-${l.id}-${l.terminatedOn || l.endDate}`, icon: 'lease', title: 'Your lease ends soon', text: `${place(l)}, on ${date(l.terminatedOn || l.endDate)}`, href: '#lease' })),
     ...(data.repairs || []).filter((r) => repairMoved(r) && !(r.resolvedAt && days(r.resolvedAt.slice(0, 10)) < -30)).map((r) => ({ id: repairKey(r), icon: 'wrench', title: `${r.title}: ${(REPAIR[r.status] || REPAIR.open)[0].toLowerCase()}`, text: repairNote(r), href: '#repairs' })),
     ...(data.notices || []).filter((n) => ['asked', 'refused'].includes(n.status) && days(n.at.slice(0, 10)) >= -30).map((n) => ({ id: `notice-${n.id}-${n.status}`, icon: 'alert', title: n.status === 'asked' ? 'The office has a question about your payment' : 'Payment not received', text: `${money(n.amountMinor, n.currency)}: ${n.officeNote}`, href: '#payments' })),
@@ -418,6 +427,7 @@ async function refresh() {
   const changed = records(got) !== records(data);
   const newPayTo = JSON.stringify(got.payTo) !== JSON.stringify(data.payTo);
   data = got;
+  followIcon();
   sum = summarise(data, ymd());
   // The office changed where to pay: never leave an old number on screen.
   const paying = $('[data-pay]');
@@ -509,20 +519,23 @@ function thanksForPaying() {
 
 const VIEWS = {
   pay: () => {
-    const leases = sum.current.length ? sum.current : data.leases;
+    const billed = data.leases.filter((l) => l.id === billToPay()?.leaseId);
+    const leases = sum.current.length ? [...sum.current, ...billed.filter((l) => !sum.current.includes(l))] : data.leases;
     const set = { mobile_money: data.payTo?.momo?.number, bank_transfer: data.payTo?.bank?.account, cash: data.payTo?.cash };
     const methods = [...PAY_WITH].sort((a, b) => Boolean(set[b]) - Boolean(set[a]));
-    const left = Math.max(0, sum.owedMinor - waitingMinor());
+    const bill = billToPay();
+    const left = bill ? bill.leftMinor : Math.max(0, sum.owedMinor - waitingMinor());
     return html`
       <div class="view">${backHead('Make a payment', '#payments')}
         <p class="sub">The portal doesn’t take money. Pay with one of these, then tell the office here.</p>
+        ${bill ? html`<p class="card" role="note" data-paying-bill><strong>${bill.description}</strong><br><span class="sub">${money(bill.leftMinor, bill.currency)}, pay by ${date(bill.dueDate)}</span></p>` : ''}
         ${waiting().length ? html`<p class="card sub" role="note">You already sent ${money(waitingMinor())} that the office is checking. Only send a new one if you paid again.</p>` : ''}
         <form class="view-form report" novalidate data-pay>
           <section class="card"><fieldset><legend><h2>1. How will you pay?</h2></legend>
             <div class="choices">${methods.map((m, i) => html`<label><input type="radio" name="method" value="${m}" data-method ${i ? '' : 'checked'}><span>${m === 'other' ? 'Another way' : PAYMENT_METHODS[m].label}</span></label>`)}</div></fieldset>
             <div data-steps aria-live="polite"></div></section>
           <section class="card pad"><h2>2. After you have paid</h2>
-            ${leases.length > 1 ? html`<label for="leaseId">Which home?</label><select id="leaseId" name="leaseId">${leases.map((l) => html`<option value="${l.id}">${place(l) || l.reference}</option>`)}</select>` : html`<input type="hidden" name="leaseId" value="${leases[0]?.id || ''}">`}
+            ${leases.length > 1 ? html`<label for="leaseId">Which home?</label><select id="leaseId" name="leaseId">${leases.map((l) => html`<option value="${l.id}" ${l.id === bill?.leaseId ? 'selected' : ''}>${place(l) || l.reference}</option>`)}</select>` : html`<input type="hidden" name="leaseId" value="${leases[0]?.id || ''}">`}
             <label for="amount">Amount you paid (${symbol()})</label><input id="amount" name="amount" inputmode="decimal" autocomplete="off" value="${left ? fromMinor(left, currency()).toFixed(2) : ''}" aria-describedby="err">
             <label for="paidOn">Day you paid</label><input id="paidOn" name="paidOn" type="date" max="${ymd()}" value="${ymd()}">
             <div class="fields" data-for="mobile_money bank_transfer other"><label for="transactionId">Transaction ID</label><input id="transactionId" name="transactionId" maxlength="60" autocomplete="off" aria-describedby="txn-hint"><p class="sub" id="txn-hint">It is in the message or receipt you got after paying.</p></div>
@@ -530,7 +543,7 @@ const VIEWS = {
             <label for="senderName">Name on the account you paid from</label><input id="senderName" name="senderName" maxlength="120" autocomplete="name">
             <div class="fields" data-for="mobile_money"><label for="momoNetwork">Network you paid from</label><select id="momoNetwork" name="momoNetwork">${Object.entries(MOMO_NETWORKS).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select>
               <label for="senderNumber">Number you paid from (optional)</label><input id="senderNumber" name="senderNumber" inputmode="tel" maxlength="20" autocomplete="tel"></div>
-            <label for="note">Note (optional)</label><textarea id="note" name="note" rows="2" maxlength="500"></textarea>
+            <label for="note">Note (optional)</label><textarea id="note" name="note" rows="2" maxlength="500">${bill ? `For: ${bill.description}` : ''}</textarea>
             ${picker('Add a screenshot or receipt (optional)', PAYMENT_PHOTOS)}
             <p class="err" id="err" role="alert"></p>
             <button class="btn go">${cta('Tell the office I have paid')}</button></section>
@@ -539,10 +552,12 @@ const VIEWS = {
   },
   home: () => {
     const l = home();
+    const coming = openBills().filter((c) => c.dueDate > ymd());
     const state = sum.overdueMinor ? 'Overdue' : sum.owedMinor ? 'Due today' : 'Up to date';
     return html`
     <div class="view">
       <header class="row"><div>${brand(data.company.name, data.company.logo)}<h1>Hello ${firstName()}</h1></div>${tools()}</header>
+      <div class="cols"><div class="col">
       <section class="card listing">
         ${l ? house(l, html`<span class="${sum.overdueMinor ? 'late' : ''}">${state}</span>`, '#lease') : ''}
         <div class="listing__body">
@@ -555,18 +570,21 @@ const VIEWS = {
         </div>
       </section>
       ${tiles([
-        sum.next && ['calendar', shortDay(sum.next.dueDate), 'Next rent', '#payments'],
+        sum.next && ['calendar', shortDay(sum.next.dueDate), sum.next.bill ? 'Next bill' : 'Next rent', '#payments'],
         sum.current[0] && ['lease', daysLeft(sum.current[0]), daysLeft(sum.current[0]) === 1 ? 'Day left' : 'Days left', '#lease'],
         canReport() && ['wrench', openRepairs().length, openRepairs().length === 1 ? 'Repair' : 'Repairs', '#repairs'],
         ['receipt', data.payments.length, data.payments.length === 1 ? 'Receipt' : 'Receipts', '#payments'],
       ])}
+      </div><div class="col">
       ${sum.due.length ? html`<section><h2>To pay now</h2><div class="card list">${sum.due.map(chargeRow)}</div></section>` : ''}
+      ${coming.length ? html`<section><h2>Bills from the office</h2><div class="card list">${coming.map(chargeRow)}</div></section>` : ''}
       ${sum.creditMinor ? html`<section class="card row"><div><h2>Credit</h2><p class="sub">Paid in advance, not yet used</p></div><strong class="num">${money(sum.creditMinor)}</strong></section>` : ''}
-      ${sum.next ? html`<section class="card row"><div><h2>Next payment</h2><p class="sub">${sum.next.description}, due ${date(sum.next.dueDate)}</p></div><strong class="num">${money(sum.next.leftMinor, sum.next.currency)}</strong></section>` : ''}
+      ${sum.next && !sum.next.bill ? html`<section class="card row"><div><h2>Next payment</h2><p class="sub">${sum.next.description}, due ${date(sum.next.dueDate)}</p></div><strong class="num">${money(sum.next.leftMinor, sum.next.currency)}</strong></section>` : ''}
       ${canReport() ? html`<section class="card row"><div><h2>Repairs</h2><p class="sub">${openRepairs().length ? `${openRepairs()[0].title}: ${(REPAIR[openRepairs()[0].status] || REPAIR.open)[0].toLowerCase()}${openRepairs().length > 1 ? `, and ${openRepairs().length - 1} more` : ''}` : 'Something broken? Tell the office.'}</p></div><a class="link" href="#repairs">${openRepairs().length ? 'See progress' : 'Report a repair'}</a></section>` : ''}
       <section><div class="row"><h2>Latest payments</h2>${data.payments.length > 3 ? html`<a class="link" href="#payments">See all</a>` : ''}</div>
         <div class="card list">${data.payments.length ? data.payments.slice(0, 3).map(payment) : html`<p class="sub">No payments recorded yet.</p>`}</div></section>
       ${officeCard()}
+      </div></div>
     </div>`;
   },
   payments: () => {
@@ -576,12 +594,15 @@ const VIEWS = {
     const charges = payFilter === 'owed' ? sum.charges.filter((c) => c.leftMinor) : [...sum.charges].reverse();
     return html`
     <div class="view">${head('Payments')}
+      <div class="cols flip"><div class="col">
       ${thanksForPaying()}
       <section class="card ink"><p class="sub">Total paid</p><p class="big">${money(sum.paidMinor)}</p><p class="sub">${sum.owedMinor ? `${money(sum.owedMinor)} still to pay` : 'Everything due so far is paid'}</p>${canPay() ? html`<a class="btn go gap" href="#pay">${cta('Make a payment')}</a>` : ''}</section>
+      </div><div class="col">
       <div class="chips" role="group" aria-label="Show">${chips.map(([id, label]) => html`<button class="chip" type="button" data-filter="${id}" aria-pressed="${id === payFilter}">${label}</button>`)}</div>
       ${on('sent') ? noticeList() : ''}
       ${on('receipts') ? html`<section><h2>Receipts</h2><div class="card list">${data.payments.length ? data.payments.map(payment) : html`<p class="sub">Your receipts show here once the office records a payment.</p>`}</div></section>` : ''}
       ${on('owed') ? html`<section><h2>Rent and charges</h2><div class="card list">${charges.length ? charges.map(chargeRow) : html`<p class="sub">${payFilter === 'owed' ? 'Nothing left to pay.' : 'No charges yet.'}</p>`}</div></section>` : ''}
+      </div></div>
     </div>`;
   },
   repairs: () => {
@@ -591,7 +612,7 @@ const VIEWS = {
     return html`
       <div class="view">${head('Repairs')}
         ${thanks ? html`<section class="card" role="status"><h2>Report sent</h2><p class="sub">The office can see it now. Check back here to follow it.</p>${lostNote(thanks.lost)}</section>` : ''}
-        <div data-reports aria-live="polite">${reportList()}</div>
+        <div class="${data.repairs.length ? 'cols' : 'one'}"><div class="col" data-reports aria-live="polite">${reportList()}</div><div class="col">
         ${sum.current.length ? html`
           <section class="card"><h2>Report a repair</h2>
             <p class="sub">In danger from fire, gas or electricity? Get to safety, then ${phone ? html`<a href="tel:${phone}">call the office</a>` : 'call the office'}.</p>
@@ -608,6 +629,7 @@ const VIEWS = {
               <p class="err" id="err" role="alert"></p>
               <button class="btn go">${cta('Send to the office')}</button>
             </form></section>` : html`<p class="card sub">You can report repairs here while your lease is active. Until then, contact the office.</p>`}
+        </div></div>
       </div>`;
   },
   lease: () => {
@@ -615,6 +637,7 @@ const VIEWS = {
     const list = data.leases;
     return html`
       <div class="view">${head('Your lease')}
+        <div class="cols"><div class="col">
         ${list.length ? list.map((l) => {
           const last = l.terminatedOn || l.endDate;
           const left = daysBetweenDays(today, last);
@@ -628,8 +651,10 @@ const VIEWS = {
               ${dl([['Starts', date(l.startDate)], ['Ends', date(last)], ['Lease number', l.reference]])}</div>
             </section>`;
         }) : html`<p class="card sub">No lease on record yet.</p>`}
+        </div><div class="col">
         ${data.depositHeldMinor > 0 ? html`<section class="card row"><div><h2>Deposit held</h2><p class="sub">Kept by the office under your lease</p></div><strong class="num">${money(data.depositHeldMinor)}</strong></section>` : ''}
         ${officeCard()}
+        </div></div>
       </div>`;
   },
   contact: () => {
@@ -640,6 +665,7 @@ const VIEWS = {
     const topic = data.messages.findLast((m) => !m.fromTenant)?.topic || (sum.owedMinor ? 'rent' : 'general');
     return html`
       <div class="view">${head('Messages')}
+        <div class="cols"><div class="col">
         <div data-updates>${updateList()}</div>
         <section class="card"><h2>${data.company.name}</h2>
           <div class="bubbles" data-bubbles tabindex="0" aria-label="Messages" aria-live="polite">${bubbles()}</div>
@@ -651,7 +677,9 @@ const VIEWS = {
             <p class="err" id="err" role="alert"></p>
             <button class="btn">Send</button>
           </form></section>
+        </div><div class="col">
         ${officeDetails()}
+        </div></div>
       </div>`;
   },
 };
@@ -666,6 +694,17 @@ function receipt(p) {
   sheet.showModal();
 }
 
+function openBill(c) {
+  const l = data.leases.find((x) => x.id === c.leaseId);
+  mount(sheet, html`
+    <div class="row"><h2 id="sheet-title">Bill</h2><button class="x" type="button" data-close aria-label="Close">${icon('close', 20)}</button></div>
+    <div class="paper">${brand(data.company.name, data.company.logo)}<p class="big">${money(c.leftMinor || c.amountMinor, c.currency)}</p>
+      ${dl([['For', c.description], ['Reference', c.bill.reference], ['Pay by', date(c.dueDate)], ['Status', STATUS[c.status][0]], ['Already paid', c.paidMinor && c.leftMinor ? money(c.paidMinor, c.currency) : ''], ['Home', place(l)], ['Sent', date(c.bill.sentAt.slice(0, 10))]])}
+      ${c.bill.note ? html`<p class="sub">Office: “${c.bill.note}”</p>` : ''}</div>
+    ${c.leftMinor ? (canPay() ? html`<button class="btn go" type="button" data-pay-bill="${c.id}">${cta('Make a payment')}</button>` : html`<a class="btn go" href="#contact">${cta('Contact the office to pay')}</a>`) : ''}`);
+  sheet.showModal();
+}
+
 /** The page asked for, if this company has it. */
 function view() {
   const asked = location.hash.slice(1);
@@ -675,6 +714,7 @@ function show(focus = true) {
   if (!data) return;
   const id = view();
   picked = [];
+  if (id !== 'pay') payFor = '';
   if (sheet.open) sheet.close();
   mount(main, VIEWS[id]());
   main.scrollTop = 0;
@@ -691,13 +731,15 @@ function show(focus = true) {
 function drawTabs() {
   const id = view() === 'pay' ? 'payments' : view();
   const count = counts();
-  mount(tabs, html`${[['home', 'home', 'Home'], ['payments', 'receipt', 'Payments'], ...(canReport() ? [['repairs', 'wrench', 'Repairs']] : []), ['lease', 'lease', 'Lease'], ['contact', 'message', canMessage() ? 'Messages' : 'Contact']].map(([t, i, label]) => html`<a href="#${t}" ${t === id ? html`aria-current="page"` : ''}><i>${icon(i, 22)}</i>${label}${count[t] ? html`<b class="count" aria-label="${count[t]} new">${count[t] > 9 ? '9+' : count[t]}</b>` : ''}</a>`)}`);
+  mount(tabs, html`${brand(data.company.name, data.company.logo)}${[['home', 'home', 'Home'], ['payments', 'receipt', 'Payments'], ...(canReport() ? [['repairs', 'wrench', 'Repairs']] : []), ['lease', 'lease', 'Lease'], ['contact', 'message', canMessage() ? 'Messages' : 'Contact']].map(([t, i, label]) => html`<a href="#${t}" ${t === id ? html`aria-current="page"` : ''}><i>${icon(i, 22)}</i>${label}${count[t] ? html`<b class="count" aria-label="${count[t]} new">${count[t] > 9 ? '9+' : count[t]}</b>` : ''}</a>`)}`);
 }
 
 document.addEventListener('click', async (event) => {
   const b = event.target.closest('button');
   if (event.target === sheet || b?.hasAttribute('data-close')) sheet.close();
   else if (b?.dataset.receipt) receipt(data.payments.find((p) => p.id === b.dataset.receipt));
+  else if (b?.dataset.bill) openBill(sum.charges.find((c) => c.id === b.dataset.bill));
+  else if (b?.dataset.payBill) { payFor = b.dataset.payBill; location.hash = 'pay'; }
   else if (b?.dataset.filter) { payFilter = b.dataset.filter; const top = main.scrollTop; show(false); main.scrollTop = top; main.querySelector(`[data-filter="${payFilter}"]`)?.focus({ preventScroll: true }); }
   else if (b?.dataset.photos) openPhotos(b.dataset.photos);
   else if (b?.dataset.details) openDetails(data.notices.find((n) => n.id === b.dataset.details));
@@ -721,6 +763,10 @@ document.addEventListener('click', async (event) => {
   }
 });
 
+/** The portal's icon is the company's logo. */
+const followIcon = () => { if (data.appIcon) useCompanyIcon('portal', data.appIcon.company, data.appIcon.version); };
+useLastIcon('portal');
+
 async function start() {
   try {
     const got = await api('data');
@@ -733,6 +779,7 @@ async function start() {
     document.title = `${data.company.name} · Tenant portal`;
     show(false);
     loadHomes();
+    followIcon();
   } catch (e) {
     data = null;
     if (e.code === 'not_signed_in') return signIn();

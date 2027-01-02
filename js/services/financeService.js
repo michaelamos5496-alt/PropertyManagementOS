@@ -288,8 +288,10 @@ export async function createCharge(orgId, input) {
   }
   const charge = chargeRecord(lease, { kind, description, amountMinor, periodStart, periodEnd, issueDate, dueDate, source: 'manual' });
   if (text(input.notes, 400)) charge.notes = text(input.notes, 400);
+  // A bill: the tenant reads this reference and note in their portal (staff notes stay with the office).
+  if (input.bill) charge.bill = { reference: text(input.billReference, 60), note: text(input.billNote, 300), sentAt: nowIso() };
   audit({ organisationId: orgId, action: 'charge.created', entity: 'charge', entityId: charge.id, reference: charge.reference, summary: `${description} · ${money(amountMinor, cur)} due ${dueDate}` });
-  logActivity({ organisationId: orgId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: lease.tenantId, leaseId: lease.id, type: 'charge', title: 'Charge added', detail: `${byId(db.tenants, lease.tenantId)?.name} · ${description}`, amount: fromMinor(amountMinor, cur) });
+  logActivity({ organisationId: orgId, propertyId: lease.propertyId, unitId: lease.unitId, tenantId: lease.tenantId, leaseId: lease.id, type: 'charge', title: charge.bill ? 'Bill written' : 'Charge added', detail: `${byId(db.tenants, lease.tenantId)?.name} · ${description}`, amount: fromMinor(amountMinor, cur) });
   commit({ type: 'charge:created', id: charge.id });
   return clone(chargeView(charge));
 }
@@ -311,11 +313,17 @@ export async function updateCharge(chargeId, input) {
   const before = { description: charge.description, amountMinor: charge.amountMinor, dueDate: charge.dueDate, issueDate: charge.issueDate };
   const after = { description, amountMinor, dueDate, issueDate };
   const changed = Object.keys(after).filter((k) => after[k] !== before[k]);
+  if (charge.bill) {
+    for (const [k, v] of [['reference', text(input.billReference ?? charge.bill.reference, 60)], ['note', text(input.billNote ?? charge.bill.note, 300)]]) {
+      if (v !== charge.bill[k]) { before[`bill ${k}`] = charge.bill[k]; after[`bill ${k}`] = v; changed.push(`bill ${k}`); }
+    }
+  }
   if (!changed.length) return clone(chargeView(charge));
-  Object.assign(charge, after, { updatedAt: nowIso(), updatedBy: actor() });
+  Object.assign(charge, { description, amountMinor, dueDate, issueDate, updatedAt: nowIso(), updatedBy: actor() });
+  if (charge.bill) charge.bill = { ...charge.bill, reference: after['bill reference'] ?? charge.bill.reference, note: after['bill note'] ?? charge.bill.note };
   audit({
     organisationId: charge.organisationId, action: 'charge.edited', entity: 'charge', entityId: charge.id, reference: charge.reference,
-    summary: `Edited ${changed.map((k) => ({ amountMinor: 'amount', dueDate: 'due date', issueDate: 'issue date', description: 'description' })[k]).join(', ')}`,
+    summary: `Edited ${changed.map((k) => ({ amountMinor: 'amount', dueDate: 'due date', issueDate: 'issue date', description: 'description' })[k] || k).join(', ')}`,
     changes: Object.fromEntries(changed.map((k) => [k, { from: before[k], to: after[k] }])),
     reason: text(input.reason, 200),
   });

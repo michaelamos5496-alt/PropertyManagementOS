@@ -12,7 +12,7 @@ import { emptyState } from '../components/ui.js';
 import {
   CHARGE_STATUS, statusOf, selectFilter, searchFilter, bindFilters, queryNav, pageHead,
 } from '../components/financeViews.js';
-import { openChargeForm, openGenerateChargesForm } from '../components/financeForms.js';
+import { openBillForm, openChargeForm, openGenerateChargesForm } from '../components/financeForms.js';
 
 const LIMIT = 300;
 const STATUS_FILTERS = [
@@ -79,11 +79,13 @@ export default async function chargesPage(ctx) {
     actions: [
       { id: 'generate', label: 'Generate charges', icon: 'refresh' },
       { id: 'add', label: 'Add charge', icon: 'plus' },
+      { id: 'bill', label: 'Write a bill', icon: 'file' },
       { id: 'record', label: 'Record payment', icon: 'wallet', variant: 'primary' },
     ],
     html: page,
     onAction(id) {
       if (id === 'record') actions.recordPayment();
+      if (id === 'bill') openBillForm({ orgId });
       if (id === 'add') openChargeForm({ orgId, onSaved: (c) => ctx.navigate(`#/charges/${c.id}`) });
       if (id === 'generate') openGenerateChargesForm({ orgId, properties: filters.properties.filter((p) => !p.archived) });
     },

@@ -20,7 +20,7 @@ import { toast } from '../components/toast.js';
 import { openActionMenu } from '../components/actionMenu.js';
 import { openTenantForm, openLeaseForm } from '../components/tenancyForms.js';
 import { PAYMENT_STATUS, DEPOSIT_STATUS, statusOf } from '../components/financeViews.js';
-import { openApplyCreditForm, openFollowUpForm } from '../components/financeForms.js';
+import { openApplyCreditForm, openBillForm, openFollowUpForm } from '../components/financeForms.js';
 import { openWhatsApp, greetingName, waNumber, waLink } from '../utils/whatsapp.js';
 import { mountTenantPortalCard } from '../components/tenantPortalCard.js';
 import { mountProfilePhoto } from '../components/tenantPhotos.js';
@@ -168,6 +168,7 @@ export default async function tenantDetailPage(ctx) {
       if (id === 'more') {
         openActionMenu(trigger, [
           { id: 'new-lease', label: 'Sign a new lease', icon: 'lease' },
+          ...(repo.can('finance', 'manage') ? [{ id: 'bill', label: 'Write a bill', icon: 'file' }] : []),
           ...(waNumber(t.phone) ? [{ id: 'whatsapp', label: 'Message on WhatsApp', icon: 'message' }] : []),
           'divider',
           { id: 'archive', label: 'Archive tenant', icon: 'archive', danger: true },
@@ -176,6 +177,7 @@ export default async function tenantDetailPage(ctx) {
         return;
       }
       if (id === 'whatsapp') openWhatsApp(t.phone, hello);
+      if (id === 'bill') openBillForm({ orgId, tenantId: t.id });
       if (id === 'edit') openTenantForm({ orgId, tenant: t });
       if (id === 'new-lease') newLease();
       if (id === 'archive') archive();
@@ -187,6 +189,7 @@ export default async function tenantDetailPage(ctx) {
       cleanup.add(delegate(root, 'click', '[data-action]', (_e, el) => this.onAction(el.dataset.action)));
       cleanup.add(delegate(root, 'click', '[data-record]', (_e, el) => ctx.actions.recordPayment(el.dataset.record ? el.dataset.record : { tenantId: t.id })));
       cleanup.add(delegate(root, 'click', '[data-tab]', (_e, el) => { ctx.setQuery({ tab: el.dataset.tab === 'profile' ? null : el.dataset.tab }); ctx.reload(); }));
+      cleanup.add(delegate(root, 'click', '[data-bill]', () => openBillForm({ orgId, tenantId: t.id })));
       cleanup.add(delegate(root, 'click', '[data-apply-credit]', () => openApplyCreditForm({ tenantId: t.id, tenantName: t.name, credit: fin.totals.credit })));
       cleanup.add(delegate(root, 'click', '[data-wa-receipt]', (_e, el) => sendReceipt(el.dataset.waReceipt)));
       cleanup.add(delegate(root, 'click', '[data-follow-up]', () => openFollowUpForm({ orgId, tenantId: t.id, tenantName: t.name })));
@@ -227,6 +230,7 @@ function financialTab(t, fin, editable) {
     </div>
     <div class="toolbar">
       ${editable ? html`<button class="btn btn--primary btn--sm" type="button" data-record="">${icon('wallet', 14)} Record payment</button>` : ''}
+      ${editable && repo.can('finance', 'manage') ? html`<button class="btn btn--secondary btn--sm" type="button" data-bill>${icon('file', 14)} Write a bill</button>` : ''}
       ${fin.canApplyCredit ? html`<button class="btn btn--secondary btn--sm" type="button" data-apply-credit>${icon('coins', 14)} Apply ${money(T.credit)} credit</button>` : ''}
       <button class="btn btn--secondary btn--sm" type="button" data-follow-up>${icon('phone', 14)} Add follow-up</button>
       ${T.outstanding > 0 && t.phone ? html`<button class="btn btn--secondary btn--sm" type="button" data-whatsapp-balance title="Opens WhatsApp with the message ready; you press Send">${icon('message', 14)} WhatsApp balance</button>` : ''}

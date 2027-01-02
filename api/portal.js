@@ -135,7 +135,9 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
     const messages = await svc('svc_portal_messages', who).catch(() => null);
     // How to pay, payment notices and photos (migration 0023): the same.
     const extras = await svc('svc_portal_extras', who).catch(() => null);
-    return json(200, { ...r, ...(extras && Array.isArray(extras.notices) ? extras : {}), ...(Array.isArray(repairs) ? { repairs } : {}), ...(Array.isArray(messages) ? { messages } : {}), ref: s.ref });
+    // Bills' references and notes, and the company's app icon (migration 0025): the same.
+    const more = await svc('svc_portal_bills', who).catch(() => null);
+    return json(200, { ...r, ...(more?.bills ? { bills: more.bills, appIcon: more.appIcon } : {}), ...(extras && Array.isArray(extras.notices) ? extras : {}), ...(Array.isArray(repairs) ? { repairs } : {}), ...(Array.isArray(messages) ? { messages } : {}), ref: s.ref });
   }
   async function messages(input, headers) {
     const s = readSession(headers);

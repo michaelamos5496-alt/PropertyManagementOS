@@ -284,6 +284,9 @@ function mock(method, url, headers, raw) {
       if (fn === 'message_thread') { mine(body.p_tenant, body.p_topic).forEach((m) => { m.read = true; }); return { status: 200, body: { tenantId: body.p_tenant, tenantName: M.name, topic: body.p_topic, portal: true, canReply: true, seenByTenant: 0, messages: mine(body.p_tenant, body.p_topic) } }; }
       return { status: 200, body: { topics: { rent: 2, repair: 2, lease: 2, general: 2 }, tenants: [{ id: M.id, name: M.name, properties: [] }], threads: ['rent', 'repair', 'lease', 'general'].flatMap((k) => { const l = mine(M.id, k); const z = l.at(-1); return z ? [{ tenantId: M.id, tenantName: M.name, topic: k, lastId: z.id, at: z.at, text: z.text, fromTenant: z.fromTenant, author: z.author, unread: l.filter((m) => m.fromTenant && !m.read).length }] : []; }) } };
     }
+    // The app icon (0025): off until a test sets state.icon.
+    if (state.icon && fn === 'company_icon_version') return { status: 200, body: JSON.stringify(state.icon.version) };
+    if (state.icon && fn === 'set_company_icon') { state.icon = { version: body.p_version, icon: body.p_icon, mask: body.p_mask, sets: (state.icon.sets || 0) + 1, logo: docOf(body.p_company).organisations[0].logo }; return { status: 200, body: { ok: true } }; }
     // Payment notices and photos (0023): off until a test sets state.notices.
     if (state.notices && fn === 'payment_notices_list') return { status: 200, body: { level: 2, notices: state.notices } };
     if (state.notices && fn === 'review_payment_notice') {
@@ -389,7 +392,7 @@ function mock(method, url, headers, raw) {
 
 /* ------------------------------------------------------------------ harness */
 const server = spawn(process.execPath, ['scripts/serve.mjs'], {
-  env: { ...process.env, PORT: String(PORT), FIE_DATA_SOURCE: 'cloud', FIE_ENVIRONMENT: 'pilot', SUPABASE_URL: SUPA, SUPABASE_ANON_KEY: 'sb_publishable_mocktestkey' },
+  env: { ...process.env, PORT: String(PORT), FIE_DATA_SOURCE: 'cloud', FIE_ENVIRONMENT: 'pilot', SUPABASE_URL: SUPA, SUPABASE_ANON_KEY: 'sb_publishable_mocktestkey', SUPABASE_SERVICE_ROLE_KEY: '' },
   stdio: 'ignore',
 });
 const browser = spawn(chrome, ['--headless=new', `--remote-debugging-port=${CDP}`, `--user-data-dir=${tmpdir()}/fie-test-cloud-${Date.now()}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
@@ -693,6 +696,43 @@ await step('tenant payments and photos', async () => {
   await until(`document.querySelector('.tenant-portrait')?.naturalWidth > 0`, 'photo on the profile');
   check('staff can add a tenant’s photo', state.photos.some((f) => f.kind === 'profile' && f.entity === who.id));
   await shot('03k-tenant-photo');
+
+  // A bill for this tenant.
+  state.portal = 'active';
+  await ev(`location.hash = '#/tenants/${who.id}?tab=financial'`);
+  await until(`document.querySelector('[data-bill]')`, 'Write a bill');
+  await click('[data-bill]'); await until(`document.querySelector('#bill-form')`, 'bill form');
+  await click('[form=bill-form][type=submit]');
+  check('an empty bill is refused', await ev(`/Say what the bill is for/.test(document.querySelector('#bill-form').innerText)`));
+  if (await ev(`!!document.querySelector('#bill-form [name=leaseId]')`)) await ev(`(()=>{const l=document.querySelector('#bill-form [name=leaseId]');l.value=l.options[1].value;l.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  for (const [k, v] of Object.entries({ description: 'Water <b>bill</b>', amount: '120.50', billReference: 'M-77', billNote: 'Meter read on Monday' })) await type(`#bill-form [name=${k}]`, v);
+  await shot('03l-bill-form');
+  await click('[form=bill-form][type=submit]');
+  await until(`document.querySelector('[data-bill-sent]')`, 'bill sent');
+  const billed = docOf(KWAHU).charges.find((c) => c.bill);
+  check('the bill is on the server when FIE says it is sent', await ev(`document.querySelector('[data-bill-sent]').dataset.billSent`) === 'active' && billed?.tenantId === who.id && billed.amountMinor === 12050 && billed.bill.reference === 'M-77' && billed.bill.note === 'Meter read on Monday', JSON.stringify(billed));
+  await sleep(300); await shot('03m-bill-sent');
+  await ev(`window.__wa = ''; window.open = (u) => { window.__wa = decodeURIComponent(u); return null; }; document.querySelector('[data-bill-wa]')?.click(); true`);
+  check('the bill can go on WhatsApp too', await ev(`/Water <b>bill<\\/b>.*120\\.50.*M-77/.test(window.__wa)`), await ev('window.__wa'));
+  await ev(`document.querySelector('.modal:has([data-bill-sent]) .modal__footer [data-modal-close], .modal:has([data-bill-sent]) [data-modal-close]').click(); true`); await sleep(500);
+  await ev(`location.hash = '#/charges/${billed.id}'`);
+  await until(`/Bill reference/.test(document.querySelector('main').innerText)`, 'bill page');
+  check('the charge shows what the tenant was sent', await ev(`/M-77/.test(document.querySelector('main').innerText) && /Meter read on Monday/.test(document.querySelector('main').innerText) && !/undefined/.test(document.querySelector('main').innerText)`));
+  state.portal = undefined;
+
+  // The app icon follows the company's logo.
+  state.icon = { version: '' };
+  const setLogo = (logo) => ev(`(async()=>{const r=await import('/js/services/repository.js');const d=(await import('/js/services/demoDatabase.js')).db.organisations[0];await r.updateCompanyProfile(d.id,{...d,logo:${logo}});return true})()`);
+  const green = `(()=>{const c=document.createElement('canvas');c.width=200;c.height=100;const x=c.getContext('2d');x.fillStyle='#1d5c3a';x.fillRect(0,0,200,100);x.fillStyle='#fff';x.fillRect(60,30,80,40);return c.toDataURL('image/jpeg',.9)})()`;
+  await setLogo(green);
+  for (let i = 0; i < 80 && !state.icon.icon; i += 1) await sleep(100);
+  check('a new logo makes a new app icon, once the logo is saved', state.icon.sets === 1 && state.icon.logo?.startsWith('data:image/jpeg') && state.icon.version.length === 16);
+  check('the icon is a 512 px PNG on the logo’s own colour', await ev(`(async()=>{const i=new Image();i.src='data:image/png;base64,${state.icon.icon || ''}';await i.decode();const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d');x.drawImage(i,0,0);const p=[...x.getImageData(4,4,1,1).data];return i.naturalWidth===512&&p[1]>p[0]+30&&p[3]===255})()`));
+  await until(`/kind=icon/.test(document.querySelector('link[rel=apple-touch-icon]').href)`, 'icon links');
+  check('the page then points phones and computers at it', await ev(`document.querySelector('link[rel=apple-touch-icon]').href.endsWith('v=${state.icon.version}') && /\\/api\\/icon\\?c=.*app=app$/.test(document.querySelector('link[rel=manifest]').href)`));
+  await setLogo(`''`); await until(`/apple-touch-icon\.png$/.test(document.querySelector('link[rel=apple-touch-icon]').href)`, 'FIE icon again');
+  check('without a logo it is FIE’s icon again', state.icon.sets === 1);
+  state.icon = undefined;
   state.notices = undefined;
   await ev(`location.hash = '#/'; true`); await sleep(400);
 });

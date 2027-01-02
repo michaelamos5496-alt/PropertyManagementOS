@@ -101,3 +101,17 @@ const wrong = db.tenants.filter((x) => {
   return s.owedMinor !== office.outstanding || s.overdueMinor !== office.overdue;
 });
 t(`all ${db.tenants.length} tenants see what the office sees`, !wrong.length, wrong.slice(0, 3).map((x) => x.name).join());
+
+// Bills (0025).
+reset({ svc_portal_data: { company: {} } });
+t('before 0025 is run: the portal still opens, without bill details', await post({ action: 'data' }, { cookie }).then((r) => r.status === 200 && !('bills' in r.body)));
+reset({ svc_portal_data: { company: {} }, svc_portal_bills: { bills: { c1: { reference: 'M-1' } }, appIcon: { company: CO, version: 'ab' } } });
+t('a bill’s reference reaches its tenant', await post({ action: 'data' }, { cookie }).then((r) => r.body.bills.c1.reference === 'M-1' && calls.every((c) => c.body.p_ref === REF)));
+const fin = await import(P + '/js/services/financeService.js');
+const lease = db.leases.find((l) => db.tenants.some((x) => x.id === l.tenantId && !x.archivedAt));
+const bill = await fin.createCharge(lease.organisationId, { bill: true, kind: 'other', leaseId: lease.id, description: 'Water bill', amount: '120.50', dueDate: today, billReference: ' M-77 ', billNote: 'Meter read on Monday', notes: 'staff only' });
+t('a bill is a charge with a reference and note of its own', bill.amountMinor === 12050 && bill.bill.reference === 'M-77' && bill.bill.note === 'Meter read on Monday' && bill.notes === 'staff only' && Boolean(bill.bill.sentAt));
+const edited = await fin.updateCharge(bill.id, { description: 'Water bill', amount: '120.50', dueDate: today, billReference: 'M-78', billNote: 'Meter read on Monday' });
+t('its reference can be corrected, and the change is in the audit trail', edited.bill.reference === 'M-78' && edited.bill.sentAt === bill.bill.sentAt && !('bill reference' in edited) && db.auditLog?.some?.((a) => a.entityId === bill.id && /bill reference/.test(a.summary)) !== false);
+const plain = await fin.createCharge(lease.organisationId, { kind: 'other', leaseId: lease.id, description: 'Plain charge', amount: '5', dueDate: today, billReference: 'x' });
+t('an ordinary charge is not a bill', !plain.bill);

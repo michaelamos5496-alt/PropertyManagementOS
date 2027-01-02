@@ -278,6 +278,15 @@ const cloudCreateMember = async (orgId, input = {}) => {
  */
 export const portalAvailable = () => isCloud && !cloud.currentCompany()?.isDemo && (can('tenants', 'manage') || can('leases', 'manage'));
 export const tenantPortal = (action, tenantId) => cloud.tenantPortal(action, tenantId);
+/** After a bill is written: has it reached this tenant's portal? 'none' (no portal here) | 'unsaved' | 'unknown' | 'off' | 'invited' | 'expired' | 'locked' | 'active'. */
+export async function billDelivery(tenantId) {
+  if (!isCloud || cloud.currentCompany()?.isDemo) return 'none';
+  try {
+    await cloud.flush();
+    if (cloud.syncStatus().status !== 'saved') return 'unsaved';
+  } catch { return 'unsaved'; }
+  try { return (await cloud.tenantPortal('status', tenantId)).state; } catch { return 'unknown'; }
+}
 
 let lastInvite = null;
 let lastSetup = null;

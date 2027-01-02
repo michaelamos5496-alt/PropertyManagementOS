@@ -37,7 +37,7 @@
       ]
     },
     {
-      "source": "/api/(.*)",
+      "source": "/api/((?!icon).*)",
       "headers": [
         {
           "key": "Cache-Control",
