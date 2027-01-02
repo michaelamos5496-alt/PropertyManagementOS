@@ -26,15 +26,9 @@ import { currentTheme, toggleTheme } from '../utils/theme.js';
 const PLANS = [
   {
     name: 'FIE Licence', for: 'Everything FIE does, for landlords and property companies',
-    price: 'GH₵ 15,000', alt: '', per: 'One payment · 3-year licence', featured: true,
-    features: ['Unlimited staff accounts', 'Price fixed for the 3 years', 'Rent tracking and reports', 'Receipts and statements', 'WhatsApp receipts and reminders', 'Import from Excel', 'Your logo and company name', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup', 'Free 15-day trial first'],
+    price: 'GH₵ 6,000', alt: '', per: 'a year, or GH₵ 15,000 for 3 years (save GH₵ 3,000)', featured: true,
+    features: ['Unlimited staff accounts', 'Price fixed for 3 years on the 3-year licence', 'Rent tracking and reports', 'Receipts and statements', 'WhatsApp receipts and reminders', 'Import from Excel', 'Your logo and company name', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup', 'Free 15-day trial first'],
   },
-];
-
-/** Monthly plans, shown under the licence: everything FIE does, up to a number of units. */
-const MONTHLY = [
-  { name: 'Starter', price: 'GH₵ 150', per: 'a month', for: 'Up to 15 units or beds' },
-  { name: 'Growth', price: 'GH₵ 350', per: 'a month', for: 'Up to 40 units or beds' },
 ];
 
 /** How a company gets set up: [title, tag, text, paid] */
@@ -354,19 +348,6 @@ export function showHome({ signedIn = false, who = '' } = {}) {
                   <p class="home-plan__alt">Try it free for 15 days, or request access and the FIE team will get back to you about pricing.</p>`}
                 <p class="home-plan__for">${p.for}.</p>
                 <ul class="home-plan__list">${p.features.map((f) => html`<li>${icon('checkCircle', 20)}<span>${f}</span></li>`)}</ul>
-                ${MONTHLY.length ? html`
-                  <div class="home-plan__monthly">
-                    <h3>Or pay monthly</h3>
-                    <div class="home-monthly">
-                      ${MONTHLY.map((m) => html`
-                        <div class="home-monthly__card">
-                          <p class="home-monthly__name">${m.name}</p>
-                          <p class="home-monthly__price">${m.price} <small>${m.per}</small></p>
-                          <p class="home-monthly__for">${m.for}</p>
-                        </div>`)}
-                    </div>
-                    <p class="home-monthly__note">Everything FIE does on every plan. More units? Ask the FIE team.</p>
-                  </div>` : ''}
                 <div class="home-plan__cta">
                   <button class="pill pill--primary pill--lg" type="button" data-choose="buy">Buy FIE</button>
                   <button class="pill pill--lg" type="button" data-choose="request">Free 15-day trial</button>
@@ -561,7 +542,7 @@ function animatePage(page, { animate, scroll, stagger }, laptop3d = Promise.reso
   if (plan) once(plan, () => {
     rise($$('.home-plan__name, .home-plan__price, .home-plan__alt, .home-plan__for', plan), { y: 30, gap: 0.08 });
     rise($$('.home-plan__list li', plan), { delay: 0.35, y: 16, gap: 0.04, blur: false });
-    rise($$('.home-plan__monthly h3, .home-monthly__card, .home-monthly__note, .home-plan__cta', plan), { delay: 0.6, y: 20, gap: 0.08, blur: false });
+    rise($$('.home-plan__cta', plan), { delay: 0.6, y: 20, gap: 0.08, blur: false });
     const price = plan.querySelector('.home-plan__price .home-gradient');
     const final = price?.textContent || '';
     const m = final.match(/^(\D*)([\d,]+(?:\.\d+)?)(.*)$/);
