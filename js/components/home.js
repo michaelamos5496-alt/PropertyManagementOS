@@ -22,11 +22,14 @@ import { currentTheme, toggleTheme } from '../utils/theme.js';
 
 /* ---- To be supplied ------------------------------------------------- */
 
-/** The price list: one plan, everything included. Leave price '' to hide the amount. */
+/** The price list: one plan, everything included. Leave prices [] to hide the amounts. */
 const PLANS = [
   {
     name: 'FIE Licence', for: 'Everything FIE does, for landlords and property companies',
-    price: 'GH₵ 6,000', alt: '', per: 'a year, or GH₵ 15,000 for 3 years (save GH₵ 3,000)', featured: true,
+    prices: [
+      { amount: 'GH₵ 6,000', per: 'for 1 year', note: '' },
+      { amount: 'GH₵ 15,000', per: 'for 3 years', note: 'Save GH₵ 3,000' },
+    ],
     features: ['Unlimited staff accounts', 'Price fixed for 3 years on the 3-year licence', 'Rent tracking and reports', 'Receipts and statements', 'WhatsApp receipts and reminders', 'Import from Excel', 'Your logo and company name', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup', 'Free 15-day trial first'],
   },
 ];
@@ -193,7 +196,7 @@ const contactRows = () => [
 
 const shotSrc = () => (currentTheme() === 'dark' ? SHOT.dark : SHOT.light);
 
-const NAV = [['benefits', 'Overview'], ['features', 'Features'], ['how', 'How it works'], ['setup', 'Setup'], ['pricing', PLANS.some((p) => p.price) ? 'Pricing' : 'What’s included'], ['faq', 'FAQ']];
+const NAV = [['benefits', 'Overview'], ['features', 'Features'], ['how', 'How it works'], ['setup', 'Setup'], ['pricing', PLANS.some((p) => p.prices.length) ? 'Pricing' : 'What’s included'], ['faq', 'FAQ']];
 
 let root = null;
 
@@ -341,9 +344,16 @@ export function showHome({ signedIn = false, who = '' } = {}) {
             ${PLANS.map((p) => html`
               <article class="home-plan">
                 <p class="home-plan__name">${p.name}</p>
-                ${p.price ? html`
-                  <h2 class="home-plan__price" id="pricing-title"><span class="home-gradient">${p.price}</span></h2>
-                  <p class="home-plan__alt">${p.alt ? `${p.alt} · ` : ''}${p.per}</p>` : html`
+                ${p.prices.length ? html`
+                  <h2 class="sr-only" id="pricing-title">Pricing</h2>
+                  <div class="home-plan__prices">
+                    ${p.prices.map((o) => html`
+                      <div class="home-plan__option">
+                        <p class="home-plan__price"><span class="home-gradient">${o.amount}</span></p>
+                        <p class="home-plan__alt">${o.per}</p>
+                        ${o.note ? html`<p class="home-plan__save">${o.note}</p>` : ''}
+                      </div>`)}
+                  </div>` : html`
                   <h2 class="home-plan__price" id="pricing-title"><span class="home-gradient">Everything included</span></h2>
                   <p class="home-plan__alt">Try it free for 15 days, or request access and the FIE team will get back to you about pricing.</p>`}
                 <p class="home-plan__for">${p.for}.</p>
@@ -537,24 +547,22 @@ function animatePage(page, { animate, scroll, stagger }, laptop3d = Promise.reso
   const faq = page.querySelector('.home-faq');
   if (faq) once(faq, () => rise($$('.home-faq__item', faq), { y: 24, gap: 0.05, blur: false }), 0.15);
 
-  // Pricing: the price counts up as it arrives.
+  // Pricing: the prices count up as they arrive.
   const plan = page.querySelector('.home-plan');
   if (plan) once(plan, () => {
-    rise($$('.home-plan__name, .home-plan__price, .home-plan__alt, .home-plan__for', plan), { y: 30, gap: 0.08 });
+    rise($$('.home-plan__name, .home-plan__price, .home-plan__alt, .home-plan__save, .home-plan__for', plan), { y: 30, gap: 0.08 });
     rise($$('.home-plan__list li', plan), { delay: 0.35, y: 16, gap: 0.04, blur: false });
     rise($$('.home-plan__cta', plan), { delay: 0.6, y: 20, gap: 0.08, blur: false });
-    const price = plan.querySelector('.home-plan__price .home-gradient');
-    const final = price?.textContent || '';
-    const m = final.match(/^(\D*)([\d,]+(?:\.\d+)?)(.*)$/);
-    if (price && m) {
-      const target = Number(m[2].replace(/,/g, ''));
-      const decimals = (m[2].split('.')[1] || '').length;
-      animate(0, target, {
+    $$('.home-plan__price .home-gradient', plan).forEach((price) => {
+      const final = price.textContent;
+      const m = final.match(/^(\D*)([\d,]+)(.*)$/);
+      if (!m) return;
+      animate(0, Number(m[2].replace(/,/g, '')), {
         duration: 1.8, delay: 0.2, ease: EASE,
-        onUpdate: (v) => { price.textContent = `${m[1]}${v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${m[3]}`; },
+        onUpdate: (v) => { price.textContent = `${m[1]}${Math.round(v).toLocaleString('en-US')}${m[3]}`; },
         onComplete: () => { price.textContent = final; },
       });
-    }
+    });
   }, 0.3);
 
   // The closing band.

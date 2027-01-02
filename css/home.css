@@ -258,7 +258,12 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-plan__name { color: var(--muted); font-size: 21px; font-weight: 600; letter-spacing: 0.004em; }
 .home-plan__price { margin-top: 10px !important; font-size: clamp(52px, 10vw, 120px); font-weight: 700; line-height: 1.05; letter-spacing: -0.045em; }
 .home-plan__alt { margin-top: 18px !important; font-size: clamp(21px, 2.4vw, 28px); font-weight: 600; letter-spacing: -0.01em; }
-.home-plan__for { max-width: 560px; margin: 14px auto 0 !important; color: var(--muted); font-size: 19px; }
+.home-plan__prices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 980px; margin: 28px auto 0; }
+.home-plan__option { padding: 40px 24px 44px; border-radius: 24px; background: var(--bg); }
+.home-plan__option .home-plan__price { margin-top: 0 !important; font-size: clamp(44px, 6.4vw, 76px); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.home-plan__option .home-plan__alt { margin-top: 10px !important; }
+.home-plan__save { display: inline-block; margin-top: 16px !important; padding: 6px 14px; border-radius: 999px; background: color-mix(in srgb, #2E9E68 14%, transparent); color: var(--link); font-size: 16px; font-weight: 600; }
+.home-plan__for { max-width: 560px; margin: 32px auto 0 !important; color: var(--muted); font-size: 19px; }
 .home-plan__list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 32px; max-width: 900px; margin: 64px auto 0; padding: 40px 0 0; border-top: 1px solid var(--line); list-style: none; text-align: left; }
 .home-plan__list li { display: flex; gap: 12px; align-items: flex-start; font-size: 17px; }
 .home-plan__list svg { flex: none; margin-top: 1px; color: var(--link); }
@@ -311,7 +316,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home--motion :is(.home-hero__eyebrow, .home-line, .home-hero__lede, .home-hero__cta, .home-hero__demo, .home-device,
   .tile, .tile-room, .tile-floor__n, .tile-receipt, .tile-phone, .tile-bedroom, .tile-age, .tile-bed, .tile-role,
   .home-head > *, .home-portal__phone, .home-portal__points li, .home-feature, .home-step, .home-faq__item, .home-plan__name, .home-plan__price, .home-plan__alt,
-  .home-plan__for, .home-plan__list li, .home-plan__cta, .home-setup__card, .home-final__title, .home-final__sub, .home-final__cta) { opacity: 0; }
+  .home-plan__save, .home-plan__for, .home-plan__list li, .home-plan__cta, .home-setup__card, .home-final__title, .home-final__sub, .home-final__cta) { opacity: 0; }
 .home--motion .tile-age__bar i { transform: scaleX(0); }
 .home--motion .tile-phone__ring .is-value { stroke-dasharray: 0 100; }
 .home-line { display: block; }
@@ -348,7 +353,7 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
   .tile-age { grid-template-columns: 92px 1fr 84px; gap: 10px; font-size: 13px; }
   .home-band { padding: 90px 0; }
   .home-head { margin-bottom: 48px; }
-  .home-features, .home-steps, .home-plan__list, .home-setup { grid-template-columns: minmax(0, 1fr); }
+  .home-features, .home-steps, .home-plan__list, .home-plan__prices, .home-setup { grid-template-columns: minmax(0, 1fr); }
   .home-features { gap: 40px; }
   /* Phones: one screen at a time, swiped sideways, starting on Home. */
   .home-portal__phones { display: flex; justify-content: flex-start; gap: 16px; margin: 0 -22px; padding: 0 22px 28px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
