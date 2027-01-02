@@ -111,14 +111,24 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home-hero__lede { max-width: 640px; margin: 26px auto 0 !important; color: var(--muted); font-size: clamp(19px, 2vw, 25px); line-height: 1.32; letter-spacing: 0.004em; }
 .home-hero__cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 36px; }
 
-/* The product on a laptop */
-.home-device { position: relative; width: min(1040px, 100%); margin: 72px auto 0; }
-.home-device__lid { position: relative; padding: 1.6% 1.6% 2.4%; border-radius: 22px 22px 6px 6px; background: linear-gradient(#2A2A2C, #121214); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 50px 100px -40px rgba(0, 0, 0, 0.45); }
-.home-device__screen { overflow: hidden; border-radius: 10px; aspect-ratio: 16 / 10; background: #0E1412; }
-.home-device__screen img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.home-device__base { position: relative; width: 116%; height: 18px; margin-left: -8%; border-radius: 0 0 22px 22px; background: linear-gradient(#D7D7DB, #A9A9AE 60%, #8D8D92); box-shadow: 0 20px 40px -20px rgba(0, 0, 0, 0.4); }
-.home-device__base::before { content: ""; position: absolute; top: 0; left: 50%; width: 15%; height: 7px; translate: -50% 0; border-radius: 0 0 10px 10px; background: rgba(0, 0, 0, 0.18); }
-[data-theme="dark"] .home-device__base { background: linear-gradient(#55555A, #2E2E31 60%, #1E1E20); }
+/* The product on a desktop, a tablet and a phone, standing on one line.
+   Sizes are in cqw (1% of the group's width), so the group scales as one. */
+.home-devices { position: relative; width: min(1120px, 100%); margin: 72px auto 0; container-type: inline-size; }
+.home-device__body { overflow: hidden; background: #121214; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 30px 70px -30px rgba(0, 0, 0, 0.5); }
+.home-device__body img { display: block; width: 100%; height: auto; }
+.home-device--desktop { width: 76%; margin: 0 auto; }
+.home-device--desktop .home-device__body { padding: 1cqw; border-radius: 1.8cqw; }
+.home-device--desktop img { border-radius: 0.9cqw; }
+.home-device__stand { width: 17cqw; height: 7cqw; margin: 0 auto; background: linear-gradient(#8D8D92, #C9C9CE 45%, #D7D7DB); clip-path: polygon(22% 0, 78% 0, 81% 88%, 100% 91%, 100% 100%, 0 100%, 0 91%, 19% 88%); }
+[data-theme="dark"] .home-device__stand { background: linear-gradient(#1E1E20, #3A3A3D 45%, #55555A); }
+.home-device--tablet, .home-device--phone { position: absolute; bottom: 0; }
+.home-device--tablet { left: 0; width: 27%; }
+.home-device--tablet .home-device__body { padding: 1cqw; border-radius: 2.2cqw; }
+.home-device--tablet img { border-radius: 1.3cqw; }
+.home-device--phone { right: 3%; width: 15.5%; }
+.home-device--phone .home-device__body { padding: 0.6cqw; border-radius: 2.6cqw; }
+.home-device--phone img { border-radius: 2.1cqw; }
+[data-theme="dark"] .home-device__body { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 30px 70px -30px #000; }
 
 /* ---- Tiles ------------------------------------------------------------ */
 .home-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 120px 12px 12px; }
@@ -321,16 +331,6 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
 .home--motion .tile-phone__ring .is-value { stroke-dasharray: 0 100; }
 .home-line { display: block; }
 .home-hero__title, .home-device { will-change: transform; }
-.home-hero { perspective: 1400px; }
-.home-device { transform-origin: 50% 100%; }
-/* The 3D laptop (js/components/laptop3d.js): a canvas over the flat laptop,
-   held in view while its lid opens; the flat one stays underneath, hidden. */
-.home-device__3d { position: absolute; z-index: 1; left: -12%; top: -8%; width: 124%; height: 118%; opacity: 0; transition: opacity 0.6s ease; pointer-events: none; }
-.home-device__3d.is-ready { opacity: 1; }
-.home--3d .home-device-stage::after { content: ""; display: block; height: 90vh; }
-.home--3d .home-device { position: sticky; top: max(64px, calc(50vh - min(1040px, 92vw) * 0.34)); }
-.home--3d .home-device__lid, .home--3d .home-device__base { visibility: hidden; }
-@media (max-width: 560px) { .home--3d .home-device-stage::after { height: 55vh; } }
 
 /* ---- Smaller screens -------------------------------------------------- */
 @media (max-width: 1000px) {
@@ -341,6 +341,10 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
   .home-plan__list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
+  .home-devices { margin-top: 56px; }
+  .home-device--desktop { width: 88%; }
+  .home-device--tablet { width: 33%; }
+  .home-device--phone { right: 0; width: 20%; }
   .home-tiles { grid-template-columns: minmax(0, 1fr); padding-top: 80px; }
   .tile { min-height: 560px; padding: 44px 20px 0; border-radius: 22px; }
   .tile--wide { min-height: 0; }
@@ -361,9 +365,6 @@ html[data-home] .splash > *, html[data-home] .splash::before, html[data-home] .s
   .home-portal__phone:nth-child(2) { order: -1; }
   .home-portal__points { grid-template-columns: minmax(0, 1fr); margin-top: 32px; }
   .home-final { padding: 110px 0; }
-  .home-device__lid { border-radius: 14px 14px 4px 4px; }
-  .home-device__screen { border-radius: 6px; }
-  .home-device__base { height: 10px; border-radius: 0 0 12px 12px; }
   .home-foot__top nav { margin-left: 0; }
 }
 @media (max-width: 560px) {

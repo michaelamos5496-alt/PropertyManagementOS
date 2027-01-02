@@ -6,7 +6,7 @@
  * "Request a demo" resolve with 'signin' or 'request'; app.js then shows the
  * splash and opens the app, sign-in or the request form.
  *
- * The laptop picture (assets/images/home/) and the drawn pictures in the
+ * The device pictures (assets/images/home/) and the drawn pictures in the
  * tiles use the fictional demonstration company (Sankofa Homes) and made-up
  * names, never a real client.
  *
@@ -87,8 +87,13 @@ const FAQ = [
   ['Will FIE carry my company’s name?', 'Yes. Add your logo, company name and registration number in Settings. They appear in your workspace, on your team’s sign-in page and on every receipt and statement.'],
 ];
 
-// The laptop shows the dashboard in the website's current theme.
-const SHOT = { light: 'assets/images/home/overview.jpg', dark: 'assets/images/home/overview-dark.jpg', alt: 'The FIE overview: rent collected, occupancy, overdue rent and what needs attention today (demonstration company)' };
+// The hero: FIE on a desktop, a tablet and a phone, in the website's current
+// theme. [device, picture, width, height, description]
+const DEVICES = [
+  ['desktop', 'overview', 1440, 900, 'The FIE overview on a desktop: rent collected, occupancy, overdue rent and what needs attention today (demonstration company)'],
+  ['tablet', 'tablet-properties', 820, 1180, 'FIE on a tablet: every property with its occupancy and rent (demonstration company)'],
+  ['phone', 'phone-finance', 585, 1266, 'FIE on a phone: rent charged and cash received this month (demonstration company)'],
+];
 
 /* ---- Drawn product pictures for the tiles (fictional demo data) ------- */
 
@@ -194,7 +199,7 @@ const contactRows = () => [
   CONTACT.location && html`<li>${icon('pin', 16)}<span>${CONTACT.location}</span></li>`,
 ].filter(Boolean);
 
-const shotSrc = () => (currentTheme() === 'dark' ? SHOT.dark : SHOT.light);
+const shotSrc = (name) => `assets/images/home/${name}${currentTheme() === 'dark' ? '-dark' : ''}.jpg`;
 
 const NAV = [['benefits', 'Overview'], ['features', 'Features'], ['how', 'How it works'], ['setup', 'Setup'], ['pricing', PLANS.some((p) => p.prices.length) ? 'Pricing' : 'What’s included'], ['faq', 'FAQ']];
 
@@ -246,15 +251,12 @@ export function showHome({ signedIn = false, who = '' } = {}) {
               ? html`<p class="home-hero__demo">${console_ ? 'This device is signed in to the FIE developer account.' : 'You’re signed in on this device.'} Not you, or need a company account? <button type="button" data-choose="signout">Sign out</button>.</p>`
               : html`<p class="home-hero__demo">Or <button type="button" data-choose="signin">log in</button>. “Try the demo” needs no account and uses a made-up company.</p>`}
           </div>
-          <div class="home-device-stage">
-          <figure class="home-device">
-            <div class="home-device__lid">
-              <div class="home-device__screen">
-                <img src="${shotSrc()}" alt="${SHOT.alt}" decoding="async" fetchpriority="high" data-shot>
-              </div>
-            </div>
-            <div class="home-device__base" aria-hidden="true"></div>
-          </figure>
+          <div class="home-devices">
+            ${DEVICES.map(([device, name, w, h, alt]) => html`
+              <div class="home-device home-device--${device}">
+                <div class="home-device__body"><img src="${shotSrc(name)}" alt="${alt}" width="${w}" height="${h}" decoding="async" ${device === 'desktop' ? html`fetchpriority="high"` : ''} data-shot="${name}"></div>
+                ${device === 'desktop' ? html`<div class="home-device__stand" aria-hidden="true"></div>` : ''}
+              </div>`)}
           </div>
         </section>
 
@@ -407,11 +409,10 @@ export function showHome({ signedIn = false, who = '' } = {}) {
     requestAnimationFrame(() => page.classList.add('is-in'));
 
     // Whatever changes the theme (the toggle, or the device when following
-    // the system), the laptop shows the dashboard in the same theme.
-    const shot = page.querySelector('[data-shot]');
+    // the system), the devices show FIE in the same theme.
     const themeWatch = new MutationObserver(() => {
       if (!page.isConnected) { themeWatch.disconnect(); return; }
-      if (shot && !shot.src.endsWith(shotSrc())) shot.src = shotSrc();
+      page.querySelectorAll('[data-shot]').forEach((img) => { img.src = shotSrc(img.dataset.shot); });
       page.querySelectorAll('[data-portal-shot]').forEach((img) => { img.src = portalSrc(img.dataset.portalShot); });
       const toggle = page.querySelector('[data-theme-toggle]');
       if (toggle) mount(toggle, themeIcon());
@@ -422,11 +423,9 @@ export function showHome({ signedIn = false, who = '' } = {}) {
     const motionOn = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (motionOn) {
       page.classList.add('home--motion');
-      // The 3D laptop (three.js) loads alongside; the flat one is the fallback.
-      const laptop3d = import('./laptop3d.js').then((m) => m.mountLaptop3d(page)).catch(() => false);
       waitForMotion().then((Motion) => {
         if (!page.isConnected) return;
-        if (Motion) animatePage(page, Motion, laptop3d);
+        if (Motion) animatePage(page, Motion);
         else page.classList.remove('home--motion');
       });
     }
@@ -471,7 +470,7 @@ function waitForMotion(limit = 2500) {
 const SPRING = { type: 'spring', stiffness: 120, damping: 22, mass: 1 };
 const EASE = [0.22, 1, 0.36, 1];
 
-function animatePage(page, { animate, scroll, stagger }, laptop3d = Promise.resolve(false)) {
+function animatePage(page, { animate, scroll, stagger }) {
   const $$ = (sel, el = page) => [...el.querySelectorAll(sel)];
   // Play each part once, when it comes into view or has been scrolled past
   // (a jump with the End key or a far link still shows everything).
@@ -497,19 +496,13 @@ function animatePage(page, { animate, scroll, stagger }, laptop3d = Promise.reso
   rise($$('.home-line'), { delay: 0.08, y: 56, gap: 0.12 });
   rise($$('.home-hero__lede, .home-hero__cta, .home-hero__demo'), { delay: 0.45, y: 24, gap: 0.1, blur: false });
 
-  // The 3D laptop opens as you scroll (js/components/laptop3d.js). Without
-  // it, the flat laptop rises, tilts upright and grows as you scroll to it.
-  const device = page.querySelector('.home-device');
-  if (device) {
-    laptop3d.then((on) => {
-      if (!page.isConnected) return;
-      animate(device, { opacity: [0, 1] }, { duration: 1, delay: on ? 0.2 : 0.5, ease: EASE });
-      if (!on) {
-        scroll(animate(device, { y: [120, 0], scale: [0.86, 1], rotateX: [22, 0] }, { ease: 'linear' }),
-          { container: page, target: device, offset: ['start end', 'center center'] });
-      }
+  // The devices: the desktop rises, then the tablet and phone come in from the sides.
+  const devices = page.querySelector('.home-devices');
+  if (devices) once(devices, () => {
+    [['desktop', { y: [90, 0], scale: [0.94, 1] }, 0.5], ['tablet', { x: [-70, 0], y: [50, 0] }, 0.8], ['phone', { x: [70, 0], y: [50, 0] }, 0.95]].forEach(([device, from, delay]) => {
+      animate(devices.querySelector(`.home-device--${device}`), { opacity: [0, 1], ...from }, { ...SPRING, delay });
     });
-  }
+  }, 0);
 
   // Tiles: the tile, then its picture.
   $$('.tile').forEach((tile) => once(tile, () => {

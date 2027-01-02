@@ -430,7 +430,7 @@ await step('the FIE website at the main address', async () => {
   check('setup offers do it yourself and guided (free) and done for you (paid)', await (async () => { const t = await text('#home-setup'); return await ev(`document.querySelectorAll('.home-setup__card').length === 3`) && /Do it yourself/.test(t) && /Guided setup/.test(t) && /Done for you/.test(t) && /Paid service/.test(t); })());
   check('how it works has four numbered steps', await ev(`document.querySelectorAll('.home-step').length === 4`));
   const imgs = await ev(`Promise.all([...document.querySelectorAll('.home img')].map((i) => fetch(i.src).then((r) => r.ok && /image/.test(r.headers.get('content-type')), () => false)))`);
-  check('its picture loads, of the fictional demo company only', imgs.length === 1 && imgs.every(Boolean) && !/G29/.test(await text('.home')), JSON.stringify(imgs));
+  check('its pictures load (desktop, tablet, phone and the tenant portal), of the fictional demo company only', imgs.length === 6 && await ev(`document.querySelectorAll('.home-devices [data-shot]').length === 3`) && imgs.every(Boolean) && !/G29/.test(await text('.home')), JSON.stringify(imgs));
   check('the plan shows the yearly and 3-year prices, and no monthly plans', await (async () => { const t = await text('#home-pricing'); return /for 1 year/.test(t) && /for 3 years/.test(t) && /Save GH₵ 3,000/.test(t) && await ev(`document.querySelectorAll('.home-plan__option').length === 2`) && !/a month/i.test(t) && await ev(`document.querySelectorAll('.home-plan').length === 1`); })());
   check('the FAQ says plainly that FIE does not collect rent online', /does not take payments/.test(await ev(`document.querySelector('#home-faq').textContent`)));
   await click('.home-faq__item summary');
