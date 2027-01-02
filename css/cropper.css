@@ -1,8 +1,8 @@
 /* Cropping a photo to the round frame (js/utils/cropper.js): dashboard and tenant portal. */
-.cropper { position: relative; width: min(300px, 100%); aspect-ratio: 1; margin: 4px auto 16px; border-radius: 24px; background: #121315; overflow: hidden; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.cropper { position: relative; width: min(300px, 100%); aspect-ratio: 1; margin: 4px auto 16px; border-radius: 24px; background: #1E2321; overflow: hidden; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .cropper:active { cursor: grabbing; }
 .cropper img { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; pointer-events: none; }
-.cropper::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgba(10, 11, 13, .6), inset 0 0 0 2px #fff; pointer-events: none; }
+.cropper::after { content: ""; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 999px rgba(12, 15, 14, .6), inset 0 0 0 2px #fff; pointer-events: none; }
 .cropper:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
 .cropper-zoom { display: flex; align-items: center; gap: 14px; width: min(300px, 100%); margin: 0 auto; font-weight: 600; }
 .cropper-zoom input { flex: 1; min-width: 0; height: 32px; accent-color: currentColor; }

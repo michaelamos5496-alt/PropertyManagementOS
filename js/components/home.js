@@ -190,7 +190,7 @@ const TILES = [
 /** Pictures of the real portal with a made-up company, one set per theme: [file, alt] */
 const PORTAL_SHOTS = [
   ['repairs', 'Repairs screen: repairs the tenant reported and how far each one is'],
-  ['home', 'Home screen: the balance, the next payment and the latest payments'],
+  ['home', 'Home screen: a photo of the property, what the tenant owes, the rooms and the address'],
   ['pay', 'Make a payment screen: the company’s Mobile Money number, the name to check and the reference to use'],
 ];
 const PORTAL_POINTS = [

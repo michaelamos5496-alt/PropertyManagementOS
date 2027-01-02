@@ -76,11 +76,11 @@ async function api(action, body = {}) {
 
 /* ---- Signing in ------------------------------------------------------- */
 
-const FIRST_PHOTO = '/assets/images/properties/community-25-homes.jpg';
+const FIRST_PHOTO = '/assets/images/interiors/living-luxury.jpg';
 const cta = (label) => html`<span>${label}</span><i aria-hidden="true">${icon('chevronRight', 20)}</i>`;
 const welcome = (top, title, text, body = '') => html`
-  <div class="view signin"><img class="signin__photo" src="${FIRST_PHOTO}" alt="">${top}
-    <h1>${title}</h1><div class="signin__end"><p>${text}</p>${body}</div></div>`;
+  <div class="view signin"><img class="signin__photo" src="${FIRST_PHOTO}" alt="">
+    <div class="signin__panel">${top}<h1>${title}</h1><p>${text}</p>${body}</div></div>`;
 const brand = (name, logo) => html`<div class="co"><img src="${logo || FIE_ICON}" alt=""><span>${name}</span></div>`;
 
 function message(title, text, retry = false) {
@@ -502,6 +502,7 @@ const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 const roomList = (id) => { const h = homeOf(id); return [h.bedrooms > 0 && ['bed', h.bedrooms, h.bedrooms === 1 ? 'Bed' : 'Beds'], h.bathrooms > 0 && ['bath', h.bathrooms, h.bathrooms === 1 ? 'Bath' : 'Baths'], h.sizeSqm > 0 && ['ruler', h.sizeSqm, 'sqm']].filter(Boolean); };
 const rooms = (id) => roomList(id).map(([i, n, label]) => html`<span class="pill">${icon(i, 16)} ${n} ${label}</span>`);
 const house = (l, pill, link) => html`<div class="house"><div class="house__photo" data-photo-of="${l.id}">${housePhoto(l.id)}</div><span class="house__pill">${pill}</span>${link ? html`<a class="refresh house__go" href="${link}" aria-label="See your lease">${icon('arrowUpRight', 20)}</a>` : ''}</div>`;
+const address = (l) => html`<h2 class="address">${icon('pin', 18)}<span>${place(l) || 'Your home'}${where(l) ? html`<small>${where(l)}</small>` : ''}</span></h2>`;
 const where = (l) => [l.area, l.city].filter(Boolean).join(', ');
 const daysLeft = (l) => Math.max(0, daysBetweenDays(ymd(), l.terminatedOn || l.endDate));
 const shortDay = (day) => toDay(day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
@@ -581,9 +582,8 @@ const VIEWS = {
       <section class="card listing">
         ${l ? house(l, html`<span class="${sum.overdueMinor ? 'late' : ''}">${state}</span>`, '#lease') : ''}
         <div class="listing__body">
-          <div class="row"><div><h2>${l ? place(l) || 'Your home' : data.company.name}</h2>${l && where(l) ? html`<p class="sub">${where(l)}</p>` : ''}</div>
-            <p class="price"><small>${sum.owedMinor ? 'You owe' : 'To pay now'}</small>${money(sum.owedMinor)}</p></div>
-          ${l ? html`<div class="pills" data-rooms-of="${l.id}">${rooms(l.id)}</div>` : ''}
+          <p class="price"><small>${sum.owedMinor ? 'You owe' : 'To pay now'}</small>${money(sum.owedMinor)}</p>
+          ${l ? html`<div class="pills" data-rooms-of="${l.id}">${rooms(l.id)}</div>${address(l)}` : ''}
           <p class="sub">${sum.overdueMinor ? (sum.overdueMinor === sum.owedMinor ? 'All of this is overdue.' : `${money(sum.overdueMinor)} of this is overdue.`) : sum.owedMinor ? 'Due today.' : sum.next ? `Nothing to pay until ${date(sum.next.dueDate)}.` : 'Nothing to pay.'}</p>
           ${waiting().length ? html`<p class="sub">${money(waitingMinor())} you sent is being checked by the office.</p>` : ''}
           ${canPay() ? html`<a class="btn go" href="#pay">${cta('Make a payment')}</a>` : sum.owedMinor ? html`<a class="btn go" href="#contact">${cta('Contact the office to pay')}</a>` : ''}
@@ -656,7 +656,7 @@ const VIEWS = {
     const today = ymd();
     const list = data.leases;
     return html`
-      <div class="view">${head('Your lease')}
+      <div class="view ${list.length ? 'bleed' : ''}">${list.length ? html`<header class="row"><a class="refresh back__home" href="#home" aria-label="Back to home">${icon('chevronLeft', 20)}</a><h1>Your lease</h1>${tools()}</header>` : head('Your lease')}
         <div class="cols"><div class="col">
         ${list.length ? list.map((l) => {
           const last = l.terminatedOn || l.endDate;
@@ -665,8 +665,8 @@ const VIEWS = {
           const done = Math.min(100, Math.max(0, (daysBetweenDays(l.startDate, today) / Math.max(1, daysBetweenDays(l.startDate, last))) * 100));
           return html`
             <section class="card listing">${house(l, state)}
-              <div class="listing__body"><div class="row"><div><h2>${place(l) || 'Your home'}</h2>${where(l) ? html`<p class="sub">${where(l)}</p>` : ''}</div>${l.rent ? html`<p class="price"><small>per ${RENT_FREQUENCIES[l.rentFrequency]?.per || 'month'}</small>${symbol()}${Number(l.rent).toLocaleString('en-GB', { minimumFractionDigits: 2 })}</p>` : ''}</div>
-              <div class="pills" data-rooms-of="${l.id}">${rooms(l.id)}</div>
+              <div class="listing__body">${l.rent ? html`<p class="price"><small>Rent per ${RENT_FREQUENCIES[l.rentFrequency]?.per || 'month'}</small>${symbol()}${Number(l.rent).toLocaleString('en-GB', { minimumFractionDigits: 2 })}</p>` : ''}
+              <div class="pills" data-rooms-of="${l.id}">${rooms(l.id)}</div>${address(l)}
               ${state === 'Active' ? html`<div><progress max="100" value="${Math.round(done)}" aria-label="Lease time used"></progress><p class="sub">${left === 0 ? 'Ends today' : `${plural(left, 'day')} left`}</p></div>` : ''}
               ${dl([['Starts', date(l.startDate)], ['Ends', date(last)], ['Lease number', l.reference]])}</div>
             </section>`;
@@ -749,9 +749,9 @@ function show(focus = true) {
 }
 
 function drawTabs() {
-  const id = view() === 'pay' ? 'payments' : view();
+  const id = view() === 'pay' && !canPay() ? 'payments' : view();
   const count = counts();
-  mount(tabs, html`${brand(data.company.name, data.company.logo)}${[['home', 'home', 'Home'], ['payments', 'receipt', 'Payments'], ...(canReport() ? [['repairs', 'wrench', 'Repairs']] : []), ['lease', 'lease', 'Lease'], ['contact', 'message', canMessage() ? 'Messages' : 'Contact']].map(([t, i, label]) => html`<a href="#${t}" ${t === id ? html`aria-current="page"` : ''}><i>${icon(i, 22)}</i>${label}${count[t] ? html`<b class="count" aria-label="${count[t]} new">${count[t] > 9 ? '9+' : count[t]}</b>` : ''}</a>`)}`);
+  mount(tabs, html`${brand(data.company.name, data.company.logo)}${[['home', 'home', 'Home'], ['payments', 'receipt', 'Payments'], ...(canPay() ? [['pay', 'plus', 'Pay']] : []), ...(canReport() ? [['repairs', 'wrench', 'Repairs']] : []), ['lease', 'lease', 'Lease'], ['contact', 'message', canMessage() ? 'Messages' : 'Contact']].map(([t, i, label]) => html`<a class="${t === 'pay' ? 'plus' : t === 'lease' && canPay() && canReport() ? 'wide' : ''}" href="#${t}" ${t === id ? html`aria-current="page"` : ''}><i>${icon(i, 22)}</i>${label}${count[t] ? html`<b class="count" aria-label="${count[t]} new">${count[t] > 9 ? '9+' : count[t]}</b>` : ''}</a>`)}`);
 }
 
 document.addEventListener('click', async (event) => {

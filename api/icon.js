@@ -13,7 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The same as assets/icons/{fie,portal}.webmanifest, which are used before a company is known. */
 export const MANIFESTS = {
   app: { id: '/', name: 'FIE Property Management', short_name: 'FIE', description: 'Properties, tenants, leases, rent and receipts.', start_url: '/#/', scope: '/', display: 'standalone', background_color: '#F3F2EE', theme_color: '#F3F2EE' },
-  portal: { id: '/portal', name: 'Tenant portal', short_name: 'Tenant portal', start_url: '/portal', scope: '/portal', display: 'browser', background_color: '#ECEDEF', theme_color: '#ECEDEF' },
+  portal: { id: '/portal', name: 'Tenant portal', short_name: 'Tenant portal', start_url: '/portal', scope: '/portal', display: 'browser', background_color: '#F3F2EE', theme_color: '#F3F2EE' },
 };
 const png = (src, size, purpose) => ({ src, sizes: `${size}x${size}`, type: 'image/png', purpose });
 export const FIE_ICONS = [png('/assets/icons/fie-192.png', 192, 'any'), png('/assets/icons/fie-512.png', 512, 'any'), png('/assets/icons/fie-maskable-512.png', 512, 'maskable')];

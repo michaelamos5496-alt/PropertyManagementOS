@@ -5,8 +5,8 @@
   "start_url": "/portal",
   "scope": "/portal",
   "display": "browser",
-  "background_color": "#ECEDEF",
-  "theme_color": "#ECEDEF",
+  "background_color": "#F3F2EE",
+  "theme_color": "#F3F2EE",
   "icons": [
     {
       "src": "/assets/icons/fie-192.png",
