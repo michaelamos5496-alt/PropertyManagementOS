@@ -80,6 +80,12 @@ t('a photo needs a signed-in tenant', (await post(picture)).status === 401 && !c
 t('only small JPEGs of a known kind are taken', (await post({ ...picture, data: 'PHN2Zz4=' }, { cookie })).status === 400 && (await post({ ...picture, kind: 'x' }, { cookie })).status === 400 && (await post({ ...picture, data: `/9j/${'A'.repeat(800_000)}` }, { cookie })).status === 400 && !calls.some((c) => c.body.p_data));
 t('a photo is added under the cookie’s own ref', (await post(picture, { cookie })).body.id === 'f1' && calls.at(-1).body.p_ref === REF);
 
+// Their home's photo and rooms (0024).
+reset({ svc_portal_homes: () => reply(404, { message: 'Could not find the function' }) });
+t('before 0024 is run: no home photo, and no error', await post({ action: 'homes' }, { cookie }).then((r) => r.status === 200 && !Object.keys(r.body.images).length));
+reset({ svc_portal_homes: { homes: { l1: { propertyId: 'p1' } }, images: { p1: 'assets/images/a.jpg' } } });
+t('a home photo needs a signed-in tenant, and is asked for under the cookie’s own ref', (await post({ action: 'homes' })).status === 401 && !calls.length && (await post({ action: 'homes', ref: CO }, { cookie })).body.images.p1 && calls.at(-1).body.p_ref === REF);
+
 // The same figures as the office, for every tenant in the sample data.
 const today = ymd();
 const wrong = db.tenants.filter((x) => {

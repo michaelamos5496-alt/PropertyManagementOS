@@ -74,11 +74,16 @@ async function api(action, body = {}) {
 
 /* ---- Signing in ------------------------------------------------------- */
 
+const FIRST_PHOTO = '/assets/images/properties/community-25-homes.jpg';
+const cta = (label) => html`<span>${label}</span><i aria-hidden="true">${icon('chevronRight', 20)}</i>`;
+const welcome = (top, title, text, body = '') => html`
+  <div class="view signin"><img class="signin__photo" src="${FIRST_PHOTO}" alt="">${top}
+    <h1>${title}</h1><div class="signin__end"><p>${text}</p>${body}</div></div>`;
 const brand = (name, logo) => html`<div class="co"><img src="${logo || FIE_ICON}" alt=""><span>${name}</span></div>`;
 
 function message(title, text, retry = false) {
   tabs.hidden = true;
-  mount(main, html`<div class="view signin"><section class="hero"><h1>${title}</h1><p>${text}</p></section>${retry ? html`<div class="pad"><button class="btn" type="button" data-retry>Try again</button></div>` : ''}</div>`);
+  mount(main, welcome(brand('Tenant portal'), title, text, retry ? html`<button class="btn go" type="button" data-retry>${cta('Try again')}</button>` : ''));
 }
 
 async function signIn() {
@@ -91,17 +96,14 @@ async function signIn() {
   const setup = who.needsSetup;
   tabs.hidden = true;
   const pin = (name, label, auto) => html`<label for="${name}">${label}</label><input id="${name}" name="${name}" type="password" inputmode="numeric" maxlength="6" autocomplete="${auto}" aria-describedby="err" required>`;
-  mount(main, html`
-    <div class="view signin">
-      <section class="hero">${brand(who.company)}<h1>Hello ${who.name}</h1><p>${setup ? 'Choose a PIN to open your account.' : 'Enter your PIN to open your account.'}</p></section>
+  mount(main, welcome(brand(who.company), 'Welcome home', setup ? `Hello ${who.name}. Choose a PIN to open your account.` : `Hello ${who.name}. Enter your PIN to open your account.`, html`
       <form class="pad" novalidate data-setup="${setup}">
         ${pin('pin', setup ? 'Choose a 6-digit PIN' : 'Your 6-digit PIN', setup ? 'new-password' : 'current-password')}
         ${setup ? pin('again', 'Type it again', 'new-password') : ''}
         <p class="err" id="err" role="alert"></p>
-        <button class="btn">${setup ? 'Save PIN and open' : 'Open my account'}</button>
+        <button class="btn go">${cta(setup ? 'Save PIN and open' : 'Open my account')}</button>
         <p class="sub">${setup ? 'Don’t share your PIN. The office will never ask you for it.' : 'Forgot your PIN? Ask the office to send you a new link.'}</p>
-      </form>
-    </div>`);
+      </form>`));
 }
 
 main.addEventListener('submit', async (event) => {
@@ -284,7 +286,7 @@ function payMethod(form) {
   form.querySelector('[for=senderName]').textContent = method === 'cash' ? 'Who paid?' : 'Name on the account you paid from';
   payWarned(form, '');
 }
-const payWarned = (form, keys) => { form.dataset.warned = keys; form.querySelector('.btn').textContent = keys ? 'Send without it' : 'Tell the office I have paid'; };
+const payWarned = (form, keys) => { form.dataset.warned = keys; form.querySelector('.btn span').textContent = keys ? 'Send without it' : 'Tell the office I have paid'; };
 let paid = null;
 async function sendPayment(form) {
   const err = form.querySelector('#err');
@@ -446,7 +448,44 @@ const officeDetails = () => {
 
 /* Added to a home screen, the portal has no browser refresh button. */
 const refreshButton = () => html`<button class="refresh" type="button" data-refresh aria-label="Refresh" title="Refresh">${icon('refresh', 20)}</button>`;
-const head = (title) => html`<header class="row"><h1>${title}</h1>${refreshButton()}</header>`;
+const initials = () => data.tenant.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+const tools = () => html`<div class="tools">${refreshButton()}<a class="avatar" href="#contact" aria-label="Your photo and the office" data-avatar>${initials()}</a></div>`;
+const head = (title) => html`<header class="row"><h1>${title}</h1>${tools()}</header>`;
+const backHead = (title, to) => html`<header class="row back"><a class="refresh" href="${to}" aria-label="Back">${icon('chevronLeft', 20)}</a><h1>${title}</h1>${refreshButton()}</header>`;
+
+/* Their home: the property's photo and the rooms. Asked for once per visit. */
+let homes = null;
+async function loadHomes() {
+  const mine = ref;
+  let got;
+  try { got = await api('homes'); } catch { return; /* the plain panel stays */ }
+  if (!data || ref !== mine) return;
+  homes = got;
+  for (const box of main.querySelectorAll('[data-photo-of]')) mount(box, housePhoto(box.dataset.photoOf));
+  for (const box of main.querySelectorAll('[data-rooms-of]')) mount(box, html`${rooms(box.dataset.roomsOf)}`);
+}
+const homeOf = (id) => homes?.homes?.[id] || {};
+function housePhoto(id) {
+  const src = homes?.images?.[homeOf(id).propertyId];
+  return src ? html`<img src="${src.startsWith('assets/') ? `/${src}` : src}" alt="">` : html`<span class="nophoto">${icon('building', 56)}</span>`;
+}
+const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
+const roomList = (id) => { const h = homeOf(id); return [h.bedrooms > 0 && ['bed', h.bedrooms, h.bedrooms === 1 ? 'Bed' : 'Beds'], h.bathrooms > 0 && ['bath', h.bathrooms, h.bathrooms === 1 ? 'Bath' : 'Baths'], h.sizeSqm > 0 && ['ruler', h.sizeSqm, 'sqm']].filter(Boolean); };
+const rooms = (id) => roomList(id).map(([i, n, label]) => html`<span class="pill">${icon(i, 16)} ${n} ${label}</span>`);
+const house = (l, pill, link) => html`<div class="house"><div class="house__photo" data-photo-of="${l.id}">${housePhoto(l.id)}</div><span class="house__pill">${pill}</span>${link ? html`<a class="refresh house__go" href="${link}" aria-label="See your lease">${icon('arrowUpRight', 20)}</a>` : ''}</div>`;
+const where = (l) => [l.area, l.city].filter(Boolean).join(', ');
+const daysLeft = (l) => Math.max(0, daysBetweenDays(ymd(), l.terminatedOn || l.endDate));
+const shortDay = (day) => toDay(day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const tiles = (list) => html`<div class="tiles">${list.filter(Boolean).map(([i, value, label, href]) => (href ? html`<a class="tile" href="${href}">${icon(i, 20)}<strong>${value}</strong><small>${label}</small></a>` : html`<div class="tile">${icon(i, 20)}<strong>${value}</strong><small>${label}</small></div>`))}</div>`;
+const officeCard = () => html`<section><h2>Your landlord’s office</h2><div class="card office"><img src="${data.company.logo || FIE_ICON}" alt=""><span class="grow"><strong>${data.company.name}</strong>${data.company.phone ? html`<small><a href="tel:${data.company.phone}">${data.company.phone}</a></small>` : ''}</span><a class="btn small" href="#contact">${canMessage() ? 'Message' : 'Contact'}</a></div></section>`;
+function drawAvatar() {
+  const box = $('[data-avatar]');
+  const [photo] = photosOf('profile');
+  if (!box || !photo) return;
+  if (loaded.has(photo.id)) mount(box, html`<img src="${loaded.get(photo.id)}" alt="">`);
+  else photoSrc(photo.id).then(drawAvatar).catch(() => {});
+}
+let payFilter = 'all';
 /** Reload, unless something is being typed (then only the lists are updated) or there is no connection. */
 async function refreshNow(button) {
   button.disabled = true;
@@ -459,7 +498,7 @@ async function refreshNow(button) {
   note.className = 'refreshed sub';
   note.setAttribute('role', 'status');
   note.textContent = navigator.onLine ? 'Up to date.' : 'You seem to be offline. Check your internet connection and try again.';
-  button.closest('.row').after(note);
+  button.closest('header').after(note);
 }
 
 function thanksForPaying() {
@@ -475,7 +514,7 @@ const VIEWS = {
     const methods = [...PAY_WITH].sort((a, b) => Boolean(set[b]) - Boolean(set[a]));
     const left = Math.max(0, sum.owedMinor - waitingMinor());
     return html`
-      <div class="view">${head('Make a payment')}
+      <div class="view">${backHead('Make a payment', '#payments')}
         <p class="sub">The portal doesn’t take money. Pay with one of these, then tell the office here.</p>
         ${waiting().length ? html`<p class="card sub" role="note">You already sent ${money(waitingMinor())} that the office is checking. Only send a new one if you paid again.</p>` : ''}
         <form class="view-form report" novalidate data-pay>
@@ -494,34 +533,57 @@ const VIEWS = {
             <label for="note">Note (optional)</label><textarea id="note" name="note" rows="2" maxlength="500"></textarea>
             ${picker('Add a screenshot or receipt (optional)', PAYMENT_PHOTOS)}
             <p class="err" id="err" role="alert"></p>
-            <button class="btn">Tell the office I have paid</button></section>
+            <button class="btn go">${cta('Tell the office I have paid')}</button></section>
         </form>
       </div>`;
   },
-  home: () => html`
+  home: () => {
+    const l = home();
+    const state = sum.overdueMinor ? 'Overdue' : sum.owedMinor ? 'Due today' : 'Up to date';
+    return html`
     <div class="view">
-      <section class="hero"><div class="row">${brand(data.company.name, data.company.logo)}${refreshButton()}</div>
-        <h1>${sum.owedMinor ? `Hello ${firstName()}, you owe` : `Hello ${firstName()}, you are up to date`}</h1>
-        <p class="big"><small>${symbol()}</small>${amount(sum.owedMinor)}</p>
-        <p>${sum.overdueMinor ? `${money(sum.overdueMinor)} of this is overdue.` : sum.owedMinor ? 'Due today.' : sum.next ? `Nothing to pay until ${date(sum.next.dueDate)}.` : 'Nothing to pay.'}</p>
-        ${waiting().length ? html`<p>${money(waitingMinor())} you sent is being checked by the office.</p>` : ''}
-        ${canPay() ? html`<a class="btn" href="#pay">Make a payment</a>` : sum.owedMinor ? html`<a class="btn" href="#contact">Contact the office to pay</a>` : ''}
+      <header class="row"><div>${brand(data.company.name, data.company.logo)}<h1>Hello ${firstName()}</h1></div>${tools()}</header>
+      <section class="card listing">
+        ${l ? house(l, html`<span class="${sum.overdueMinor ? 'late' : ''}">${state}</span>`, '#lease') : ''}
+        <div class="listing__body">
+          <div class="row"><div><h2>${l ? place(l) || 'Your home' : data.company.name}</h2>${l && where(l) ? html`<p class="sub">${where(l)}</p>` : ''}</div>
+            <p class="price"><small>${sum.owedMinor ? 'You owe' : 'To pay now'}</small>${money(sum.owedMinor)}</p></div>
+          ${l ? html`<div class="pills" data-rooms-of="${l.id}">${rooms(l.id)}</div>` : ''}
+          <p class="sub">${sum.overdueMinor ? (sum.overdueMinor === sum.owedMinor ? 'All of this is overdue.' : `${money(sum.overdueMinor)} of this is overdue.`) : sum.owedMinor ? 'Due today.' : sum.next ? `Nothing to pay until ${date(sum.next.dueDate)}.` : 'Nothing to pay.'}</p>
+          ${waiting().length ? html`<p class="sub">${money(waitingMinor())} you sent is being checked by the office.</p>` : ''}
+          ${canPay() ? html`<a class="btn go" href="#pay">${cta('Make a payment')}</a>` : sum.owedMinor ? html`<a class="btn go" href="#contact">${cta('Contact the office to pay')}</a>` : ''}
+        </div>
       </section>
+      ${tiles([
+        sum.next && ['calendar', shortDay(sum.next.dueDate), 'Next rent', '#payments'],
+        sum.current[0] && ['lease', daysLeft(sum.current[0]), daysLeft(sum.current[0]) === 1 ? 'Day left' : 'Days left', '#lease'],
+        canReport() && ['wrench', openRepairs().length, openRepairs().length === 1 ? 'Repair' : 'Repairs', '#repairs'],
+        ['receipt', data.payments.length, data.payments.length === 1 ? 'Receipt' : 'Receipts', '#payments'],
+      ])}
       ${sum.due.length ? html`<section><h2>To pay now</h2><div class="card list">${sum.due.map(chargeRow)}</div></section>` : ''}
       ${sum.creditMinor ? html`<section class="card row"><div><h2>Credit</h2><p class="sub">Paid in advance, not yet used</p></div><strong class="num">${money(sum.creditMinor)}</strong></section>` : ''}
       ${sum.next ? html`<section class="card row"><div><h2>Next payment</h2><p class="sub">${sum.next.description}, due ${date(sum.next.dueDate)}</p></div><strong class="num">${money(sum.next.leftMinor, sum.next.currency)}</strong></section>` : ''}
       ${canReport() ? html`<section class="card row"><div><h2>Repairs</h2><p class="sub">${openRepairs().length ? `${openRepairs()[0].title}: ${(REPAIR[openRepairs()[0].status] || REPAIR.open)[0].toLowerCase()}${openRepairs().length > 1 ? `, and ${openRepairs().length - 1} more` : ''}` : 'Something broken? Tell the office.'}</p></div><a class="link" href="#repairs">${openRepairs().length ? 'See progress' : 'Report a repair'}</a></section>` : ''}
       <section><div class="row"><h2>Latest payments</h2>${data.payments.length > 3 ? html`<a class="link" href="#payments">See all</a>` : ''}</div>
         <div class="card list">${data.payments.length ? data.payments.slice(0, 3).map(payment) : html`<p class="sub">No payments recorded yet.</p>`}</div></section>
-    </div>`,
-  payments: () => html`
+      ${officeCard()}
+    </div>`;
+  },
+  payments: () => {
+    const chips = [['all', 'All'], ['owed', 'To pay'], ['receipts', 'Receipts'], ...(data.notices?.length ? [['sent', 'Sent']] : [])];
+    if (!chips.some(([id]) => id === payFilter)) payFilter = 'all';
+    const on = (id) => payFilter === 'all' || payFilter === id;
+    const charges = payFilter === 'owed' ? sum.charges.filter((c) => c.leftMinor) : [...sum.charges].reverse();
+    return html`
     <div class="view">${head('Payments')}
       ${thanksForPaying()}
-      <section class="card"><p class="sub">Total paid</p><p class="big">${money(sum.paidMinor)}</p><p class="sub">${sum.owedMinor ? `${money(sum.owedMinor)} still to pay` : 'Everything due so far is paid'}</p>${canPay() ? html`<a class="btn gap" href="#pay">Make a payment</a>` : ''}</section>
-      ${noticeList()}
-      <section><h2>Receipts</h2><div class="card list">${data.payments.length ? data.payments.map(payment) : html`<p class="sub">Your receipts show here once the office records a payment.</p>`}</div></section>
-      <section><h2>Rent and charges</h2><div class="card list">${sum.charges.length ? [...sum.charges].reverse().map(chargeRow) : html`<p class="sub">No charges yet.</p>`}</div></section>
-    </div>`,
+      <section class="card ink"><p class="sub">Total paid</p><p class="big">${money(sum.paidMinor)}</p><p class="sub">${sum.owedMinor ? `${money(sum.owedMinor)} still to pay` : 'Everything due so far is paid'}</p>${canPay() ? html`<a class="btn go gap" href="#pay">${cta('Make a payment')}</a>` : ''}</section>
+      <div class="chips" role="group" aria-label="Show">${chips.map(([id, label]) => html`<button class="chip" type="button" data-filter="${id}" aria-pressed="${id === payFilter}">${label}</button>`)}</div>
+      ${on('sent') ? noticeList() : ''}
+      ${on('receipts') ? html`<section><h2>Receipts</h2><div class="card list">${data.payments.length ? data.payments.map(payment) : html`<p class="sub">Your receipts show here once the office records a payment.</p>`}</div></section>` : ''}
+      ${on('owed') ? html`<section><h2>Rent and charges</h2><div class="card list">${charges.length ? charges.map(chargeRow) : html`<p class="sub">${payFilter === 'owed' ? 'Nothing left to pay.' : 'No charges yet.'}</p>`}</div></section>` : ''}
+    </div>`;
+  },
   repairs: () => {
     const phone = data.company.phone;
     const thanks = sent;
@@ -544,7 +606,7 @@ const VIEWS = {
               ${picker('Add photos (optional, up to 4)', REPAIR_PHOTOS)}
               <label class="check"><input type="checkbox" name="urgent"> This is urgent</label>
               <p class="err" id="err" role="alert"></p>
-              <button class="btn">Send to the office</button>
+              <button class="btn go">${cta('Send to the office')}</button>
             </form></section>` : html`<p class="card sub">You can report repairs here while your lease is active. Until then, contact the office.</p>`}
       </div>`;
   },
@@ -559,12 +621,15 @@ const VIEWS = {
           const state = l.startDate > today ? 'Starts soon' : left < 0 ? 'Ended' : 'Active';
           const done = Math.min(100, Math.max(0, (daysBetweenDays(l.startDate, today) / Math.max(1, daysBetweenDays(l.startDate, last))) * 100));
           return html`
-            <section class="card"><div class="row"><h2>${place(l) || 'Your home'}</h2><span class="tag">${state}</span></div>
-              ${state === 'Active' ? html`<progress max="100" value="${Math.round(done)}" aria-label="Lease time used"></progress><p class="sub">${left === 0 ? 'Ends today' : `${left} ${left === 1 ? 'day' : 'days'} left`}</p>` : ''}
-              ${dl([['Starts', date(l.startDate)], ['Ends', date(last)], ['Rent', l.rent ? `${symbol()}${Number(l.rent).toLocaleString('en-GB', { minimumFractionDigits: 2 })} per ${RENT_FREQUENCIES[l.rentFrequency]?.per || 'month'}` : ''], ['Area', [l.area, l.city].filter(Boolean).join(', ')], ['Lease number', l.reference]])}
+            <section class="card listing">${house(l, state)}
+              <div class="listing__body"><div class="row"><div><h2>${place(l) || 'Your home'}</h2>${where(l) ? html`<p class="sub">${where(l)}</p>` : ''}</div>${l.rent ? html`<p class="price"><small>per ${RENT_FREQUENCIES[l.rentFrequency]?.per || 'month'}</small>${symbol()}${Number(l.rent).toLocaleString('en-GB', { minimumFractionDigits: 2 })}</p>` : ''}</div>
+              <div class="pills" data-rooms-of="${l.id}">${rooms(l.id)}</div>
+              ${state === 'Active' ? html`<div><progress max="100" value="${Math.round(done)}" aria-label="Lease time used"></progress><p class="sub">${left === 0 ? 'Ends today' : `${plural(left, 'day')} left`}</p></div>` : ''}
+              ${dl([['Starts', date(l.startDate)], ['Ends', date(last)], ['Lease number', l.reference]])}</div>
             </section>`;
         }) : html`<p class="card sub">No lease on record yet.</p>`}
         ${data.depositHeldMinor > 0 ? html`<section class="card row"><div><h2>Deposit held</h2><p class="sub">Kept by the office under your lease</p></div><strong class="num">${money(data.depositHeldMinor)}</strong></section>` : ''}
+        ${officeCard()}
       </div>`;
   },
   contact: () => {
@@ -618,6 +683,7 @@ function show(focus = true) {
   if (id === 'repairs') markRepairsSeen();
   if (id === 'pay') payMethod($('[data-pay]'));
   drawPortrait();
+  drawAvatar();
   drawTabs();
   if (focus) main.focus({ preventScroll: true });
 }
@@ -625,13 +691,14 @@ function show(focus = true) {
 function drawTabs() {
   const id = view() === 'pay' ? 'payments' : view();
   const count = counts();
-  mount(tabs, html`${[['home', 'home', 'Home'], ['payments', 'receipt', 'Payments'], ...(canReport() ? [['repairs', 'wrench', 'Repairs']] : []), ['lease', 'lease', 'Lease'], ['contact', 'message', canMessage() ? 'Messages' : 'Contact']].map(([t, i, label]) => html`<a href="#${t}" ${t === id ? html`aria-current="page"` : ''}>${icon(i, 22)}${label}${count[t] ? html`<b class="count" aria-label="${count[t]} new">${count[t] > 9 ? '9+' : count[t]}</b>` : ''}</a>`)}`);
+  mount(tabs, html`${[['home', 'home', 'Home'], ['payments', 'receipt', 'Payments'], ...(canReport() ? [['repairs', 'wrench', 'Repairs']] : []), ['lease', 'lease', 'Lease'], ['contact', 'message', canMessage() ? 'Messages' : 'Contact']].map(([t, i, label]) => html`<a href="#${t}" ${t === id ? html`aria-current="page"` : ''}><i>${icon(i, 22)}</i>${label}${count[t] ? html`<b class="count" aria-label="${count[t]} new">${count[t] > 9 ? '9+' : count[t]}</b>` : ''}</a>`)}`);
 }
 
 document.addEventListener('click', async (event) => {
   const b = event.target.closest('button');
   if (event.target === sheet || b?.hasAttribute('data-close')) sheet.close();
   else if (b?.dataset.receipt) receipt(data.payments.find((p) => p.id === b.dataset.receipt));
+  else if (b?.dataset.filter) { payFilter = b.dataset.filter; const top = main.scrollTop; show(false); main.scrollTop = top; main.querySelector(`[data-filter="${payFilter}"]`)?.focus({ preventScroll: true }); }
   else if (b?.dataset.photos) openPhotos(b.dataset.photos);
   else if (b?.dataset.details) openDetails(data.notices.find((n) => n.id === b.dataset.details));
   else if (b?.dataset.unpick) { picked.splice(Number(b.dataset.unpick), 1); drawThumbs(); }
@@ -648,6 +715,7 @@ document.addEventListener('click', async (event) => {
     try { await api('signout'); } catch (e) { b.textContent = e.message; return; }
     data = null;
     loaded.clear();
+    homes = null;
     history.replaceState(null, '', location.pathname);
     signIn();
   }
@@ -664,6 +732,7 @@ async function start() {
     sum = summarise(data, ymd());
     document.title = `${data.company.name} · Tenant portal`;
     show(false);
+    loadHomes();
   } catch (e) {
     data = null;
     if (e.code === 'not_signed_in') return signIn();

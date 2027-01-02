@@ -17,6 +17,7 @@
  *   payDetails { id, transactionId, reference, senderName }   → details they left out
  *   addPhoto { kind: repair|payment|profile, entity, data }   → { id }; data is a small base64 JPEG
  *   photo   { id } → { data }        removePhoto {} → their own portrait
+ *   homes   {} → photos and room details of their own homes (once per visit)
  *   messages { seen? }        → their messages; everything up to `seen` is read
  *   message { topic, text }    → a message to the office
  *   signout {}
@@ -162,6 +163,13 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
     const r = await svc('svc_portal_report', { p_ref: s.ref, p_epoch: s.epoch, p_lease: input.leaseId, p_category: text(input.category), p_title: title, p_description: description, p_urgent: input.urgent === true });
     return json(200, { ok: true, id: r?.id });
   }
+  async function homes(input, headers) {
+    const s = readSession(headers);
+    if (!s) return json(401, { error: 'not_signed_in' });
+    // Before migration 0024 there is nothing to show: the portal draws a plain panel.
+    const r = await svc('svc_portal_homes', { p_ref: s.ref, p_epoch: s.epoch }).catch(() => null);
+    return json(200, { homes: r?.homes || {}, images: r?.images || {} });
+  }
   async function pay(input, headers) {
     const s = readSession(headers);
     if (!s) return json(401, { error: 'not_signed_in' });
@@ -196,6 +204,7 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
       if (['status', 'invite', 'off'].includes(input.action)) return await staff(input, headers);
       if (input.action === 'signout') return json(200, { ok: true }, cookie('', 0));
       if (input.action === 'data') return await data(headers);
+      if (input.action === 'homes') return await homes(input, headers);
       if (input.action === 'messages') return await messages(input, headers);
       if (input.action === 'message') return await message(input, headers);
       if (input.action === 'report') return await report(input, headers);
