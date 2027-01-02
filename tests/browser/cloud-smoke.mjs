@@ -284,6 +284,27 @@ function mock(method, url, headers, raw) {
       if (fn === 'message_thread') { mine(body.p_tenant, body.p_topic).forEach((m) => { m.read = true; }); return { status: 200, body: { tenantId: body.p_tenant, tenantName: M.name, topic: body.p_topic, portal: true, canReply: true, seenByTenant: 0, messages: mine(body.p_tenant, body.p_topic) } }; }
       return { status: 200, body: { topics: { rent: 2, repair: 2, lease: 2, general: 2 }, tenants: [{ id: M.id, name: M.name, properties: [] }], threads: ['rent', 'repair', 'lease', 'general'].flatMap((k) => { const l = mine(M.id, k); const z = l.at(-1); return z ? [{ tenantId: M.id, tenantName: M.name, topic: k, lastId: z.id, at: z.at, text: z.text, fromTenant: z.fromTenant, author: z.author, unread: l.filter((m) => m.fromTenant && !m.read).length }] : []; }) } };
     }
+    // Payment notices and photos (0023): off until a test sets state.notices.
+    if (state.notices && fn === 'payment_notices_list') return { status: 200, body: { level: 2, notices: state.notices } };
+    if (state.notices && fn === 'review_payment_notice') {
+      const n = state.notices.find((x) => x.id === body.p_id); n.calls = [...(n.calls || []), body.p_action];
+      if (body.p_action === 'claim') { Object.assign(n, body.p, { status: 'confirming', missing: [] }); }
+      if (body.p_action === 'release') n.status = 'waiting';
+      if (body.p_action === 'ask') Object.assign(n, { status: 'asked', officeNote: body.p.text });
+      if (body.p_action === 'received') {
+        const paid = (docOf(body.p_company).payments || []).find((x) => x.id === body.p.paymentId);
+        if (!paid) return fail(400, 'payment_not_saved');
+        Object.assign(n, { status: 'received', paymentId: paid.id, receiptNumber: paid.receiptNumber });
+      }
+      n.updatedAt = new Date().toISOString();
+      return { status: 200, body: { ok: true } };
+    }
+    if (state.notices && fn === 'tenant_photo_list') return { status: 200, body: state.photos.filter((f) => f.kind === body.p_kind && (f.entity === body.p_entity)) };
+    if (state.notices && fn === 'set_tenant_photo') {
+      state.photos = state.photos.filter((f) => f.kind !== 'profile');
+      if (body.p_data) state.photos.push({ id: uuid(), kind: 'profile', entity: body.p_tenant, at: new Date().toISOString(), data: body.p_data });
+      return { status: 200, body: { ok: true } };
+    }
     if (fn === 'save_workspace') return fail(400, 'app_updated');
     if (fn === 'reset_demo_workspace') {
       if (!roleIn(me, body.p_company)) return fail(400, 'no_access');
@@ -588,6 +609,85 @@ await step('tenant portal access', async () => {
   await until(`/Sent to 2 tenants/.test(document.body.innerText)`, 'notice sent');
   check('one message goes to everyone, and says who can’t see it yet', state.messages.notice.p_property === null && state.messages.notice.p_topic === 'general' && /1 tenant there can’t see it yet/.test(await ev('document.body.innerText')));
   state.messages = undefined;
+  await ev(`location.hash = '#/'; true`); await sleep(400);
+});
+
+await step('tenant payments and photos', async () => {
+  check('Payments to confirm stays hidden until the server has it', await ev(`!document.querySelector('[data-nav="notices"]')`));
+  const doc = docOf(KWAHU);
+  const lease = doc.leases.find((l) => (doc.charges || []).some((c) => c.leaseId === l.id));
+  const who = doc.tenants.find((t) => t.id === lease.tenantId);
+  const at = new Date().toISOString();
+  const jpeg = await ev(`(()=>{const c=document.createElement('canvas');c.width=320;c.height=240;const x=c.getContext('2d');x.fillStyle='#577A63';x.fillRect(0,0,320,240);x.fillStyle='#fff';x.fillRect(40,60,240,120);return c.toDataURL('image/jpeg',.7).split(',')[1]})()`);
+  const notice = { id: uuid(), tenantId: who.id, tenantName: who.name, portal: true, leaseId: lease.id, amountMinor: 50000, currency: 'GHS', method: 'mobile_money', momoNetwork: 'telecel', paidOn: at.slice(0, 10), senderName: 'Kofi <b>Boadu</b>', senderNumber: '0244555111', transactionId: '', reference: '', note: '', status: 'waiting', officeNote: '', paymentId: null, receiptNumber: null, reviewedName: '', mine: false, at, updatedAt: at, missing: ['transaction_id', 'reference'], photos: 1 };
+  state.photos = [{ id: uuid(), kind: 'payment', entity: notice.id, at, data: jpeg }];
+  state.notices = [notice];
+  await ev(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(`document.querySelector('[data-nav="notices"] .nav-link__count')?.textContent === '1'`, 'payment to confirm counted in the menu');
+  await ev(`location.hash = '#/confirm-payments'`);
+  await until(`document.querySelector('.pay-notice.is-flagged')`, 'flagged payment');
+  check('a payment without its ID and reference is flagged', /Missing: transaction ID and reference/.test(await text('.pay-notice')) && /Kofi <b>Boadu<\/b>/.test(await text('.pay-notice')));
+  await shot('03g-confirm-payments');
+  await click('[data-review]');
+  await until(`document.querySelector('#review-form .tenant-photos img')?.naturalWidth === 320`, 'review form with the tenant’s photo');
+  await shot('03h-review');
+  await click('.modal [data-submit]');
+  check('it can’t be confirmed while details are missing', /Enter the transaction ID/.test(await text('#review-form [data-problem]')) && !notice.calls);
+  await ev(`(()=>{const f=document.querySelector('#review-form').elements; f.transactionId.value='TX-778812'; f.reference.value='P-1'; document.querySelector('.modal [data-submit]').click()})()`);
+  check('…nor before someone ticks that the money arrived', /Tick the box/.test(await text('#review-form [data-problem]')) && !notice.calls);
+  const owedBefore = (docOf(KWAHU).payments || []).length;
+  await ev(`document.querySelector('#review-form').elements.checked.checked = true; document.querySelector('.modal [data-submit]').click()`);
+  await until(`document.querySelector('[data-pay-form]')`, 'record-payment form, filled in');
+  check('the payment form is filled in from what was checked', await ev(`(()=>{const f=document.querySelector('[data-pay-form]').elements;return f.amount.value==='500.00'&&f.transactionRef.value==='TX-778812'&&f.momoNetwork.value==='telecel'&&/Reference: P-1/.test(f.notes.value)})()`));
+  await ev(`document.querySelector('[data-wizard]').closest('.modal').querySelector('[data-modal-close]').click()`);
+  for (let i = 0; i < 30 && notice.status !== 'waiting'; i += 1) await sleep(100);
+  check('closing the form without recording leaves it to check', notice.status === 'waiting' && notice.calls.join() === 'claim,release' && (docOf(KWAHU).payments || []).length === owedBefore);
+  await until(`document.querySelector('[data-review]') && !document.querySelector('.modal')`, 'back on the list');
+  await click('[data-review]');
+  await until(`document.querySelector('#review-form')`, 'review form again');
+  await ev(`document.querySelector('#review-form').elements.checked.checked = true; document.querySelector('.modal [data-submit]').click()`);
+  await until(`document.querySelector('[data-pay-form]')`, 'record-payment form again');
+  await ev(`(()=>{const c=document.querySelector('[data-pay-form]').elements.acceptCredit; if (c) c.click()})()`);
+  await click('[data-wiz-next]'); await until(`/Record payment/.test(document.querySelector('[data-wiz-next]')?.textContent || '')`, 'review step');
+  await click('[data-wiz-next]');
+  for (let i = 0; i < 80 && notice.status !== 'received'; i += 1) await sleep(100);
+  const saved = (docOf(KWAHU).payments || []).find((x) => x.noticeId === notice.id);
+  check('recording it saves the payment first, then tells the tenant', notice.status === 'received' && saved?.amountMinor === 50000 && saved.transactionRef === 'TX-778812' && notice.paymentId === saved.id);
+  await until(`/Dealt with/.test(document.body.innerText) && !document.querySelector('[data-nav="notices"] .nav-link__count')`, 'moved to Dealt with');
+  check('a confirmed payment links to its receipt', (await text('.pay-notice')).includes(saved.receiptNumber));
+  state.notices.push({ ...notice, id: uuid(), status: 'waiting', method: 'cash', missing: ['reference'], photos: 0, calls: undefined });
+  await ev(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(`document.querySelector('[data-review]')`, 'a second payment');
+  await click('[data-review]'); await until(`document.querySelector('#review-form')`, 'cash review');
+  await click('[data-ask]'); await until(`document.querySelector('#notice-text')`, 'question to the tenant');
+  check('asking names what is missing', /who received the cash/.test(await ev(`document.querySelector('#notice-text').elements.text.value`)));
+  await click('[data-submit][form=notice-text]');
+  await until(`/Waiting for the tenant/.test(document.body.innerText)`, 'waiting for the tenant');
+  check('the question goes to the tenant', state.notices[1].status === 'asked');
+  await viewport(390, 844, true); await sleep(300);
+  check('Payments to confirm fits a phone', await ev(`document.documentElement.scrollWidth <= innerWidth`));
+  await shot('03i-confirm-phone');
+  await viewport(1440, 960);
+
+  // How tenants pay.
+  await ev(`location.hash = '#/settings'`); await until(`document.querySelector('[data-edit-payto]')`, 'How tenants pay');
+  await click('[data-edit-payto]'); await until(`document.querySelector('#payto-form')`, 'payment details form');
+  await ev(`(()=>{const f=document.querySelector('#payto-form').elements; f.momoNumber.value='024 400 0000'; document.querySelector('.modal [data-submit]').click()})()`);
+  await until(`/Enter the name on the account/.test(document.querySelector('.modal').textContent)`, 'a number needs a name');
+  await ev(`(()=>{const f=document.querySelector('#payto-form').elements; f.momoName.value='Kwahu Ltd'; document.querySelector('.modal [data-submit]').click()})()`);
+  await until(`!document.querySelector('.modal') && /024 400 0000/.test(document.querySelector('#settings-pay').textContent)`, 'payment details shown');
+  for (let i = 0; i < 60 && !docOf(KWAHU).organisations[0].payTo; i += 1) await sleep(100);
+  check('how tenants pay is saved with the company', docOf(KWAHU).organisations[0].payTo?.momo?.name === 'Kwahu Ltd');
+  check('Settings has no undefined text', await ev(`!/undefined|null/.test(document.querySelector('main').innerText)`));
+  await shot('03j-pay-settings');
+
+  // The tenant's own photo.
+  await ev(`location.hash = '#/tenants/${who.id}'`); await until(`document.querySelector('[data-portrait]')`, 'Add photo on the profile');
+  await ev(`(async()=>{const b=await(await fetch('data:image/jpeg;base64,${jpeg}')).blob();const d=new DataTransfer();d.items.add(new File([b],'me.jpg',{type:'image/jpeg'}));const i=document.querySelector('[data-portrait]');i.files=d.files;i.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  await until(`document.querySelector('.tenant-portrait')?.naturalWidth > 0`, 'photo on the profile');
+  check('staff can add a tenant’s photo', state.photos.some((f) => f.kind === 'profile' && f.entity === who.id));
+  await shot('03k-tenant-photo');
+  state.notices = undefined;
   await ev(`location.hash = '#/'; true`); await sleep(400);
 });
 

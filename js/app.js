@@ -40,6 +40,7 @@ import { createSyncBanner } from './components/syncBanner.js';
 import { createDemoStrip, fitHeroToStrip } from './components/demoStrip.js';
 import { sweepPage } from './components/rowSweep.js';
 import { ROLES } from './data/team.js';
+import { NOTICES_CHANGED, noticeNotifications, noticesToCheck, refreshNotices } from './services/paymentNotices.js';
 import { MESSAGES_CHANGED, messageNotifications, refreshMessages, unreadMessages } from './services/messages.js';
 import { countUp } from './utils/countUp.js';
 
@@ -58,6 +59,7 @@ const routes = [
   { path: '/charges/:id', load: () => import('./pages/chargeDetail.js') },
   { path: '/payments', load: () => import('./pages/payments.js') },
   { path: '/payments/:id', load: () => import('./pages/paymentDetail.js') },
+  { path: '/confirm-payments', load: () => import('./pages/confirmPayments.js') },
   { path: '/receipts/:id', load: () => import('./pages/receipt.js') },
   { path: '/arrears', load: () => import('./pages/arrears.js') },
   { path: '/deposits', load: () => import('./pages/deposits.js') },
@@ -255,9 +257,9 @@ const mobileActions = createMobileActions($('#mobile-actions'), {
 const mobileNav = createMobileNav($('#mobile-nav'));
 
 /* Messages from tenants: looked for while the app is on screen. */
-window.addEventListener(MESSAGES_CHANGED, () => { if (session) refreshChrome(); });
+for (const change of [MESSAGES_CHANGED, NOTICES_CHANGED]) window.addEventListener(change, () => { if (session) refreshChrome(); });
 if (isCloud) {
-  const look = () => { if (session && document.visibilityState === 'visible') refreshMessages(); };
+  const look = () => { if (session && document.visibilityState === 'visible') { refreshMessages(); refreshNotices(); } };
   setInterval(look, 30_000);
   document.addEventListener('visibilitychange', look);
 }
@@ -280,15 +282,16 @@ async function refreshChrome() {
   ]);
   const expiring = expiringList || [];
   const arrears = arrearsData || { tenants: 0, rows: [] };
-  notifications = [...messageNotifications(), ...notes].sort((a, b) => new Date(b.at) - new Date(a.at));
+  notifications = [...noticeNotifications(), ...messageNotifications(), ...notes].sort((a, b) => new Date(b.at) - new Date(a.at));
   sidebar.setCounts({
     maintenance: { value: maintenance.length, alert: maintenance.some((m) => m.priority === 'urgent'), hint: 'open requests' },
     messages: { value: unreadMessages(), alert: true, hint: 'new messages' },
+    notices: { value: noticesToCheck().length, alert: true, hint: 'payments to confirm' },
     leases: { value: expiring.length, hint: 'expiring soon' },
     arrears: { value: arrears.tenants, alert: arrears.rows.some((r) => r.daysOverdue > 30), hint: 'tenants overdue' },
   });
   mobileNav.setCounts({
-    finance: { value: arrears.tenants, alert: arrears.rows.some((r) => r.daysOverdue > 30), hint: 'tenants overdue' },
+    finance: noticesToCheck().length ? { value: noticesToCheck().length, alert: true, hint: 'payments to confirm' } : { value: arrears.tenants, alert: arrears.rows.some((r) => r.daysOverdue > 30), hint: 'tenants overdue' },
     menu: unreadMessages() ? { value: unreadMessages(), alert: true, hint: 'new messages' } : { value: maintenance.length, alert: maintenance.some((m) => m.priority === 'urgent'), hint: 'open maintenance requests' },
     maintenance: { value: maintenance.length, alert: maintenance.some((m) => m.priority === 'urgent'), hint: 'open maintenance requests' },
   });
@@ -742,6 +745,7 @@ async function bootCloud() {
   rememberCompanyBrand();
   await refreshChrome();
   refreshMessages();
+  refreshNotices();
   await firstPage();
   // The splash or the sign-in screen stays until the first page is drawn,
   // so the empty app frame never shows on its own.

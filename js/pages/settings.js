@@ -3,6 +3,7 @@
  * state of data and integrations in Phase 1.
  */
 
+import { openPayToForm, payToLines } from '../components/payToForm.js';
 import { html, delegate, createCleanup } from '../utils/dom.js';
 import { number, timeAgo, currency } from '../utils/format.js';
 import * as repo from '../services/repository.js';
@@ -20,6 +21,7 @@ export default async function settingsPage(ctx) {
   const { orgId, session } = ctx;
   const org = session.organisations.find((o) => o.id === orgId);
   const prefs = store.get();
+  const payTo = repo.companyProfile(orgId)?.payTo || {};
   const data = await repo.getDataStatus();
   const kb = Math.round(data.bytes / 1024);
 
@@ -43,6 +45,7 @@ export default async function settingsPage(ctx) {
       <div class="settings-layout">
         <nav class="settings-nav" aria-label="Settings sections">
           <a class="nav-link" href="#settings-org" data-scroll="settings-org">${icon('building', 18)} Organisation</a>
+          <a class="nav-link" href="#settings-pay" data-scroll="settings-pay">${icon('wallet', 18)} How tenants pay</a>
           <a class="nav-link" href="#settings-prefs" data-scroll="settings-prefs">${icon('sliders', 18)} Preferences</a>
           <a class="nav-link" href="#settings-data" data-scroll="settings-data">${icon('database', 18)} Data &amp; integrations</a>
           <a class="nav-link" href="#settings-about" data-scroll="settings-about">${icon('info', 18)} About</a>
@@ -50,11 +53,11 @@ export default async function settingsPage(ctx) {
 
         <div class="stack gap-4">
           <article class="card" id="settings-org">
-            <div class="card__head"><h2 class="card__title">Organisation</h2>${badge(`${org?.plan} plan`, 'accent')}${org && repo.canEditCompanyProfile() ? html`<button class="btn btn--secondary btn--sm ml-auto" type="button" data-edit-company>${icon('edit', 14)} Edit details</button>` : ''}</div>
+            <div class="card__head"><h2 class="card__title">Organisation</h2>${org?.plan ? badge(`${org.plan} plan`, 'accent') : ''}${org && repo.canEditCompanyProfile() ? html`<button class="btn btn--secondary btn--sm ml-auto" type="button" data-edit-company>${icon('edit', 14)} Edit details</button>` : ''}</div>
             <dl class="kv">
               <dt>Logo</dt><dd>${org?.logo ? html`<img class="settings-logo" src="${org.logo}" alt="${org.name} logo">` : html`<span class="subtle">None yet, so the FIE logo is shown${repo.canEditCompanyProfile() ? '. Add yours to replace it, also on receipts and statements' : ''}</span>`}</dd>
               <dt>Name</dt><dd>${org?.name}</dd>
-              <dt>Head office</dt><dd>${org?.address || `${org?.city}, Ghana`}</dd>
+              <dt>Head office</dt><dd>${org?.address || [org?.city, 'Ghana'].filter(Boolean).join(', ')}</dd>
               ${org?.phone ? html`<dt>Phone</dt><dd>${org.phone}</dd>` : ''}
               ${org?.email ? html`<dt>Email</dt><dd>${org.email}</dd>` : ''}
               ${org?.website ? html`<dt>Website</dt><dd><a href="${org.website}" target="_blank" rel="noopener noreferrer">${org.website.replace(/^https?:\/\//, '')}</a></dd>` : ''}
@@ -68,6 +71,11 @@ export default async function settingsPage(ctx) {
             ${repo.can('team', 'manage')
               ? html`<div class="notice" style="margin-top:20px">${icon('shield', 16)}<span>Add team members, change their roles and choose which properties they can see in <a href="#/team">Team &amp; access</a>. Company details on receipts and statements are edited above.</span></div>`
               : html`<div class="notice" style="margin-top:20px">${icon('info', 16)}<span>Your role and properties are set by an owner or portfolio manager.</span></div>`}
+          </article>
+
+          <article class="card" id="settings-pay">
+            <div class="card__head"><h2 class="card__title">How tenants pay</h2>${org && repo.canEditCompanyProfile() ? html`<button class="btn btn--secondary btn--sm ml-auto" type="button" data-edit-payto>${icon('edit', 14)} Edit</button>` : ''}</div>
+            ${payToLines(payTo).length ? html`<dl class="kv">${payToLines(payTo).map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>` : html`<p class="subtle">Nothing added yet. Add your Mobile Money or bank details and tenants see them when they press Make a payment in their portal.</p>`}
           </article>
 
           <article class="card" id="settings-prefs">
@@ -115,6 +123,7 @@ export default async function settingsPage(ctx) {
     mount(root) {
       const cleanup = createCleanup();
       cleanup.add(delegate(root, 'click', '[data-edit-company]', () => { if (org) openCompanyProfileForm({ org }); }));
+      cleanup.add(delegate(root, 'click', '[data-edit-payto]', () => openPayToForm({ orgId, payTo })));
       cleanup.add(delegate(root, 'click', '[data-change-currency]', () => { if (org) openCompanyCurrencyForm({ org }); }));
       cleanup.add(delegate(root, 'change', '[data-pref]', (_e, el) => {
         store.set({ [el.dataset.pref]: el.checked });

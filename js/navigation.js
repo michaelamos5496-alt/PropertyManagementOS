@@ -4,7 +4,7 @@
  */
 
 /** Items that depend on the server, switched on once it answers (services/messages.js). */
-export const navFlags = { messages: false };
+export const navFlags = { messages: false, notices: false };
 
 export const NAV_SECTIONS = [
   {
@@ -24,6 +24,7 @@ export const NAV_SECTIONS = [
       { id: 'finance', module: 'finance', label: 'Financial overview', href: '#/finance', icon: 'chart', match: /^\/finance/ },
       { id: 'charges', module: 'finance', label: 'Rent charges', href: '#/charges', icon: 'receipt', match: /^\/charges/ },
       { id: 'payments', module: 'finance', label: 'Payments', href: '#/payments', icon: 'wallet', match: /^\/(payments|receipts)/ },
+      { id: 'notices', module: 'finance', flag: 'notices', label: 'To confirm', href: '#/confirm-payments', icon: 'checkCircle', match: /^\/confirm-payments/ },
       { id: 'arrears', module: 'finance', label: 'Arrears', href: '#/arrears', icon: 'alert', match: /^\/arrears/ },
       { id: 'deposits', module: 'finance', label: 'Deposits', href: '#/deposits', icon: 'key', match: /^\/deposits/ },
       { id: 'expenses', module: 'finance', label: 'Expenses', href: '#/expenses', icon: 'file', match: /^\/expenses/ },

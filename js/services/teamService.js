@@ -308,4 +308,32 @@ export async function updateCompanyProfile(orgId, input = {}, { beforeApply } = 
   return clone({ ...org, changed });
 }
 
+/** How tenants pay, kept with the company's details: { momo, bank, cash }. */
+export async function updatePayTo(orgId, input = {}) {
+  await latency(120);
+  if (!canEditCompanyProfile()) fail('Only an Administrator, Leadership or the CEO can change how tenants pay.');
+  const org = byId(db.organisations, orgId);
+  if (!org) fail('Company not found.');
+  const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const number = text(input.momoNumber, 20);
+  const momoName = text(input.momoName, 80);
+  if (number && !/^[+\d][\d\s-]{3,19}$/.test(number)) fail('Enter a Mobile Money number or merchant ID, digits only.', 'momoNumber');
+  if (number && !momoName) fail('Enter the name on the account, so tenants can check it.', 'momoName');
+  if (momoName && !number) fail('Enter the Mobile Money number.', 'momoNumber');
+  const bank = { bank: text(input.bankName, 60), branch: text(input.bankBranch, 60), account: text(input.bankAccount, 34), name: text(input.bankHolder, 80) };
+  const anyBank = Object.values(bank).some(Boolean);
+  if (anyBank && !bank.bank) fail('Enter the bank.', 'bankName');
+  if (anyBank && !/^[A-Za-z0-9][A-Za-z0-9\s-]{4,33}$/.test(bank.account)) fail('Enter the account number.', 'bankAccount');
+  if (anyBank && !bank.name) fail('Enter the account name, so tenants can check it.', 'bankHolder');
+  const payTo = {
+    ...(number ? { momo: { network: ['mtn', 'telecel', 'airteltigo'].includes(input.momoNetwork) ? input.momoNetwork : 'mtn', number, name: momoName } } : {}),
+    ...(anyBank ? { bank } : {}),
+    ...(text(input.cash, 200) ? { cash: text(input.cash, 200) } : {}),
+  };
+  const changed = JSON.stringify(org.payTo || {}) !== JSON.stringify(payTo) ? ['payTo'] : [];
+  org.payTo = payTo;
+  if (changed.length) commit({ type: 'organisation:updated', id: orgId });
+  return clone({ ...org, changed });
+}
+
 export { LEVELS };

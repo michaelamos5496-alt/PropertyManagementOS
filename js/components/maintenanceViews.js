@@ -16,6 +16,7 @@ import * as repo from '../services/repository.js';
 import { icon } from './icons.js';
 import { statusBadge, priorityTag, MAINTENANCE_STATUS, UNIT_STATUS } from './ui.js';
 import { toast } from './toast.js';
+import { mountPhotos } from './tenantPhotos.js';
 
 export const issueHref = (m) => (m.unitId
   ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}`
@@ -46,6 +47,7 @@ export function issueCard(m, { editable = true } = {}) {
         <div class="card__tools row gap-2">${priorityTag(m.priority)} ${statusBadge(MAINTENANCE_STATUS, m.status)}</div>
       </div>
       ${m.description ? html`<p style="max-width:80ch;margin-bottom:16px">${m.description}</p>` : html`<p class="subtle" style="margin-bottom:16px">No details were recorded.</p>`}
+      ${m.reportedByTenant ? html`<div data-issue-photos="${m.id}" data-title="${m.title}"></div>` : ''}
       <dl class="kv">
         <dt>Where</dt><dd><a href="#/properties/${m.propertyId}">${m.propertyName}</a> · ${m.unitId ? html`<a href="#/properties/${m.propertyId}/units/${m.unitId}">Unit ${m.unitLabel}</a>` : 'Common area'}</dd>
         ${m.tenantName && m.unitId ? html`<dt>Tenant</dt><dd>${repo.can('tenants') ? html`<a href="#/tenants/${m.tenantId}">${m.tenantName}</a>` : m.tenantName}${m.tenantPhone ? html` · <a href="tel:${m.tenantPhone.replace(/\s/g, '')}">${m.tenantPhone}</a>` : ''}</dd>` : ''}
@@ -84,6 +86,7 @@ export function issueCard(m, { editable = true } = {}) {
 }
 
 export function bindIssueCard(root, cleanup) {
+  for (const box of root.querySelectorAll('[data-issue-photos]')) mountPhotos(box, 'repair', box.dataset.issuePhotos, box.dataset.title);
   const save = async (el, patch) => {
     el.disabled = true;
     try {

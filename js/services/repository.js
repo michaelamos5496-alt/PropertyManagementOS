@@ -457,6 +457,8 @@ export const updateCompanyProfile = audited(null, 'organisation.updated', (orgId
     renamedCompany?.(org.id, fields.name);
   } : null,
 }));
+/** Where tenants send their rent, shown in the tenant portal. The same people may change it. */
+export const updatePayTo = audited(null, 'organisation.updated', (orgId, input) => team.updatePayTo(orgId, input));
 export const canRenameCompany = team.canRenameCompany;
 
 /* Company currency (GHS ↔ USD). Money already recorded is relabelled, not
@@ -515,7 +517,7 @@ export const onCompanyRenamed = (fn) => { renamedCompany = fn; };
 /** The company's current details on documents (to refresh a session after someone edits them). */
 export function companyProfile(orgId) {
   const o = byId(db.organisations, orgId);
-  return o ? { name: o.name, address: o.address || '', phone: o.phone || '', email: o.email || '', website: o.website || '', tagline: o.tagline || '', registrationNumber: o.registrationNumber || '', logo: o.logo || '' } : null;
+  return o ? { name: o.name, address: o.address || '', phone: o.phone || '', email: o.email || '', website: o.website || '', tagline: o.tagline || '', registrationNumber: o.registrationNumber || '', logo: o.logo || '', payTo: o.payTo || {} } : null;
 }
 /** Put a job role back to FIE's defaults. */
 export const resetRoleAccess = audited(null, 'role.reset', (roleId) => setRoleAccessNow(roleId, null, { reset: true }));

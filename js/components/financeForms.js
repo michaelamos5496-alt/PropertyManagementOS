@@ -90,9 +90,10 @@ const STEPS = ['Tenant', 'Lease', 'Charges', 'Payment', 'Review'];
 
 /**
  * openRecordPayment({ orgId, tenantId?, leaseId?, chargeId?, onSaved })
- * A chargeId pre-selects its tenant, lease and that charge.
+ * A chargeId pre-selects its tenant, lease and that charge. prefill: a payment
+ * the tenant told us about (components/paymentReview.js), opened at Payment.
  */
-export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', chargeId = '', onSaved } = {}) {
+export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', chargeId = '', prefill = null, onSaved, onClosed } = {}) {
   const state = {
     step: 0,
     tenants: [],
@@ -101,7 +102,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
     context: null,
     leaseId,
     alloc: new Map(), // chargeId → amount text
-    pay: { amount: '', paidOn: ymd(), method: 'mobile_money', transactionRef: '', momoNetwork: 'mtn', senderNumber: '', notes: '', attachment: null, acceptCredit: false, confirmReuse: false },
+    pay: { amount: '', paidOn: ymd(), method: 'mobile_money', transactionRef: '', momoNetwork: 'mtn', senderNumber: '', notes: '', attachment: null, acceptCredit: false, confirmReuse: false, ...(prefill ? { ...prefill, amount: fixed(prefill.amountMinor), momoNetwork: prefill.momoNetwork || 'mtn' } : {}) },
     dupWarning: '',
     sharedNote: '',
     error: '',
@@ -112,6 +113,7 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
     title: 'Record a payment',
     subtitle: 'Money already received from a tenant. FIE records it; it does not collect it.',
     size: 'wide',
+    onClose: () => onClosed?.(),
     className: 'modal--form modal--wizard',
     body: html`<div class="wizard" data-wizard><div class="wizard__loading meta">Loading…</div></div>`,
     footer: html`
@@ -137,7 +139,11 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
     if (state.tenantId) {
       await loadContext();
       state.step = state.leaseId ? 2 : 1;
-      if (state.leaseId && !state.alloc.size) preselectDue();
+      if (prefill && state.leaseId) {
+        allocateOldestFirst(prefill.amountMinor);
+        state.step = 3;
+        if (prefill.transactionRef) await checkReference(prefill.transactionRef);
+      } else if (state.leaseId && !state.alloc.size) preselectDue();
     }
   } catch (error) {
     state.error = error.message;
@@ -403,17 +409,19 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
   });
   delegate(root, 'change', '[data-pay-form] input[name="attachment"]', (_e, el) => { state.pay.attachment = attachmentOf(el); });
   delegate(root, 'change', '[data-pay-form] input[name="transactionRef"]', async (_e, el) => {
-    const ref = el.value.trim();
+    const before = [state.dupWarning, state.sharedNote];
+    await checkReference(el.value.trim());
+    if (before[0] !== state.dupWarning || before[1] !== state.sharedNote) { readPayForm(); render(); }
+  });
+  async function checkReference(ref) {
     state.pay.transactionRef = ref;
     if (ref.length < 3) { state.dupWarning = ''; return; }
     const r = await repo.checkPaymentReference(orgId, ref, state.tenantId || null);
-    const before = [state.dupWarning, state.sharedNote];
     state.dupWarning = !r.duplicate ? '' : r.payment
       ? `Reference ${ref} is already recorded on payment ${r.payment.reference} (${r.payment.tenantName}, ${date(r.payment.paidOn)}, ${money(r.payment.amount)}). Check this transfer is not being recorded twice.`
       : r.message;
     state.sharedNote = r.shared ? `This reference is also on ${r.shared.tenantName}'s payment ${r.shared.reference} (${date(r.shared.paidOn)}, ${money(r.shared.amount)}). That's fine if one transfer paid for both tenants.` : '';
-    if (before[0] !== state.dupWarning || before[1] !== state.sharedNote) { readPayForm(); render(); }
-  });
+  }
   delegate(root, 'click', '[data-rebalance]', () => {
     readPayForm();
     allocateOldestFirst(minor(state.pay.amount));
@@ -495,14 +503,15 @@ export async function openRecordPayment({ orgId, tenantId = '', leaseId = '', ch
           const payment = await repo.recordPayment(orgId, {
             tenantId: state.tenantId, leaseId: state.leaseId, amount: p.amount, paidOn: p.paidOn, method: p.method,
             transactionRef: p.transactionRef, momoNetwork: p.method === 'mobile_money' ? p.momoNetwork : '', senderNumber: p.method === 'mobile_money' ? p.senderNumber : '',
-            notes: p.notes, attachment: p.attachment,
+            notes: p.notes, attachment: p.attachment, noticeId: prefill?.noticeId || '',
             allocations: [...state.alloc].map(([chargeId, amount]) => ({ chargeId, amount })),
             acceptCredit: p.acceptCredit,
             confirmReuse: Boolean(state.dupWarning && p.confirmReuse),
           });
+          const done = onSaved?.(payment); // before closing: onClosed must know it was recorded
           dialog.close();
           toast({ tone: 'success', title: 'Payment recorded', text: `${money(payment.amount)} from ${payment.tenantName} · receipt ${payment.receiptNumber}` });
-          onSaved?.(payment);
+          await done;
         } catch (error) {
           state.busy = false;
           // Send the user back to the step that holds the faulty field.

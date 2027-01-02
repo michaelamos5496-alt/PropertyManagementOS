@@ -1,6 +1,7 @@
 /**
  * The tenant portal (/portal): what a tenant owes, their receipts, their
- * lease, repairs they report, messages with the office and updates.
+ * lease, repairs they report, payments they tell the office about, messages
+ * and updates.
  *
  * It talks to /api/portal and nothing else; the session is a cookie this
  * script can't read. The link is /portal#<ref>.<code>: the fragment is never
@@ -10,9 +11,10 @@ import { html, mount } from '../utils/dom.js';
 import { icon } from '../components/icons.js';
 import { FIE_ICON } from '../components/brand.js';
 import { waNumber, waLink } from '../utils/whatsapp.js';
-import { fromMinor } from '../utils/money.js';
+import { fromMinor, parseMoney } from '../utils/money.js';
+import { imageFileToDataUrl } from '../utils/images.js';
 import { ymd, toDay, daysBetweenDays } from '../utils/dates.js';
-import { PAYMENT_METHODS, RENT_FREQUENCIES, MAINTENANCE_CATEGORIES } from '../data/catalog.js';
+import { PAYMENT_METHODS, MOMO_NETWORKS, RENT_FREQUENCIES, MAINTENANCE_CATEGORIES } from '../data/catalog.js';
 import { summarise } from './summary.js';
 
 const $ = (s) => document.querySelector(s);
@@ -58,6 +60,12 @@ async function api(action, body = {}) {
     invalid_report: 'Say what is wrong in a few words, then send it again.',
     no_current_lease: 'You can report repairs while you have an active lease. Contact the office instead.',
     too_many_reports: 'You already have several open reports. Contact the office if something new needs fixing.',
+    invalid_payment: 'Check the amount and the date, then send it again.',
+    already_sent: 'You have already sent this transaction ID. Look under Payments you sent.',
+    already_reviewed: 'The office has already dealt with this payment.',
+    too_many_payments: 'You have several payments waiting already. Let the office check those first.',
+    invalid_photo: 'That photo couldn’t be used. Choose another one.',
+    too_many_photos: 'No more photos can be added here.',
     not_signed_in: 'You have been signed out. Open the portal again and enter your PIN.',
     too_many_attempts: 'Too many tries from this connection. Wait a few minutes and try again.',
   }[out.error] || out.message || 'Something went wrong. Please try again in a moment.';
@@ -101,6 +109,7 @@ main.addEventListener('submit', async (event) => {
   const form = event.target;
   if (form.hasAttribute('data-report')) return sendReport(form);
   if (form.hasAttribute('data-message')) return sendMessage(form);
+  if (form.hasAttribute('data-pay')) return sendPayment(form);
   const setup = form.dataset.setup === 'true';
   const err = form.querySelector('#err');
   const button = form.querySelector('.btn');
@@ -136,7 +145,7 @@ const repairNote = (r) => (r.status === 'resolved' && r.resolvedAt ? `Fixed ${da
 const STEPS = Object.keys(REPAIR);
 const repairKey = (r) => `repair-${r.id}-${r.status}-${r.scheduledFor || ''}`;
 const repairMoved = (r) => r.status !== 'open' || Boolean(r.scheduledFor);
-const repairRow = (r, seen) => { const [label, tone] = REPAIR[r.status] || REPAIR.open; const step = Math.max(0, STEPS.indexOf(r.status)); return html`<div class="item"><span class="ic">${icon(r.status === 'resolved' ? 'check' : 'wrench', 20)}</span><span><strong>${r.title}</strong><small>${CATEGORY[r.category] || r.category} · ${repairNote(r)}</small><span class="steps" aria-hidden="true">${STEPS.map((_, n) => html`<i class="${n <= step ? 'on' : ''}"></i>`)}</span>${repairMoved(r) && !seen.has(repairKey(r)) ? html`<small class="new">New update</small>` : ''}</span><span class="tag ${tone}">${label}</span></div>`; };
+const repairRow = (r, seen) => { const [label, tone] = REPAIR[r.status] || REPAIR.open; const step = Math.max(0, STEPS.indexOf(r.status)); return html`<div class="item"><span class="ic">${icon(r.status === 'resolved' ? 'check' : 'wrench', 20)}</span><span><strong>${r.title}</strong><small>${CATEGORY[r.category] || r.category} · ${repairNote(r)}</small><span class="steps" aria-hidden="true">${STEPS.map((_, n) => html`<i class="${n <= step ? 'on' : ''}"></i>`)}</span>${repairMoved(r) && !seen.has(repairKey(r)) ? html`<small class="new">New update</small>` : ''}${photoLine('repair', r.id, r.status !== 'resolved', REPAIR_PHOTOS)}</span><span class="tag ${tone}">${label}</span></div>`; };
 const reportList = () => { const seen = seenUpdates(); return data.repairs.length ? html`<section><h2>Your reports</h2><div class="card list">${data.repairs.map((r) => repairRow(r, seen))}</div></section>` : ''; };
 /** Their repairs have been looked at: nothing about them counts as new any more. */
 const keepSeen = (ids) => { try { localStorage.setItem(SEEN(), JSON.stringify(ids)); } catch { /* private browsing */ } };
@@ -150,14 +159,193 @@ async function sendReport(form) {
   if (title.length < 3) { err.textContent = 'Say what is wrong in a few words.'; form.elements.title.focus(); return; }
   err.textContent = '';
   button.disabled = true;
+  let id;
   try {
-    await api('report', { leaseId: form.elements.leaseId.value, category: form.elements.category.value, title, description: form.elements.description.value.trim(), urgent: form.elements.urgent.checked });
+    ({ id } = await api('report', { leaseId: form.elements.leaseId.value, category: form.elements.category.value, title, description: form.elements.description.value.trim(), urgent: form.elements.urgent.checked }));
   } catch (e) { button.disabled = false; err.textContent = e.message; return; }
-  sent = true;
-  // It is saved even if this refresh fails: say so, never invite a second report.
-  try { data = await api('data'); sum = summarise(data, ymd()); } catch { /* shown next time */ }
+  // It is saved even if a photo or this refresh fails: say so, never invite a second report.
+  sent = { lost: await sendPicked('repair', id) };
+  await reload();
   show();
 }
+async function reload() {
+  try { const got = await api('data'); got.repairs ??= data.repairs; got.messages ??= data.messages; keepExtras(got); data = got; sum = summarise(data, ymd()); } catch { /* shown next time */ }
+}
+/** One slow answer must not make payments and photos disappear. */
+const keepExtras = (got) => { if (!got.notices && data.notices) Object.assign(got, { notices: data.notices, photos: data.photos, payTo: data.payTo }); };
+
+/* Photos: of a repair, a payment or themselves. Made small here, loaded only when opened. */
+const REPAIR_PHOTOS = 4;
+const PAYMENT_PHOTOS = 2;
+const canPhoto = () => Array.isArray(data.photos);
+const photosOf = (kind, entity) => (data.photos || []).filter((f) => f.kind === kind && (kind === 'profile' || f.entity === entity));
+const loaded = new Map();
+const jpeg = (base64) => `data:image/jpeg;base64,${base64}`;
+const FILES = html`type="file" accept="image/jpeg,image/png,image/webp"`;
+let picked = [];
+async function photoSrc(id) {
+  if (!loaded.has(id)) loaded.set(id, jpeg((await api('photo', { id })).data));
+  return loaded.get(id);
+}
+async function shrink(file) {
+  const small = await imageFileToDataUrl(file, { maxWidth: 1280, maxHeight: 1280, quality: 0.7 });
+  return small.length < 790_000 ? small : imageFileToDataUrl(file, { maxWidth: 900, maxHeight: 900, quality: 0.5 });
+}
+const addPhoto = (kind, entity, url) => api('addPhoto', { kind, entity, data: url.split(',')[1] });
+/** Sends the chosen photos; answers how many could not be sent. */
+async function sendPicked(kind, entity) {
+  let lost = 0;
+  for (const url of picked) { try { await addPhoto(kind, entity, url); } catch { lost += 1; } }
+  picked = [];
+  return lost;
+}
+const lostNote = (n) => (n ? html`<p class="err">${n === 1 ? 'One photo' : `${n} photos`} could not be sent. Add ${n === 1 ? 'it' : 'them'} again below.</p>` : '');
+const photoLine = (kind, entity, open, max) => {
+  const n = photosOf(kind, entity).length;
+  if (!canPhoto() || (!n && !open)) return '';
+  return html`<span class="photoline">${n ? html`<button class="link" type="button" data-photos="${kind}:${entity}">${n === 1 ? '1 photo' : `${n} photos`}</button>` : ''}${open && n < max ? html`<label class="link file">Add photo<input ${FILES} data-add-photo="${kind}:${entity}"></label>` : ''}</span>`;
+};
+const thumbs = () => picked.map((url, i) => html`<span class="thumb"><img src="${url}" alt="Photo ${i + 1}"><button type="button" data-unpick="${i}" aria-label="Remove photo ${i + 1}">${icon('close', 14)}</button></span>`);
+const picker = (label, max) => (canPhoto() ? html`<div><label class="file upload">${icon('image', 20)} ${label}<input ${FILES} ${max > 1 ? 'multiple' : ''} data-pick="${max}"></label><div class="thumbs" data-thumbs></div></div>` : '');
+const drawThumbs = () => { const box = $('[data-thumbs]'); if (box) mount(box, html`${thumbs()}`); };
+function openPhotos(key) {
+  const [kind, ...rest] = key.split(':');
+  const list = photosOf(kind, rest.join(':'));
+  mount(sheet, html`<div class="row"><h2 id="sheet-title">${list.length === 1 ? 'Photo' : 'Photos'}</h2><button class="x" type="button" data-close aria-label="Close">${icon('close', 20)}</button></div><div class="gallery">${list.map(() => html`<p class="sub">Loading…</p>`)}</div>`);
+  sheet.showModal();
+  const slots = [...sheet.querySelectorAll('.gallery > p')];
+  list.forEach((f, i) => photoSrc(f.id).then((src) => { const img = new Image(); img.src = src; img.alt = `Photo ${i + 1}`; slots[i].replaceWith(img); }).catch((e) => { slots[i].textContent = e.message; }));
+}
+document.addEventListener('change', async (event) => {
+  const el = event.target;
+  if (el.dataset.method !== undefined) return payMethod(el.form);
+  const files = [...(el.files || [])];
+  if (!files.length) return;
+  const err = el.closest('form, section')?.querySelector('.err');
+  const fail = (text) => { if (err?.isConnected) err.textContent = text; else alert(text); };
+  if (err) err.textContent = '';
+  el.value = '';
+  if (el.dataset.pick) {
+    const max = Number(el.dataset.pick);
+    try { for (const f of files) { if (picked.length >= max) { fail(`You can add up to ${max} photos.`); break; } picked.push(await shrink(f)); } } catch (e) { fail(e.message); }
+    drawThumbs();
+  } else if (el.dataset.addPhoto) {
+    const [kind, ...rest] = el.dataset.addPhoto.split(':');
+    const label = el.closest('label');
+    label.classList.add('busy');
+    el.disabled = true;
+    try {
+      await addPhoto(kind, rest.join(':'), await shrink(files[0]));
+      await reload();
+      const reports = $('[data-reports]');
+      if (kind === 'profile') drawPortrait();
+      else if (reports) mount(reports, html`${reportList()}`); // the form below keeps what is typed
+      else show(false);
+    } catch (e) { label.classList.remove('busy'); el.disabled = false; fail(e.message); }
+  }
+});
+
+/* Their own photo, so the office knows who they are. */
+function drawPortrait() {
+  const box = $('[data-portrait]');
+  if (!box) return;
+  const [photo] = photosOf('profile');
+  mount(box, html`<span class="portrait">${photo && loaded.has(photo.id) ? html`<img src="${loaded.get(photo.id)}" alt="Your photo">` : icon('user', 26)}</span>
+    <div class="grow"><h2>Your photo</h2><p class="sub">Only you and the office see it.</p><span class="photoline"><label class="link file">${photo ? 'Change' : 'Add photo'}<input ${FILES} data-add-photo="profile:"></label>${photo ? html`<button class="link" type="button" data-remove-portrait>Remove</button>` : ''}</span><p class="err" role="alert"></p></div>`);
+  if (photo && !loaded.has(photo.id)) photoSrc(photo.id).then(drawPortrait).catch(() => {});
+}
+
+/* Payments they made outside the portal. The office checks each one and records
+ * it; what they owe only changes then. */
+const canPay = () => Array.isArray(data.notices) && data.leases.length > 0;
+const waiting = () => (data.notices || []).filter((n) => ['waiting', 'asked'].includes(n.status));
+const waitingMinor = () => waiting().reduce((n, x) => n + x.amountMinor, 0);
+const PAY_WITH = ['mobile_money', 'bank_transfer', 'cash', 'other'];
+const MISSING = { transaction_id: 'transaction ID', reference: 'reference', sender: 'sender’s name' };
+const listed = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]);
+const missingWords = (keys, method) => listed(keys.map((k) => (method === 'cash' && k === 'reference' ? 'name of who took the cash' : MISSING[k])));
+const payReference = () => { const l = home(); return [l?.unit, l?.reference].filter(Boolean)[0] || data.tenant.name; };
+const copyRow = (label, value, copy = true) => html`<div class="copyrow"><span class="grow"><small>${label}</small><strong>${value}</strong></span>${copy ? html`<button class="link" type="button" data-copy="${value}" aria-label="Copy ${label}">Copy</button>` : ''}</div>`;
+function paySteps(method) {
+  const { momo, bank, cash } = data.payTo || {};
+  const ask = (what) => html`<p>${data.company.name} hasn’t added its ${what} here yet. <a href="#contact">Ask the office</a> for it before you send any money.</p>`;
+  const ref = html`<li>Use this as the reference, so the office knows it is from you.${copyRow('Reference', payReference())}</li>`;
+  if (method === 'mobile_money') return momo?.number ? html`<ol class="how"><li>Send the money to this ${MOMO_NETWORKS[momo.network] || 'Mobile Money'} number.${copyRow('Number', momo.number)}</li><li>Check that this name shows before you enter your PIN.${copyRow('Name', momo.name, false)}</li>${ref}<li>Keep the message you get. It has the transaction ID.</li></ol>` : ask('Mobile Money number');
+  if (method === 'bank_transfer') return bank?.account ? html`<ol class="how"><li>Send the money to this account.${copyRow('Bank', [bank.bank, bank.branch].filter(Boolean).join(', '), false)}${copyRow('Account number', bank.account)}${copyRow('Account name', bank.name)}</li>${ref}<li>Keep the transaction ID your bank gives you.</li></ol>` : ask('bank account');
+  if (method === 'cash') return html`<ol class="how"><li>${cash || 'Pay at the office, to a member of staff.'}</li><li>Ask for the name of the person who takes the money.</li></ol>`;
+  return html`<p>Agree with the office how to pay first. <a href="#contact">Write to the office</a>.</p>`;
+}
+/** Show the steps and the questions that fit the chosen method. */
+function payMethod(form) {
+  const method = form.elements.method.value;
+  mount(form.querySelector('[data-steps]'), html`${paySteps(method)}`);
+  for (const el of form.querySelectorAll('[data-for]')) el.hidden = !el.dataset.for.split(' ').includes(method);
+  form.querySelector('[for=reference]').textContent = method === 'cash' ? 'Who did you give it to?' : 'Reference you used';
+  form.querySelector('[for=senderName]').textContent = method === 'cash' ? 'Who paid?' : 'Name on the account you paid from';
+  payWarned(form, '');
+}
+const payWarned = (form, keys) => { form.dataset.warned = keys; form.querySelector('.btn').textContent = keys ? 'Send without it' : 'Tell the office I have paid'; };
+let paid = null;
+async function sendPayment(form) {
+  const err = form.querySelector('#err');
+  const button = form.querySelector('.btn');
+  const f = form.elements;
+  const value = (name) => f[name].value.trim();
+  const fail = (text, name) => { err.textContent = text; f[name]?.focus(); };
+  const method = value('method');
+  const minor = parseMoney(value('amount'), currency());
+  if (!minor) return fail('Enter the amount you paid.', 'amount');
+  if (!value('paidOn') || value('paidOn') > ymd()) return fail('Choose the day you paid. It can’t be in the future.', 'paidOn');
+  const transactionId = method === 'cash' ? '' : value('transactionId');
+  const missing = [!transactionId && method !== 'cash' && 'transaction_id', !value('reference') && 'reference', !value('senderName') && 'sender'].filter(Boolean);
+  if (missing.length && form.dataset.warned !== missing.join()) {
+    payWarned(form, missing.join());
+    return fail(`You left out the ${missingWords(missing, method)}. Add it so the office can find your payment faster, or send without it.`, { transaction_id: 'transactionId', reference: 'reference', sender: 'senderName' }[missing[0]]);
+  }
+  err.textContent = '';
+  button.disabled = true;
+  let id;
+  try {
+    ({ id } = await api('pay', { leaseId: value('leaseId'), amountMinor: minor, method, momoNetwork: method === 'mobile_money' ? value('momoNetwork') : '', paidOn: value('paidOn'), senderName: value('senderName'), senderNumber: method === 'mobile_money' ? value('senderNumber') : '', transactionId, reference: value('reference'), note: value('note') }));
+  } catch (e) { button.disabled = false; err.textContent = e.message; return; }
+  paid = { lost: await sendPicked('payment', id) };
+  await reload();
+  location.hash = 'payments';
+}
+const NOTICE = { waiting: ['Being checked', ''], asked: ['Needs an answer', 'w'], received: ['Received', ''], refused: ['Not received', 'w'] };
+function noticeRow(n) {
+  const receipt = n.paymentId && data.payments.find((p) => p.id === n.paymentId);
+  const open = ['waiting', 'asked'].includes(n.status);
+  const [label, tone] = n.status === 'received' && !receipt ? ['Reversed', 'w'] : NOTICE[n.status];
+  return html`<div class="item"><span class="grow"><strong class="num">${money(n.amountMinor, n.currency)}</strong><small>${PAYMENT_METHODS[n.method].label} · ${date(n.paidOn)}${n.transactionId ? ` · ID ${n.transactionId}` : ''}</small>
+    ${n.status === 'asked' || n.status === 'refused' ? html`<small>Office: “${n.officeNote}”</small>` : ''}
+    ${n.status === 'received' && !receipt ? html`<small>The office recorded this, then reversed it. Ask them why.</small>` : ''}
+    ${open && n.missing.length ? html`<small class="new">Missing: ${missingWords(n.missing, n.method)}</small>` : ''}
+    <span class="photoline">${open && (n.missing.length || n.status === 'asked') ? html`<button class="link" type="button" data-details="${n.id}">${n.missing.length ? 'Add missing details' : 'Correct the details'}</button>` : ''}${receipt ? html`<button class="link" type="button" data-receipt="${receipt.id}">See receipt</button>` : ''}${photoLine('payment', n.id, open, PAYMENT_PHOTOS)}</span></span><span class="tag ${tone}">${label}</span></div>`;
+}
+const noticeList = () => (data.notices?.length ? html`<section><h2>Payments you sent</h2><div class="card list">${data.notices.slice(0, 8).map(noticeRow)}</div></section>` : '');
+function openDetails(n) {
+  const input = (name, label, value, max) => html`<label for="d-${name}">${label}</label><input id="d-${name}" name="${name}" maxlength="${max}" autocomplete="off" value="${value}">`;
+  mount(sheet, html`<div class="row"><h2 id="sheet-title">Payment of ${money(n.amountMinor, n.currency)}</h2><button class="x" type="button" data-close aria-label="Close">${icon('close', 20)}</button></div>
+    ${n.status === 'asked' ? html`<p class="sub">Office: “${n.officeNote}”</p>` : ''}
+    <form class="pad report" novalidate data-details-form="${n.id}">
+      ${n.method === 'cash' ? '' : input('transactionId', 'Transaction ID', n.transactionId, 60)}
+      ${input('reference', n.method === 'cash' ? 'Who did you give it to?' : 'Reference you used', n.reference, 80)}
+      ${input('senderName', n.method === 'cash' ? 'Who paid?' : 'Name on the account you paid from', n.senderName, 120)}
+      <p class="err" role="alert"></p><button class="btn">Send to the office</button></form>`);
+  sheet.showModal();
+}
+sheet.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const value = (name) => form.elements[name]?.value.trim() || '';
+  const button = form.querySelector('.btn');
+  if (!value('transactionId') && !value('reference') && !value('senderName')) { form.querySelector('.err').textContent = 'Fill in at least one.'; return; }
+  button.disabled = true;
+  try { await api('payDetails', { id: form.dataset.detailsForm, transactionId: value('transactionId'), reference: value('reference'), senderName: value('senderName') }); } catch (e) { button.disabled = false; form.querySelector('.err').textContent = e.message; return; }
+  await reload();
+  show();
+});
 
 /* Messages with the office. The topic decides which of its staff see them. */
 const TOPIC = { general: 'Something else', rent: 'Rent and payments', repair: 'A repair', lease: 'My lease' };
@@ -177,6 +365,7 @@ function updates() {
     ...(sum.next && days(sum.next.dueDate) <= 7 ? [{ id: `next-${sum.next.id}`, icon: 'calendar', title: 'Payment due soon', text: `${sum.next.description}, ${money(sum.next.leftMinor, sum.next.currency)} on ${date(sum.next.dueDate)}`, href: '#payments' }] : []),
     ...sum.current.filter((l) => days(l.terminatedOn || l.endDate) <= 60).map((l) => ({ id: `lease-${l.id}-${l.terminatedOn || l.endDate}`, icon: 'lease', title: 'Your lease ends soon', text: `${place(l)}, on ${date(l.terminatedOn || l.endDate)}`, href: '#lease' })),
     ...(data.repairs || []).filter((r) => repairMoved(r) && !(r.resolvedAt && days(r.resolvedAt.slice(0, 10)) < -30)).map((r) => ({ id: repairKey(r), icon: 'wrench', title: `${r.title}: ${(REPAIR[r.status] || REPAIR.open)[0].toLowerCase()}`, text: repairNote(r), href: '#repairs' })),
+    ...(data.notices || []).filter((n) => ['asked', 'refused'].includes(n.status) && days(n.at.slice(0, 10)) >= -30).map((n) => ({ id: `notice-${n.id}-${n.status}`, icon: 'alert', title: n.status === 'asked' ? 'The office has a question about your payment' : 'Payment not received', text: `${money(n.amountMinor, n.currency)}: ${n.officeNote}`, href: '#payments' })),
     ...data.payments.filter((p) => days(p.paidOn) >= -30).map((p) => ({ id: `pay-${p.id}`, icon: 'receipt', title: 'Payment recorded', text: `${money(p.amountMinor, p.currency)} on ${date(p.paidOn)}`, href: '#payments' })),
   ];
 }
@@ -223,6 +412,7 @@ async function refresh() {
   const last = data.messages?.at(-1)?.id;
   got.repairs ??= data.repairs;
   got.messages ??= data.messages;
+  keepExtras(got);
   const changed = records(got) !== records(data);
   data = got;
   sum = summarise(data, ymd());
@@ -233,7 +423,7 @@ async function refresh() {
     if (changed) mount(news, html`${updateList()}`);
     if (data.messages.at(-1)?.id !== last) { const box = $('[data-bubbles]'); mount(box, html`${bubbles()}`); box.scrollTop = box.scrollHeight; }
     markSeen();
-  } else if (changed && !sheet.open) { const top = main.scrollTop; show(false); main.scrollTop = top; }
+  } else if (changed && !sheet.open && view() !== 'pay') { const top = main.scrollTop; show(false); main.scrollTop = top; }
   drawTabs();
 }
 setInterval(refresh, 20_000);
@@ -246,6 +436,7 @@ const officeDetails = () => {
   return html`
     ${waNumber(c.phone) ? html`<section class="card"><h2>Message on WhatsApp</h2><p class="sub">Your name and home are already filled in.</p><a class="btn wa" href="${waLink(c.phone, text)}" target="_blank" rel="noopener">${icon('message', 18)} Write a message</a></section>` : ''}
     ${c.phone || c.email || c.address ? html`<section class="card">${dl([['Phone', c.phone ? html`<a href="tel:${c.phone}">${c.phone}</a>` : ''], ['Email', c.email ? html`<a href="mailto:${c.email}">${c.email}</a>` : ''], ['Address', c.address]])}</section>` : html`<p class="card sub">${c.name} hasn’t added its contact details yet.</p>`}
+    ${canPhoto() ? html`<section class="card row" data-portrait></section>` : ''}
     <button class="link" type="button" data-signout>Sign out</button>`;
 };
 
@@ -255,7 +446,7 @@ const head = (title) => html`<header class="row"><h1>${title}</h1>${refreshButto
 /** Reload, unless something is being typed (then only the lists are updated) or there is no connection. */
 async function refreshNow(button) {
   button.disabled = true;
-  const typing = [...main.querySelectorAll('textarea, input:not([type=hidden]):not([type=checkbox])')].some((f) => f.value.trim());
+  const typing = picked.length > 0 || [...main.querySelectorAll('textarea, input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file])')].some((f) => f.value !== f.defaultValue);
   if (navigator.onLine && !typing) return location.reload();
   if (navigator.onLine) await refresh();
   button.disabled = false;
@@ -267,14 +458,50 @@ async function refreshNow(button) {
   button.closest('.row').after(note);
 }
 
+function thanksForPaying() {
+  const done = paid;
+  paid = null;
+  return done ? html`<section class="card" role="status"><h2>Sent to the office</h2><p class="sub">They will check that the money arrived. What you owe changes once they confirm it, and your receipt shows here.</p>${lostNote(done.lost)}</section>` : '';
+}
+
 const VIEWS = {
+  pay: () => {
+    const leases = sum.current.length ? sum.current : data.leases;
+    const set = { mobile_money: data.payTo?.momo?.number, bank_transfer: data.payTo?.bank?.account, cash: data.payTo?.cash };
+    const methods = [...PAY_WITH].sort((a, b) => Boolean(set[b]) - Boolean(set[a]));
+    const left = Math.max(0, sum.owedMinor - waitingMinor());
+    return html`
+      <div class="view">${head('Make a payment')}
+        <p class="sub">The portal doesn’t take money. Pay with one of these, then tell the office here.</p>
+        ${waiting().length ? html`<p class="card sub" role="note">You already sent ${money(waitingMinor())} that the office is checking. Only send a new one if you paid again.</p>` : ''}
+        <form class="view-form report" novalidate data-pay>
+          <section class="card"><fieldset><legend><h2>1. How will you pay?</h2></legend>
+            <div class="choices">${methods.map((m, i) => html`<label><input type="radio" name="method" value="${m}" data-method ${i ? '' : 'checked'}><span>${m === 'other' ? 'Another way' : PAYMENT_METHODS[m].label}</span></label>`)}</div></fieldset>
+            <div data-steps aria-live="polite"></div></section>
+          <section class="card pad"><h2>2. After you have paid</h2>
+            ${leases.length > 1 ? html`<label for="leaseId">Which home?</label><select id="leaseId" name="leaseId">${leases.map((l) => html`<option value="${l.id}">${place(l) || l.reference}</option>`)}</select>` : html`<input type="hidden" name="leaseId" value="${leases[0]?.id || ''}">`}
+            <label for="amount">Amount you paid (${symbol()})</label><input id="amount" name="amount" inputmode="decimal" autocomplete="off" value="${left ? fromMinor(left, currency()).toFixed(2) : ''}" aria-describedby="err">
+            <label for="paidOn">Day you paid</label><input id="paidOn" name="paidOn" type="date" max="${ymd()}" value="${ymd()}">
+            <div class="fields" data-for="mobile_money bank_transfer other"><label for="transactionId">Transaction ID</label><input id="transactionId" name="transactionId" maxlength="60" autocomplete="off" aria-describedby="txn-hint"><p class="sub" id="txn-hint">It is in the message or receipt you got after paying.</p></div>
+            <label for="reference">Reference you used</label><input id="reference" name="reference" maxlength="80" autocomplete="off">
+            <label for="senderName">Name on the account you paid from</label><input id="senderName" name="senderName" maxlength="120" autocomplete="name">
+            <div class="fields" data-for="mobile_money"><label for="momoNetwork">Network you paid from</label><select id="momoNetwork" name="momoNetwork">${Object.entries(MOMO_NETWORKS).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select>
+              <label for="senderNumber">Number you paid from (optional)</label><input id="senderNumber" name="senderNumber" inputmode="tel" maxlength="20" autocomplete="tel"></div>
+            <label for="note">Note (optional)</label><textarea id="note" name="note" rows="2" maxlength="500"></textarea>
+            ${picker('Add a screenshot or receipt (optional)', PAYMENT_PHOTOS)}
+            <p class="err" id="err" role="alert"></p>
+            <button class="btn">Tell the office I have paid</button></section>
+        </form>
+      </div>`;
+  },
   home: () => html`
     <div class="view">
       <section class="hero"><div class="row">${brand(data.company.name, data.company.logo)}${refreshButton()}</div>
         <h1>${sum.owedMinor ? `Hello ${firstName()}, you owe` : `Hello ${firstName()}, you are up to date`}</h1>
         <p class="big"><small>${symbol()}</small>${amount(sum.owedMinor)}</p>
         <p>${sum.overdueMinor ? `${money(sum.overdueMinor)} of this is overdue.` : sum.owedMinor ? 'Due today.' : sum.next ? `Nothing to pay until ${date(sum.next.dueDate)}.` : 'Nothing to pay.'}</p>
-        ${sum.owedMinor ? html`<a class="btn" href="#contact">Contact the office to pay</a>` : ''}
+        ${waiting().length ? html`<p>${money(waitingMinor())} you sent is being checked by the office.</p>` : ''}
+        ${canPay() ? html`<a class="btn" href="#pay">Make a payment</a>` : sum.owedMinor ? html`<a class="btn" href="#contact">Contact the office to pay</a>` : ''}
       </section>
       ${sum.due.length ? html`<section><h2>To pay now</h2><div class="card list">${sum.due.map(chargeRow)}</div></section>` : ''}
       ${sum.creditMinor ? html`<section class="card row"><div><h2>Credit</h2><p class="sub">Paid in advance, not yet used</p></div><strong class="num">${money(sum.creditMinor)}</strong></section>` : ''}
@@ -285,7 +512,9 @@ const VIEWS = {
     </div>`,
   payments: () => html`
     <div class="view">${head('Payments')}
-      <section class="card"><p class="sub">Total paid</p><p class="big">${money(sum.paidMinor)}</p><p class="sub">${sum.owedMinor ? `${money(sum.owedMinor)} still to pay` : 'Everything due so far is paid'}</p></section>
+      ${thanksForPaying()}
+      <section class="card"><p class="sub">Total paid</p><p class="big">${money(sum.paidMinor)}</p><p class="sub">${sum.owedMinor ? `${money(sum.owedMinor)} still to pay` : 'Everything due so far is paid'}</p>${canPay() ? html`<a class="btn gap" href="#pay">Make a payment</a>` : ''}</section>
+      ${noticeList()}
       <section><h2>Receipts</h2><div class="card list">${data.payments.length ? data.payments.map(payment) : html`<p class="sub">Your receipts show here once the office records a payment.</p>`}</div></section>
       <section><h2>Rent and charges</h2><div class="card list">${sum.charges.length ? [...sum.charges].reverse().map(chargeRow) : html`<p class="sub">No charges yet.</p>`}</div></section>
     </div>`,
@@ -295,7 +524,7 @@ const VIEWS = {
     sent = false;
     return html`
       <div class="view">${head('Repairs')}
-        ${thanks ? html`<section class="card" role="status"><h2>Report sent</h2><p class="sub">The office can see it now. Check back here to follow it.</p></section>` : ''}
+        ${thanks ? html`<section class="card" role="status"><h2>Report sent</h2><p class="sub">The office can see it now. Check back here to follow it.</p>${lostNote(thanks.lost)}</section>` : ''}
         <div data-reports aria-live="polite">${reportList()}</div>
         ${sum.current.length ? html`
           <section class="card"><h2>Report a repair</h2>
@@ -308,6 +537,7 @@ const VIEWS = {
               <input id="title" name="title" maxlength="140" autocomplete="off" placeholder="Kitchen tap is leaking" aria-describedby="err" required>
               <label for="description">More details (optional)</label>
               <textarea id="description" name="description" rows="3" maxlength="1000" placeholder="When it started, and when someone can come"></textarea>
+              ${picker('Add photos (optional, up to 4)', REPAIR_PHOTOS)}
               <label class="check"><input type="checkbox" name="urgent"> This is urgent</label>
               <p class="err" id="err" role="alert"></p>
               <button class="btn">Send to the office</button>
@@ -367,23 +597,29 @@ function receipt(p) {
   sheet.showModal();
 }
 
+/** The page asked for, if this company has it. */
+function view() {
+  const asked = location.hash.slice(1);
+  return Object.hasOwn(VIEWS, asked) && (asked !== 'repairs' || canReport()) && (asked !== 'pay' || canPay()) ? asked : 'home';
+}
 function show(focus = true) {
   if (!data) return;
-  const asked = location.hash.slice(1);
-  const id = Object.hasOwn(VIEWS, asked) && (asked !== 'repairs' || canReport()) ? asked : 'home';
+  const id = view();
+  picked = [];
   if (sheet.open) sheet.close();
   mount(main, VIEWS[id]());
   main.scrollTop = 0;
   tabs.hidden = false;
   if (id === 'contact' && canMessage()) { const box = $('[data-bubbles]'); box.scrollTop = box.scrollHeight; markSeen(); }
   if (id === 'repairs') markRepairsSeen();
+  if (id === 'pay') payMethod($('[data-pay]'));
+  drawPortrait();
   drawTabs();
   if (focus) main.focus({ preventScroll: true });
 }
 
 function drawTabs() {
-  const asked = location.hash.slice(1);
-  const id = Object.hasOwn(VIEWS, asked) && (asked !== 'repairs' || canReport()) ? asked : 'home';
+  const id = view() === 'pay' ? 'payments' : view();
   const count = counts();
   mount(tabs, html`${[['home', 'home', 'Home'], ['payments', 'receipt', 'Payments'], ...(canReport() ? [['repairs', 'wrench', 'Repairs']] : []), ['lease', 'lease', 'Lease'], ['contact', 'message', canMessage() ? 'Messages' : 'Contact']].map(([t, i, label]) => html`<a href="#${t}" ${t === id ? html`aria-current="page"` : ''}>${icon(i, 22)}${label}${count[t] ? html`<b class="count" aria-label="${count[t]} new">${count[t] > 9 ? '9+' : count[t]}</b>` : ''}</a>`)}`);
 }
@@ -392,12 +628,22 @@ document.addEventListener('click', async (event) => {
   const b = event.target.closest('button');
   if (event.target === sheet || b?.hasAttribute('data-close')) sheet.close();
   else if (b?.dataset.receipt) receipt(data.payments.find((p) => p.id === b.dataset.receipt));
-  else if (b?.hasAttribute('data-print')) window.print();
+  else if (b?.dataset.photos) openPhotos(b.dataset.photos);
+  else if (b?.dataset.details) openDetails(data.notices.find((n) => n.id === b.dataset.details));
+  else if (b?.dataset.unpick) { picked.splice(Number(b.dataset.unpick), 1); drawThumbs(); }
+  else if (b?.dataset.copy) {
+    try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.parentElement.querySelector('strong')); b.textContent = 'Selected'; }
+  } else if (b?.hasAttribute('data-remove-portrait')) {
+    if (b.dataset.sure === undefined) { b.dataset.sure = ''; b.textContent = 'Press again to remove'; return; }
+    b.disabled = true;
+    try { await api('removePhoto'); data.photos = data.photos.filter((f) => f.kind !== 'profile'); drawPortrait(); } catch (e) { b.disabled = false; $('[data-portrait] .err').textContent = e.message; }
+  } else if (b?.hasAttribute('data-print')) window.print();
   else if (b?.hasAttribute('data-retry')) start();
   else if (b?.hasAttribute('data-refresh')) refreshNow(b);
   else if (b?.hasAttribute('data-signout')) {
     try { await api('signout'); } catch (e) { b.textContent = e.message; return; }
     data = null;
+    loaded.clear();
     history.replaceState(null, '', location.pathname);
     signIn();
   }

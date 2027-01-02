@@ -12,7 +12,11 @@
  *   setup   { ref, code, pin } → signs in (HttpOnly cookie)
  *   signin  { ref, pin }       → signs in
  *   data    {}                 → that tenant's own records only
- *   report  { leaseId, category, title, description, urgent } → a repair in their home
+ *   report  { leaseId, category, title, description, urgent } → { id } a repair in their home
+ *   pay     { leaseId, amountMinor, method, paidOn, … }       → { id } "I have paid": the office checks and records it
+ *   payDetails { id, transactionId, reference, senderName }   → details they left out
+ *   addPhoto { kind: repair|payment|profile, entity, data }   → { id }; data is a small base64 JPEG
+ *   photo   { id } → { data }        removePhoto {} → their own portrait
  *   messages { seen? }        → their messages; everything up to `seen` is read
  *   message { topic, text }    → a message to the office
  *   signout {}
@@ -29,6 +33,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE_DAYS = 7;
 const SESSION_DAYS = 30;
 const COOKIE = 'fie_portal';
+const PHOTO_MAX = 800_000; // base64 characters, about 600 KB
 const json = (status, body, cookie) => ({ status, body, cookie });
 const same = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
 
@@ -127,7 +132,9 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
     const repairs = await svc('svc_portal_repairs', who).catch(() => null);
     // Messages (migration 0022): the same.
     const messages = await svc('svc_portal_messages', who).catch(() => null);
-    return json(200, { ...r, ...(Array.isArray(repairs) ? { repairs } : {}), ...(Array.isArray(messages) ? { messages } : {}), ref: s.ref });
+    // How to pay, payment notices and photos (migration 0023): the same.
+    const extras = await svc('svc_portal_extras', who).catch(() => null);
+    return json(200, { ...r, ...(extras && Array.isArray(extras.notices) ? extras : {}), ...(Array.isArray(repairs) ? { repairs } : {}), ...(Array.isArray(messages) ? { messages } : {}), ref: s.ref });
   }
   async function messages(input, headers) {
     const s = readSession(headers);
@@ -152,8 +159,31 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
     const description = text(input.description);
     if (title.length < 3 || title.length > 140 || description.length > 1000 || !text(input.leaseId) || input.leaseId.length > 200) return json(400, { error: 'invalid_report' });
     if (await limited('report', headers, 20, 3600)) return json(429, { error: 'too_many_attempts' });
-    await svc('svc_portal_report', { p_ref: s.ref, p_epoch: s.epoch, p_lease: input.leaseId, p_category: text(input.category), p_title: title, p_description: description, p_urgent: input.urgent === true });
+    const r = await svc('svc_portal_report', { p_ref: s.ref, p_epoch: s.epoch, p_lease: input.leaseId, p_category: text(input.category), p_title: title, p_description: description, p_urgent: input.urgent === true });
+    return json(200, { ok: true, id: r?.id });
+  }
+  async function pay(input, headers) {
+    const s = readSession(headers);
+    if (!s) return json(401, { error: 'not_signed_in' });
+    if (await limited('pay', headers, 30, 3600)) return json(429, { error: 'too_many_attempts' });
+    const who = { p_ref: s.ref, p_epoch: s.epoch };
+    const p = Object.fromEntries(['leaseId', 'amountMinor', 'method', 'momoNetwork', 'paidOn', 'senderName', 'senderNumber', 'transactionId', 'reference', 'note']
+      .map((k) => [k, ['string', 'number'].includes(typeof input[k]) ? String(input[k]).slice(0, 500) : '']));
+    if (input.action === 'pay') return json(200, { ok: true, id: (await svc('svc_portal_pay', { ...who, p })).id });
+    if (!UUID.test(input.id || '')) return json(400, { error: 'invalid_request' });
+    await svc('svc_portal_pay_update', { ...who, p_id: input.id, p });
     return json(200, { ok: true });
+  }
+  async function photo(input, headers) {
+    const s = readSession(headers);
+    if (!s) return json(401, { error: 'not_signed_in' });
+    const who = { p_ref: s.ref, p_epoch: s.epoch };
+    if (input.action === 'photo') return UUID.test(input.id || '') ? json(200, await svc('svc_portal_photo', { ...who, p_id: input.id })) : json(400, { error: 'invalid_request' });
+    if (await limited('photo', headers, 60, 3600)) return json(429, { error: 'too_many_attempts' });
+    if (input.action === 'removePhoto') { await svc('svc_portal_photo_remove', who); return json(200, { ok: true }); }
+    const { kind, entity = '', data: image } = input;
+    if (!['repair', 'payment', 'profile'].includes(kind) || typeof entity !== 'string' || entity.length > 200 || typeof image !== 'string' || image.length > PHOTO_MAX || !image.startsWith('/9j/')) return json(400, { error: 'invalid_photo' });
+    return json(200, { ok: true, id: (await svc('svc_portal_photo_add', { ...who, p_kind: kind, p_entity: entity, p_data: image })).id });
   }
 
   return async function handle({ method, headers = {}, body }) {
@@ -169,11 +199,13 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
       if (input.action === 'messages') return await messages(input, headers);
       if (input.action === 'message') return await message(input, headers);
       if (input.action === 'report') return await report(input, headers);
+      if (['pay', 'payDetails'].includes(input.action)) return await pay(input, headers);
+      if (['addPhoto', 'photo', 'removePhoto'].includes(input.action)) return await photo(input, headers);
       if (!['info', 'setup', 'signin'].includes(input.action) || !UUID.test(input.ref || '')) return json(400, { error: 'invalid_request' });
       return await { info, setup, signin }[input.action](input, headers);
     } catch (e) {
       const code = e.code || 'server_error';
-      return json({ no_access: 403, outside_clearance: 403, not_found: 404, not_signed_in: 401, invalid_report: 400, no_current_lease: 409, too_many_reports: 429, invalid_message: 400, too_many_messages: 429 }[code] || 502, { error: code });
+      return json({ no_access: 403, outside_clearance: 403, not_found: 404, not_signed_in: 401, invalid_report: 400, no_current_lease: 409, too_many_reports: 429, invalid_message: 400, too_many_messages: 429, invalid_payment: 400, invalid_photo: 400, already_sent: 409, already_reviewed: 409, too_many_payments: 429, too_many_photos: 429 }[code] || 502, { error: code });
     }
   };
 }
@@ -183,7 +215,7 @@ export default async function handler(req, res) {
   if (body === undefined) {
     const chunks = [];
     let size = 0;
-    for await (const chunk of req) { size += chunk.length; if (size > 12_000) break; chunks.push(chunk); }
+    for await (const chunk of req) { size += chunk.length; if (size > PHOTO_MAX + 2000) break; chunks.push(chunk); }
     body = Buffer.concat(chunks).toString('utf8');
   }
   const r = await createPortal()({ method: req.method, headers: req.headers, body }).catch(() => json(500, { error: 'server_error' }));

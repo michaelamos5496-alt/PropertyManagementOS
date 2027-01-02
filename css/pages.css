@@ -549,3 +549,18 @@ a.kpi:hover { background: rgba(255, 255, 255, 0.1); }
   .threads__back { display: inline-flex; }
   .threads.has-thread .threads__list, .threads:not(.has-thread) .threads__open { display: none; }
 }
+
+/* Payments to confirm, and photos from the tenant portal. */
+.pay-notice { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--color-line); }
+.pay-notice:last-child { border-bottom: 0; }
+.pay-notice__main { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.pay-notice .btn { flex: none; }
+.pay-notice__flag { display: flex; align-items: center; gap: 6px; color: var(--color-warning); font-weight: 600; }
+.tenant-photos { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 18px; }
+.tenant-photos button { padding: 0; border: 1px solid var(--color-line); border-radius: 12px; overflow: hidden; background: none; cursor: zoom-in; }
+.tenant-photos img { display: block; width: 112px; height: 112px; object-fit: cover; }
+.tenant-photo-full { display: block; max-width: 100%; max-height: 68vh; margin: 0 auto; border-radius: 12px; }
+.tenant-portrait-box { display: grid; justify-items: center; gap: 8px; flex: none; }
+.tenant-portrait { width: 88px; height: 88px; border-radius: 50%; object-fit: cover; }
+.tenant-portrait__tools { display: flex; gap: 6px; }
+.tenant-portrait__tools label { position: relative; cursor: pointer; } .tenant-portrait__tools label:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }

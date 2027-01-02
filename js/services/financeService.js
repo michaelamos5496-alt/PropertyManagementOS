@@ -616,6 +616,7 @@ export async function recordPayment(orgId, input) {
     purpose: excess > 0 && !lines.length ? 'advance' : 'rent',
     notes: text(input.notes, 500),
     attachment,
+    ...(input.noticeId ? { noticeId: text(input.noticeId, 60) } : {}), // the tenant's notice it came from
     status: 'confirmed',
     verification: 'manual',
     receivedBy: actor(),

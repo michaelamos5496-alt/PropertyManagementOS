@@ -14,6 +14,7 @@ import {
   PAYMENT_STATUS, statusOf, selectFilter, searchFilter, bindFilters, queryNav, pageHead, kpi, manualNotice,
 } from '../components/financeViews.js';
 import { openReversePaymentForm } from '../components/financeForms.js';
+import { noticesToCheck } from '../services/paymentNotices.js';
 import { sendReceipt } from '../components/sendOnWhatsApp.js';
 
 const LIMIT = 250;
@@ -39,6 +40,7 @@ export default async function paymentsPage(ctx) {
 
   const page = html`
     ${pageHead({ meta: 'Finance', title: 'Payments', lede: 'Money received from tenants, recorded by staff. Each payment is split across the charges it settles, and has its own receipt.' })}
+    ${noticesToCheck().length ? html`<div class="notice notice--warning" style="margin-bottom:20px">${icon('alert', 16)}<span>${pluralize(noticesToCheck().length, 'payment')} from the tenant portal to check. <a href="#/confirm-payments">Open payments to confirm</a></span></div>` : ''}
     <div class="kpi-grid">
       ${kpi({ label: filtered ? 'Received (filtered)' : 'Received, all time', iconName: 'wallet', value: money(received, { whole: true }), note: pluralize(confirmed.length, 'confirmed payment'), tone: 'success' })}
       ${kpi({ label: 'Unapplied credit', iconName: 'coins', value: money(credit, { whole: true }), note: 'Overpayments and advances held on tenant accounts', href: '#/payments?status=credit' })}

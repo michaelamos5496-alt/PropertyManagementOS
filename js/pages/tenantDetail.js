@@ -23,6 +23,7 @@ import { PAYMENT_STATUS, DEPOSIT_STATUS, statusOf } from '../components/financeV
 import { openApplyCreditForm, openFollowUpForm } from '../components/financeForms.js';
 import { openWhatsApp, greetingName, waNumber, waLink } from '../utils/whatsapp.js';
 import { mountTenantPortalCard } from '../components/tenantPortalCard.js';
+import { mountProfilePhoto } from '../components/tenantPhotos.js';
 import { sendReceipt } from '../components/sendOnWhatsApp.js';
 
 const notFound = () => ({
@@ -68,7 +69,7 @@ export default async function tenantDetailPage(ctx) {
   const page = html`
     <section class="property-head unit-head">
       <div class="row gap-4" style="align-items:center">
-        ${avatar(t.name, { size: 'xl', square: company })}
+        <div class="tenant-portrait-box" data-portrait-box>${avatar(t.name, { size: 'xl', square: company })}</div>
         <div>
           <p class="page-head__meta">${t.typeLabel}${company ? ` · contact ${t.contactName}` : t.occupation ? ` · ${t.occupation}${t.employer ? `, ${t.employer}` : ''}` : ''}</p>
           <h1 class="display page-head__title" style="max-width:none">${t.name}</h1>
@@ -198,6 +199,7 @@ export default async function tenantDetailPage(ctx) {
       }));
       const portalCard = root.querySelector('[data-portal-card]');
       if (portalCard) cleanup.add(mountTenantPortalCard(portalCard, { tenant: t }));
+      mountProfilePhoto(root.querySelector('[data-portrait-box]'), { tenantId: t.id, name: t.name, editable: repo.can('tenants', 'manage') });
       bindLeaseActions(root, cleanup, (id) => t.leases.find((l) => l.id === id));
       return cleanup.run;
     },

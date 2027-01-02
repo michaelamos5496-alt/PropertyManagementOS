@@ -65,6 +65,21 @@ t('a report goes in under the cookie’s own ref', (await post({ ...repair, ref:
 reset({ svc_portal_report: () => reply(400, { message: 'too_many_reports' }) });
 t('the limit on reports is passed on', (await post(repair, { cookie })).status === 429);
 
+// Payment notices and photos (0023).
+reset({ svc_portal_data: { company: {} }, svc_portal_extras: () => reply(404, { message: 'Could not find the function' }) });
+t('before 0023 is run: no payments or photos, and the portal still opens', await post({ action: 'data' }, { cookie }).then((r) => r.status === 200 && !('notices' in r.body)));
+reset({ svc_portal_pay: { id: 'n1' } });
+const notice = { action: 'pay', leaseId: 'l1', amountMinor: 50000, method: 'mobile_money', paidOn: '2027-01-02', status: 'received' };
+t('telling the office needs a signed-in tenant', (await post(notice)).status === 401 && !calls.length);
+t('a payment notice goes in under the cookie’s own ref, and can’t set its own status', (await post({ ...notice, ref: CO }, { cookie })).body.id === 'n1' && calls.at(-1).body.p_ref === REF && !('status' in calls.at(-1).body.p));
+reset({ svc_portal_pay: () => reply(400, { message: 'already_sent' }) });
+t('the same transaction ID twice is passed on', (await post(notice, { cookie })).status === 409);
+reset({ svc_portal_photo_add: { id: 'f1' } });
+const picture = { action: 'addPhoto', kind: 'repair', entity: 'm1', data: '/9j/AAAA' };
+t('a photo needs a signed-in tenant', (await post(picture)).status === 401 && !calls.length);
+t('only small JPEGs of a known kind are taken', (await post({ ...picture, data: 'PHN2Zz4=' }, { cookie })).status === 400 && (await post({ ...picture, kind: 'x' }, { cookie })).status === 400 && (await post({ ...picture, data: `/9j/${'A'.repeat(800_000)}` }, { cookie })).status === 400 && !calls.some((c) => c.body.p_data));
+t('a photo is added under the cookie’s own ref', (await post(picture, { cookie })).body.id === 'f1' && calls.at(-1).body.p_ref === REF);
+
 // The same figures as the office, for every tenant in the sample data.
 const today = ymd();
 const wrong = db.tenants.filter((x) => {
