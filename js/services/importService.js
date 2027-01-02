@@ -220,7 +220,7 @@ export function newPropertyTemplate() {
 const matchType = (v) => {
   const n = norm(v);
   if (!n) return '';
-  const hit = Object.entries(PROPERTY_TYPES).find(([key, t]) => norm(key) === n || norm(t.label) === n)
+  const hit = Object.entries(PROPERTY_TYPES).find(([key, t]) => norm(key) === n || norm(t.label) === n || (t.alias && norm(t.alias) === n))
     || Object.entries(PROPERTY_TYPES).find(([key, t]) => norm(t.label).includes(n) || n.includes(norm(key)));
   return hit ? hit[0] : '';
 };

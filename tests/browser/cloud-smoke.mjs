@@ -797,6 +797,55 @@ await step('tenant payments and photos', async () => {
   await ev(`import('/js/services/repository.js').then((r) => r.deleteRecord('property', '${villa.id}')).then(() => true)`); await sleep(2500);
   check('…and nothing of it stays once deleted', !docOf(KWAHU).units.some((u) => u.propertyId === villa.id));
 
+  // A gated estate: kinds of house, then house numbers by phase or street.
+  const setType = (v) => ev(`(()=>{const e=document.querySelector('#property-form [name=type]');e.value='${v}';e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  await click('[data-action="add-property"]'); await until(`document.querySelector('#property-form')`, 'estate form');
+  await setType('house');
+  check('the two house choices are explained', /One house, let as a home/.test(await ev(`document.querySelector('[data-field=type]').innerText`)));
+  await setType('townhouses');
+  check('…each in a line', /Several houses in one estate/.test(await ev(`document.querySelector('[data-field=type]').innerText`)));
+  for (const [k, v] of Object.entries({ name: 'Cedar Estate', address: '1 Cedar Road', area: 'East Legon', city: 'Accra', owner: 'Kwahu Lettings', 'variants.0.rent': '9000', 'houses.0.phase': 'Phase 1', 'houses.0.numbers': '1-3, 24B' })) await type(`#property-form [name="${k}"]`, v);
+  check('an estate asks for house numbers, not floors', !(await shown('.choice-cards')) && !(await shown('[name=floors]')) && !(await shown('[name="variants.0.count"]')) && await shown('[name="houses.0.numbers"]') && /Creates 4 vacant houses/.test(await ev(`document.querySelector('[data-summary]').textContent`)), await ev(`document.querySelector('[data-summary]').textContent`));
+  await click('[data-house-add]'); await type('#property-form [name="houses.1.phase"]', 'Palm Street'); await type('#property-form [name="houses.1.numbers"]', '40');
+  await ev(`document.querySelector('.estate-houses').scrollIntoView({block:'center'})`); await sleep(500); await shot('03q-estate-form');
+  await viewport(390, 844, true); await ev(`document.querySelector('.estate-houses').scrollIntoView({block:'center'})`); await sleep(600); await shot('03w-estate-form-phone'); await viewport(1440, 960); await sleep(400);
+  await click('[form=property-form][type=submit]'); await until(`!document.querySelector('#property-form')`, 'estate created');
+  await sleep(2500);
+  const cedar = docOf(KWAHU).properties.find((p) => p.name === 'Cedar Estate');
+  check('the estate has its houses', docOf(KWAHU).units.filter((u) => u.propertyId === cedar?.id).map((u) => u.label).join() === 'House 1,House 2,House 3,House 24B,House 40');
+  await ev(`location.hash = '#/properties/${cedar.id}?tab=structure'`); await until(`document.querySelectorAll('.unit-tile').length > 5`, 'estate structure');
+  const panelText = await ev(`document.querySelector('#property-panel').innerText`);
+  check('Structure groups houses by phase or street, without floors', /Phase 1/.test(panelText) && /Palm Street/.test(panelText) && /4 houses/.test(panelText) && !/[Ff]loor|undefined|null|NaN/.test(panelText), panelText);
+  await sleep(1000); await shot('03r-estate-structure');
+  await viewport(390, 844, true); await ev(`document.querySelector('.structure').scrollIntoView({block:'start'})`); await sleep(700); await shot('03v-estate-phone');
+  check('an estate fits a phone', await ev(`document.documentElement.scrollWidth <= innerWidth + 1`));
+  await viewport(1440, 960); await sleep(500);
+  await click('#property-panel [data-action="add-houses"]'); await until(`document.querySelector('#houses-form')`, 'add houses');
+  await type('#houses-form [name=numbers]', '50-51');
+  await ev(`(()=>{const e=document.querySelector('#houses-form [name=houseOwner]');e.value='own';e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  await type('#houses-form [name=owner]', 'Ama Mensah'); await type('#houses-form [name=managementFeePct]', '8');
+  await sleep(400); await shot('03s-add-houses');
+  await click('[form=houses-form][type=submit]'); await until(`!document.querySelector('#houses-form')`, 'houses added'); await sleep(2500);
+  const h50 = docOf(KWAHU).units.find((u) => u.propertyId === cedar.id && u.label === 'House 50');
+  check('a house keeps its own owner', h50?.owner === 'Ama Mensah' && h50.managementFeePct === 8, h50);
+  await ev(`location.hash = '#/properties/${cedar.id}/units/${h50.id}'`); await until(`document.querySelector('#house-owner')`, 'house page');
+  check('its page shows the number and owner', await ev(`document.querySelector('.unit-head h1').textContent`) === 'House 50' && /Ama Mensah/.test(await ev(`document.querySelector('#house-owner').innerText`)));
+  await sleep(800); await shot('03t-estate-house');
+  await click('[data-action="edit"]'); await until(`document.querySelector('#unit-form')`, 'edit house');
+  check('editing a house speaks of houses and phases', /House number/.test(await ev(`document.querySelector('#unit-form').innerText`)) && !(await ev(`[...document.querySelectorAll('#unit-form [name=floorId]')].some((e) => e.offsetParent)`)) && await ev(`document.querySelector('#unit-form [name=owner]').value`) === 'Ama Mensah');
+  await ev(`document.querySelector('#unit-form').closest('.modal').querySelector('[data-modal-close]').click()`); await sleep(600);
+  // A standalone house moves in.
+  const single = await ev(`import('/js/services/repository.js').then((r) => r.createProperty('${KWAHU}', { name: 'Fern House', type: 'house', address: '2 Fern Road', area: 'Osu', city: 'Accra', region: 'Greater Accra', owner: 'Kofi Asare', ownershipType: 'company', manager: 'Kwahu', setup: { layout: 'direct', whole: true }, variants: [{ name: 'Whole house', unitType: 'house', bedrooms: 3, count: '1', rentFrequency: 'monthly' }] })).then((p) => p.id)`);
+  await ev(`location.hash = '#/properties/${single}?tab=structure'`); await until(`document.querySelector('[data-action="move-house"]')`, 'move button');
+  await click('[data-action="move-house"]'); await until(`document.querySelector('#move-house-form')`, 'move form');
+  await ev(`(()=>{const e=document.querySelector('#move-house-form [name=estateId]');e.value='${cedar.id}';e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  await type('#move-house-form [name=number]', '60'); await sleep(300); await shot('03u-move-house');
+  await click('[form=move-house-form][type=submit]'); await until(`document.querySelector('.unit-head h1')?.textContent === 'House 60'`, 'house moved'); await sleep(2500);
+  check('a standalone house moves into the estate', docOf(KWAHU).units.some((u) => u.propertyId === cedar.id && u.label === 'House 60' && u.owner === 'Kofi Asare') && Boolean(docOf(KWAHU).properties.find((p) => p.id === single).archivedAt));
+  await ev(`location.hash = '#/properties'`); await sleep(500);
+  for (const id of [cedar.id, single]) await ev(`import('/js/services/repository.js').then((r) => r.deleteRecord('property', '${id}')).then(() => true)`);
+  await sleep(2500);
+
   // The app icon follows the company's logo.
   state.icon = { version: '' };
   const setLogo = (logo) => ev(`(async()=>{const r=await import('/js/services/repository.js');const d=(await import('/js/services/demoDatabase.js')).db.organisations[0];await r.updateCompanyProfile(d.id,{...d,logo:${logo}});return true})()`);

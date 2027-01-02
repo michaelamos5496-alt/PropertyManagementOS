@@ -477,3 +477,23 @@ a.unit-tile { color: inherit; text-decoration: none; }
 .is-whole-house .variant-row { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-right: 0; }
 .house-parts { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--color-line); }
 @media (max-width: 640px) { .is-whole-house .variant-row { grid-template-columns: 1fr 1fr; } }
+
+/* ---- A gated estate: kinds of house, then house numbers by phase or street -------- */
+.is-estate .form-section:has([data-variant-rows]) > .form-section__lede,
+.is-estate .choice-cards,
+.is-estate .variant-row :is([data-field$=".unitType"], [data-field$=".bedSpaces"], [data-field$=".rentMax"], [data-field$=".count"]) { display: none; }
+.estate-houses { display: grid; gap: var(--space-2); justify-items: start; margin-top: var(--space-4); }
+.estate-houses[hidden] { display: none; }
+.estate-houses > [data-house-rows] { width: 100%; display: grid; gap: var(--space-3); }
+.house-row { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: var(--space-3); align-items: start; }
+.house-row--kinds { grid-template-columns: 1fr 1.4fr 1fr auto; }
+.house-row > .icon-btn { margin-top: 30px; }
+@media (max-width: 640px) {
+  .house-row, .house-row--kinds { grid-template-columns: 1fr auto; }
+  .house-row > .field { grid-column: 1; }
+  .house-row > .icon-btn { grid-column: 2; grid-row: 1; }
+}
+@media (min-width: 641px) {
+  .is-estate .variant-row { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr) auto; }
+  .is-estate .variant-row [data-field$=".name"] { grid-column: auto; }
+}

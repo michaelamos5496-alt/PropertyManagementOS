@@ -34,6 +34,7 @@ import { describeLease, describeTenant } from './tenancyService.js';
 import { occupancyOf, leaseStatus, daysUntil } from './metrics.js';
 import { chargeView, paymentView, outstandingOfCharges } from './ledger.js';
 import { WHOLE_HOUSE, isWhole, unitName } from '../utils/unitName.js';
+import { parseHouseNumbers, houseLabel } from '../utils/houseNumbers.js';
 
 /* ---------------------------------------------------------------------- */
 /* Validation                                                              */
@@ -356,6 +357,8 @@ function documentRecord(propertyId, orgId, doc) {
  * A variant with bedSpaces > 1 makes each room that many beds, each let on
  *   its own lease (room A-101 → beds A-101-A, A-101-B …).
  * Without variants, setup may instead carry { unitsPerFloor, units, unitType, rent, rentFrequency }.
+ * An estate: setup { layout: 'estate', houses: [{ phase, numbers, variant }] }, where `numbers`
+ *   is "1-40, 42, 24B" and `variant` the position of the kind of house in input.variants.
  * input.documents: [{ name, category, fileType, sizeKb }] (records only)
  */
 /** The property rules without saving anything (a spreadsheet import checks its details first). */
@@ -369,6 +372,7 @@ export async function createProperty(orgId, input) {
   const fields = propertyFields(input, orgId);
 
   const setup = input.setup || { layout: 'empty' };
+  const houses = setup.layout === 'estate' ? estatePlan(setup.houses, (input.variants || []).length) : null;
   const layout = ['building', 'direct', 'empty'].includes(setup.layout) ? setup.layout : 'empty';
   const usingVariants = Array.isArray(input.variants) && input.variants.length > 0;
   let unitSpec = null;
@@ -423,7 +427,14 @@ export async function createProperty(orgId, input) {
   const records = variants.map((v) => ({ variant: addVariantRecord(property, v.fields), count: v.count }));
 
   let created = 0;
-  if (records.length && layout === 'building' && plan) {
+  if (houses) {
+    const phases = new Map();
+    for (const h of houses) {
+      const key = h.phase.toLowerCase();
+      if (h.phase && !phases.has(key)) phases.set(key, addPhase(property, h.phase));
+      created += addHouseRecords(property, h.labels, records[h.variant] ? unitSpecFromVariant(records[h.variant].variant) : { type: 'house' }, phases.get(key));
+    }
+  } else if (records.length && layout === 'building' && plan) {
     // Floor by floor, exactly as planned.
     const building = addBuildingRecord(property, { name: unitSpec.buildingName, code: 'A' });
     plan.forEach((row, level) => {
@@ -462,7 +473,7 @@ export async function createProperty(orgId, input) {
 
   logActivity({
     organisationId: orgId, propertyId: id, type: 'property', title: 'Property added',
-    detail: `${fields.name}${created ? ` · ${created} ${created === 1 ? 'unit' : 'units'} created` : ''}`,
+    detail: `${fields.name}${created ? ` · ${created} ${houses ? (created === 1 ? 'house' : 'houses') : created === 1 ? 'unit' : 'units'} created` : ''}`,
   });
   commit({ type: 'property:created', id });
   return clone(describeProperty(byId(db.properties, id)));
@@ -864,7 +875,7 @@ function planLabels(property, { buildingId = null, floorId = null, level = null,
     }
   }
   const prefix = { room: 'R', selfContained: 'SC', chamberHall: 'CH', house: 'H', office: 'O', shop: 'S', storage: 'ST', apartment: 'A' }[unitType] || 'U';
-  const fallback = building && Number.isFinite(lvl)
+  const fallback = property.type === 'townhouses' && (unitType || 'house') === 'house' ? (n) => `House ${n}` : building && Number.isFinite(lvl)
     ? (n) => `${building.code}-${levelCode(lvl)}${String(n).padStart(2, '0')}`
     : (n) => `${prefix}-${String(n).padStart(2, '0')}`;
   const labels = suggestLabels({
@@ -1042,6 +1053,7 @@ function addUnitRecord(property, input) {
     room: input.room || null,
     bed: input.bed || null,
     gender: HOSTEL_GENDERS[input.gender] && !genderLocked() ? input.gender : '',
+    ...(input.owner ? { owner: input.owner, ownerPhone: input.ownerPhone || '', ownerEmail: input.ownerEmail || '', managementFeePct: input.managementFeePct ?? null } : {}),
     leaseId: null,
     createdAt: new Date().toISOString(),
     archivedAt: null,
@@ -1118,7 +1130,177 @@ function unitFields(property, input, existing = null) {
     images,
     description: text(input.description).slice(0, 600),
     gender: unitGender(input, existing),
+    ...houseOwner(property, input, existing),
   };
+}
+
+/* ---------------------------------------------------------------------- */
+/* Estates: houses by phase or street, each with its own owner if need be  */
+/* ---------------------------------------------------------------------- */
+
+/**
+ * A house in an estate may belong to someone other than the estate's owner.
+ * input.houseOwner: 'own' (with owner, ownerPhone, ownerEmail, managementFeePct)
+ * or 'estate'. Left out: unchanged.
+ */
+function houseOwner(property, input, existing = null) {
+  if (property.type !== 'townhouses' || !['own', 'estate'].includes(input.houseOwner)) return {};
+  if (input.houseOwner === 'estate') return existing?.owner ? { owner: '', ownerPhone: '', ownerEmail: '', managementFeePct: null } : {};
+  const owner = text(input.owner).slice(0, 120);
+  if (!owner) fail('Enter the owner’s name.', 'owner');
+  const ownerPhone = text(input.ownerPhone).replace(/[\s-]/g, '');
+  if (ownerPhone && !GH_PHONE.test(ownerPhone)) fail('Enter a Ghana number, e.g. 024 412 3456 or +233 24 412 3456.', 'ownerPhone');
+  const ownerEmail = text(input.ownerEmail);
+  if (ownerEmail && !EMAIL.test(ownerEmail)) fail('Enter a valid email address.', 'ownerEmail');
+  return { owner, ownerPhone, ownerEmail, managementFeePct: optionalNumber(input.managementFeePct, { field: 'managementFeePct', label: 'Management fee', min: 0, max: 50 }) };
+}
+
+/** "2" → "Phase 2"; anything else as typed. */
+const phaseName = (v) => { const t = text(v).replace(/\s+/g, ' ').slice(0, 60); return /^\d+$/.test(t) ? `Phase ${t}` : t; };
+
+/** The houses of a new estate, checked in full before anything is saved. */
+function estatePlan(rows, kinds) {
+  const used = new Set();
+  let total = 0;
+  const plan = (Array.isArray(rows) ? rows : []).slice(0, 40).map((row, i) => {
+    const at = `houses.${i}.numbers`;
+    const { labels, problem } = parseHouseNumbers(row.numbers);
+    if (problem) fail(problem, at);
+    const again = labels.find((l) => used.has(l.toLowerCase()));
+    if (again) fail(`${again} is already in the estate. If two phases both have it, add the phase, e.g. “P2-${again.replace(/^House /, '')}”.`, at);
+    labels.forEach((l) => used.add(l.toLowerCase()));
+    total += labels.length;
+    const variant = Number(row.variant) || 0;
+    return { phase: phaseName(row.phase), labels, variant: variant >= 0 && variant < kinds ? variant : 0 };
+  }).filter((h) => h.phase || h.labels.length);
+  if (total > 400) fail('Create at most 400 houses at once.', 'houses.0.numbers');
+  const short = plan.find((h) => h.phase.length === 1);
+  if (short) fail('Write the phase or street in full, e.g. Phase 2.', 'houses.0.phase');
+  return plan;
+}
+
+/** A phase or street: kept as a building with a single level, which people never see. */
+function addPhase(property, name) {
+  const building = addBuildingRecord(property, buildingFields(property, { name }));
+  addFloorRecord(building, { level: 0, name: defaultFloorName(0, 1) });
+  return building;
+}
+
+/** Where a house in this phase sits (null: directly in the estate). */
+function phasePlace(building) {
+  if (!building) return { buildingId: null, floorId: null };
+  const floor = liveFloorsOf(building.id)[0] || addFloorRecord(building, { level: 0, name: defaultFloorName(0, 1) });
+  return { buildingId: building.id, floorId: floor.id };
+}
+
+function addHouseRecords(property, labels, { bedSpaces: _beds, ...spec }, phase) {
+  const place = labels.length ? phasePlace(phase) : {};
+  for (const label of labels) addUnitRecord(property, { ...spec, label, ...place });
+  return labels.length;
+}
+
+/** input.phaseId: '' (none), 'new' (with phase) or a building id. Nothing is saved here. */
+function choosePhase(estate, input) {
+  if (input.phaseId === 'new') {
+    const name = phaseName(input.phase);
+    if (!name) fail('Enter the phase or street.', 'phase');
+    buildingFields(estate, { name }); // unique, long enough
+    return () => addPhase(estate, name);
+  }
+  if (!text(input.phaseId)) return () => null;
+  const phase = requireLive(byId(db.buildings, text(input.phaseId)), 'Phase');
+  if (phase.propertyId !== estate.id) fail('Choose a phase of this estate.', 'phaseId');
+  return () => phase;
+}
+
+const requireEstate = (property) => { if (property.type !== 'townhouses') fail(`${property.name} is not a gated estate.`, 'estateId'); return property; };
+
+/**
+ * Add houses to an estate. input: { numbers, phaseId, phase, variantId,
+ * bedrooms, bathrooms, rent, rentFrequency, houseOwner, owner… }
+ */
+export async function addHouses(propertyId, input) {
+  await latency(200);
+  const estate = requireEstate(requireLive(scopeProperty(propertyId), 'Property'));
+  const { labels, problem } = parseHouseNumbers(input.numbers);
+  if (problem) fail(problem, 'numbers');
+  if (!labels.length && input.phaseId !== 'new') fail('Enter the house numbers, e.g. 1-40 or 12, 14, 24B.', 'numbers');
+  const used = new Set(liveUnitsOf(estate.id).flatMap((u) => [u.label, u.room]).filter(Boolean).map((l) => l.toLowerCase()));
+  const clash = labels.filter((l) => used.has(l.toLowerCase()));
+  if (clash.length) fail(`${clash.slice(0, 3).join(', ')}${clash.length > 3 ? ` and ${clash.length - 3} more` : ''} ${clash.length === 1 ? 'is' : 'are'} already in ${estate.name}. If another phase has the same number, add the phase, e.g. “P2-${clash[0].replace(/^House /, '')}”.`, 'numbers');
+  const variant = text(input.variantId) ? requireLive(byId(db.variants, text(input.variantId)), 'Variant') : null;
+  if (variant && variant.propertyId !== estate.id) fail('Choose a kind of house in this estate.', 'variantId');
+  const base = variant ? unitSpecFromVariant(variant) : { type: 'house', rent: 0, rentFrequency: 'monthly' };
+  const spec = {
+    ...base,
+    bedrooms: optionalNumber(input.bedrooms, { field: 'bedrooms', label: 'Bedrooms', min: 0, max: 20, integer: true }) ?? base.bedrooms,
+    bathrooms: optionalNumber(input.bathrooms, { field: 'bathrooms', label: 'Bathrooms', min: 0, max: 20, half: true }) ?? base.bathrooms,
+    ...(pricesLocked() ? {} : {
+      rent: optionalNumber(input.rent, { field: 'rent', label: 'Rent', min: 0, max: 10_000_000 }) ?? base.rent,
+      rentFrequency: RENT_FREQUENCIES[input.rentFrequency] ? input.rentFrequency : base.rentFrequency,
+    }),
+    ...houseOwner(estate, input),
+  };
+  const phase = choosePhase(estate, input)();
+  const made = addHouseRecords(estate, labels, spec, phase);
+  logActivity({
+    organisationId: estate.organisationId, propertyId: estate.id, type: 'structure', title: made ? 'Houses added' : 'Phase added',
+    detail: [phase?.name, made && (made === 1 ? labels[0] : `${made} houses (${labels[0]} to ${labels.at(-1)})`)].filter(Boolean).join(' · ') || estate.name,
+  });
+  commit({ type: 'unit:created', id: estate.id });
+  return clone({ id: estate.id, name: estate.name, created: made, phase: phase?.name || '' });
+}
+
+// Everything that says which property it is about, and so moves with a house.
+const MOVES_WITH_HOUSE = ['leases', 'charges', 'adjustments', 'payments', 'allocations', 'deposits', 'depositTransactions', 'expenses', 'followUps', 'maintenance', 'documents', 'activities'];
+
+/**
+ * Turn a standalone house into a house of an estate. Its unit keeps its id, so
+ * the tenant, lease, rent, payments and repairs stay with it; the old, empty
+ * property is archived. input: { estateId, phaseId, phase, number }
+ */
+export async function moveIntoEstate(propertyId, input) {
+  await latency(260);
+  const house = requireLive(scopeProperty(propertyId), 'Property');
+  const live = liveUnitsOf(house.id);
+  if (house.type !== 'house' || live.length !== 1 || live[0].room) fail('Only a standalone house let as one home can move into an estate.');
+  const unit = live[0];
+  if (!text(input.estateId)) fail('Choose the estate.', 'estateId');
+  const estate = requireEstate(requireLive(scopeProperty(text(input.estateId), house.organisationId), 'Estate'));
+  const label = houseLabel(input.number);
+  if (!label) fail('Enter the house number.', 'number');
+  if (label.length > 24) fail('Keep the house number under 24 characters.', 'number');
+  if (liveUnitsOf(estate.id).some((u) => [u.label, u.room].some((l) => l?.toLowerCase() === label.toLowerCase()))) fail(`${label} is already in ${estate.name}.`, 'number');
+  const place = phasePlace(choosePhase(estate, input)());
+
+  const now = new Date().toISOString();
+  // Parts archived earlier come along too, so their history isn't left behind.
+  for (const u of db.units.filter((x) => x.propertyId === house.id)) Object.assign(u, { propertyId: estate.id, ...place, variantId: null, archivedWith: null, updatedAt: now });
+  unit.label = label;
+  const where = [house.address, house.gps].filter(Boolean).join(', ');
+  unit.description = [unit.description, house.description, where && `Address: ${where}`].filter(Boolean).join('\n').slice(0, 600);
+  if (!unit.images?.length && house.image && house.image !== DEFAULT_PROPERTY_PHOTO[house.type]) unit.images = [house.image];
+  if (house.owner && house.owner.toLowerCase() !== String(estate.owner || '').toLowerCase()) {
+    Object.assign(unit, { owner: house.owner, ownerPhone: house.ownerPhone || '', ownerEmail: house.ownerEmail || '', managementFeePct: house.managementFeePct ?? null });
+  }
+  for (const name of MOVES_WITH_HOUSE) {
+    for (const r of db[name] || []) {
+      if (r.propertyId !== house.id) continue;
+      r.propertyId = estate.id;
+      if (r.buildingId) r.buildingId = place.buildingId;
+      if (r.floorId) r.floorId = place.floorId;
+      // Costs and repairs of the whole property were this house's own.
+      if (['expenses', 'maintenance', 'activities'].includes(name) && !r.unitId) r.unitId = unit.id;
+      if (name === 'documents') r.name = `${label} · ${r.name}`.slice(0, 120);
+    }
+  }
+  const links = `#/properties/${house.id}`;
+  for (const n of db.notifications || []) if (String(n.href || '').startsWith(links)) n.href = n.href.replace(links, `#/properties/${estate.id}`);
+  Object.assign(house, { archivedAt: now, updatedAt: now });
+  logActivity({ organisationId: estate.organisationId, propertyId: estate.id, unitId: unit.id, type: 'unit', title: 'House moved into the estate', detail: `${house.name} is now ${label}` });
+  logActivity({ organisationId: house.organisationId, propertyId: house.id, type: 'archive', title: 'Moved into an estate', detail: `${house.name} is now ${label}, ${estate.name}` });
+  commit({ type: 'property:moved', id: house.id });
+  return clone({ ...describeUnit(unit), estateId: estate.id, estateName: estate.name, houseName: house.name });
 }
 
 /** A hostel room's own gender ('' = as the hostel). Left out of the input: unchanged. */

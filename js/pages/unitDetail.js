@@ -21,7 +21,7 @@ import { openUnitForm, openSplitBedsForm, openCombineRoomForm, archiveWithConfir
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { tenancyCard, leaseHistoryTable, bindLeaseActions } from '../components/tenancyViews.js';
 import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceViews.js';
-import { isWhole, unitName } from '../utils/unitName.js';
+import { isWhole, isHouseLabel, unitName } from '../utils/unitName.js';
 
 const notFound = (propertyId) => ({
   title: 'Unit not found',
@@ -49,6 +49,7 @@ export default async function unitDetailPage(ctx) {
   // What the member's role lets them change here.
   const editUnit = editable && repo.can('properties', 'manage');
   const fin = repo.can('finance');
+  const noun = isWhole(u.label) || isHouseLabel(u.label) ? 'house' : u.room ? 'bed' : 'unit';
   const let_ = u.status === 'occupied' || Boolean(u.leaseId);
   let photo = 0;
 
@@ -126,7 +127,7 @@ export default async function unitDetailPage(ctx) {
             <span class="gender-row__label">${u.room ? `Room ${u.room} is for` : 'Room for'}</span>
             ${genderSwitch({ value: u.genderOwn ? u.gender : '', inherit: true, hostelGender: p.gender || 'mixed' })}
           </div>` : ''}
-        ${editUnit ? html`<button class="btn btn--ghost btn--sm room-edit" type="button" data-action="edit">${icon('edit', 14)} Edit ${u.room ? 'bed' : 'unit'} details</button>` : ''}
+        ${editUnit ? html`<button class="btn btn--ghost btn--sm room-edit" type="button" data-action="edit">${icon('edit', 14)} Edit ${noun} details</button>` : ''}
         ${let_ ? html`<div class="notice" style="margin-top:16px">${icon('key', 16)}<span>Let to ${u.tenant?.name || 'a tenant'}. Availability changes through the lease.</span></div>` : ''}
       </article>
     </section>
@@ -163,6 +164,17 @@ export default async function unitDetailPage(ctx) {
         ${u.amenities.length ? html`<div class="row gap-2" style="flex-wrap:wrap;margin-bottom:16px">${u.amenities.map((a) => badge(a, 'accent'))}</div>` : html`<p class="subtle" style="margin-bottom:16px">No amenities recorded.</p>`}
         ${u.description ? html`<p class="muted">${u.description}</p>` : html`<p class="subtle">No description yet.</p>`}
       </article>
+
+      ${p.type === 'townhouses' && repo.can('properties') ? html`
+      <article class="card" id="house-owner">
+        ${cardHead('Owner', editUnit ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="edit">${icon('edit', 14)} Edit</button>` : '')}
+        <dl class="kv">
+          <dt>Owner</dt><dd>${(u.owner || p.owner) || html`<span class="subtle">Not recorded</span>`}${u.owner ? '' : html` <span class="meta">(the estate’s owner)</span>`}</dd>
+          ${(u.owner ? u.ownerPhone : p.ownerPhone) ? html`<dt>Phone</dt><dd class="num">${u.owner ? u.ownerPhone : p.ownerPhone}</dd>` : ''}
+          ${(u.owner ? u.ownerEmail : p.ownerEmail) ? html`<dt>Email</dt><dd>${u.owner ? u.ownerEmail : p.ownerEmail}</dd>` : ''}
+          ${(u.owner ? u.managementFeePct : p.managementFeePct) != null ? html`<dt>Management fee</dt><dd>${u.owner ? u.managementFeePct : p.managementFeePct}% of rent collected</dd>` : ''}
+        </dl>
+      </article>` : ''}
 
       ${fin ? html`<article class="card card--flush">
         ${cardHead('Recent rent', u.openChargeId && editable && repo.can('finance', 'manage') ? html`<button class="btn btn--accent btn--sm" type="button" data-action="payment">${icon('wallet', 14)} Record payment</button>` : '')}
@@ -235,7 +247,7 @@ export default async function unitDetailPage(ctx) {
     breadcrumbs: [{ label: 'Properties', href: '#/properties' }, { label: p.name, href: propertyHref }, ...(u.room ? [{ label: `Room ${u.room}`, href: roomHref }] : []), { label: u.room ? `Bed ${u.bed}` : `${unitName(u.label)}` }],
     actions: editable ? [
       { id: 'more', label: 'More', icon: 'more' },
-      { id: 'edit', label: 'Edit unit', icon: 'edit', variant: 'primary' },
+      { id: 'edit', label: noun === 'house' ? 'Edit house' : 'Edit unit', icon: 'edit', variant: 'primary' },
     ] : u.archived && !u.archivedWith && !p.archived ? [
       { id: 'delete', label: 'Delete', icon: 'trash' },
       { id: 'restore', label: 'Restore unit', icon: 'restore', variant: 'primary' },

@@ -27,6 +27,7 @@ import {
 } from './formKit.js';
 import * as repo from '../services/repository.js';
 import { openImportDialog, canImport } from './importDialog.js';
+import { parseHouseNumbers } from '../utils/houseNumbers.js';
 
 const { PROPERTY_TYPES, UNIT_TYPES, RENT_FREQUENCIES, OWNERSHIP_TYPES, PROPERTY_AMENITIES, REGIONS, DOCUMENT_CATEGORIES, PHOTO_LIBRARY, HOSTEL_GENDERS } = repo.catalog;
 
@@ -35,6 +36,8 @@ const LAYOUTS = [
   { id: 'direct', title: 'Rooms or units only', text: 'No buildings or floors: rooms sit directly under the property.', iconName: 'door' },
   { id: 'empty', title: 'Start empty', text: 'Add buildings, floors and rooms afterwards.', iconName: 'layers' },
 ];
+
+const VARIANT_HINT = 'For example “Studio”, “2-bedroom apartment” or “Penthouse”. Leave the rent blank if the price is on request. Halves are allowed for bathrooms.';
 
 const extOf = (name) => (name.includes('.') ? name.split('.').pop().toUpperCase().slice(0, 6) : 'FILE');
 
@@ -46,7 +49,7 @@ function defaultVariants(type) {
   const row = (name, unitType, bedrooms, bathrooms, count, beds = '') => ({ key: rowKey(), name, unitType, bedrooms: bedrooms ?? '', bathrooms: bathrooms ?? '', bedSpaces: String(beds), sizeSqm: '', rent: '', rentMax: '', count: String(count) });
   return {
     apartments: [row('1-bedroom apartment', 'apartment', 1, 1, 4), row('2-bedroom apartment', 'apartment', 2, 2, 4)],
-    townhouses: [row('3-bedroom townhouse', 'house', 3, 3.5, 4)],
+    townhouses: [row('4-bedroom house', 'house', 4, 4, 0)],
     house: [row('Whole house', 'house', 4, 4, 1)],
     rooms: [row('Single room', 'room', 1, 0, 6), row('Self-contained room', 'selfContained', 1, 1, 2)],
     hostel: [row('4-in-a-room', 'room', null, 0, 8, 4), row('2-in-a-room', 'room', null, 1, 4, 2)],
@@ -82,16 +85,22 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
     ${group({
       name: 'variants',
       label: 'Variants: the kinds of unit this property offers',
-      hint: 'For example “Studio”, “2-bedroom apartment” or “Penthouse”. Leave the rent blank if the price is on request. Halves are allowed for bathrooms.',
+      hint: VARIANT_HINT,
       body: html`
         <div class="variant-rows" data-variant-rows></div>
         <div class="variant-rows__foot">
-          <button class="btn btn--secondary btn--sm" type="button" data-variant-add>${icon('plus', 14)} Add another variant</button>
+          <button class="btn btn--secondary btn--sm" type="button" data-variant-add>${icon('plus', 14)} <span data-variant-word>Add another variant</span></button>
           <label class="row gap-2 meta" style="align-items:center">Rent charged
             <select class="input input--sm" name="rentFrequency" style="width:auto">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), 'monthly')}</select>
           </label>
         </div>`,
     })}
+    <div class="estate-houses" data-layout-fields="estate">
+      <p class="field__label">House numbers you manage</p>
+      <p class="field__hint">Write them as 1-40, or 12, 14, 24B. Add a row for each phase or street, or for each kind of house. Leave it blank to add the houses later.</p>
+      <div data-house-rows></div>
+      <button class="btn btn--secondary btn--sm" type="button" data-house-add>${icon('plus', 14)} Add another phase, street or kind</button>
+    </div>
     <div class="floor-plan field" data-layout-fields="building" data-field="floorPlan">
       <div data-floor-plan></div>
       <p class="field__error" role="alert"></p>
@@ -123,7 +132,7 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
         ${section('Property', html`
           <div class="form-grid">
             ${field({ name: 'name', label: 'Property name', full: true, control: html`<input class="input" name="name" value="${p.name || ''}" autocomplete="off" placeholder="e.g. Dzorwulu Heights" maxlength="80" autofocus>` })}
-            ${field({ name: 'type', label: 'Property type', control: html`<select class="input" name="type">${options(Object.entries(PROPERTY_TYPES).map(([k, v]) => [k, v.label]), p.type)}</select>` })}
+            ${field({ name: 'type', label: 'Property type', hint: PROPERTY_TYPES[p.type]?.hint || ' ', control: html`<select class="input" name="type">${options(Object.entries(PROPERTY_TYPES).map(([k, v]) => [k, v.label]), p.type)}</select>` })}
             ${field({ name: 'gender', label: 'Hostel for', hint: 'Rooms follow this unless set on their own. Pink: girls, blue: boys, grey: mixed.', control: html`<select class="input" name="gender" ${repo.genderLocked() ? 'disabled' : ''}>${options(Object.entries(HOSTEL_GENDERS).map(([k, v]) => [k, v.label]), p.gender || 'mixed')}</select>` })}
             ${field({ name: 'code', label: 'Short code', optional: true, hint: 'Shown on unit references. Generated from the name if left blank.', control: html`<input class="input input--caps" name="code" value="${p.code || ''}" maxlength="6" autocomplete="off" placeholder="e.g. DZH" data-caps>` })}
             ${field({ name: 'description', label: 'Description', full: true, optional: true, control: html`<textarea class="input" name="description" maxlength="600" placeholder="What makes this property distinctive? Access, tenants it suits, notes for the team.">${p.description || ''}</textarea>` })}
@@ -172,6 +181,10 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
   const syncGender = () => { form.querySelector('[data-field="gender"]').hidden = !PROPERTY_TYPES[form.elements.type.value]?.byBed; };
   form.elements.type.addEventListener('change', syncGender);
   syncGender();
+  const typeHint = form.querySelector('[data-field="type"] .field__hint');
+  const syncHint = () => { typeHint.textContent = PROPERTY_TYPES[form.elements.type.value]?.hint || ''; };
+  form.elements.type.addEventListener('change', syncHint);
+  syncHint();
   const submit = $('[data-submit]', dialog.element);
   const submitLabel = submit.textContent;
   const photo = mountImagePicker($('[data-photo]', form), {
@@ -188,7 +201,7 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
   form.elements.ownershipType.addEventListener('change', syncOwnership);
   syncOwnership();
 
-  const layoutValue = () => (whole() ? 'direct' : form.elements.layout?.value || 'empty');
+  const layoutValue = () => (whole() ? 'direct' : estate() ? 'estate' : form.elements.layout?.value || 'empty');
 
   /* ---- Variant rows ---- */
   let rows = editing ? [] : defaultVariants(p.type);
@@ -202,13 +215,35 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
   };
   /** A standalone house let to one tenant: only its rooms and rent are asked, and it is its own unit. */
   const whole = () => !editing && form.elements.type.value === 'house' && !form.elements.inParts.checked;
+  /** An estate: its kinds of house, then the house numbers by phase or street. */
+  const estate = () => !editing && form.elements.type.value === 'townhouses';
+  let houseRows = [{ phase: '', numbers: '', variant: '' }];
+  const houseRowsEl = $('[data-house-rows]', form);
+  const readHouses = () => {
+    houseRows = houseRows.map((h, i) => ({
+      phase: form.elements[`houses.${i}.phase`]?.value ?? h.phase, numbers: form.elements[`houses.${i}.numbers`]?.value ?? h.numbers, variant: form.elements[`houses.${i}.variant`]?.value ?? h.variant,
+    }));
+  };
+  const renderHouses = () => {
+    if (!houseRowsEl) return;
+    const kinds = rows.map((r, i) => [r.key, r.name.trim() || `Kind ${i + 1}`]);
+    houseRowsEl.innerHTML = String(html`${houseRows.map((h, i) => html`
+      <div class="house-row ${kinds.length > 1 ? 'house-row--kinds' : ''}">
+        ${field({ name: `houses.${i}.phase`, label: 'Phase or street', optional: true, control: html`<input class="input" name="houses.${i}.phase" value="${h.phase}" maxlength="60" autocomplete="off" placeholder="e.g. Phase 1">` })}
+        ${field({ name: `houses.${i}.numbers`, label: 'House numbers', control: html`<input class="input" name="houses.${i}.numbers" value="${h.numbers}" autocomplete="off" placeholder="e.g. 1-40, 42, 24B">` })}
+        ${kinds.length > 1 ? field({ name: `houses.${i}.variant`, label: 'Kind of house', control: html`<select class="input" name="houses.${i}.variant">${options(kinds, h.variant)}</select>` }) : ''}
+        <button class="icon-btn icon-btn--bare icon-btn--sm" type="button" data-house-remove="${i}" aria-label="Remove row ${i + 1}" ${houseRows.length === 1 ? 'disabled' : ''}>${icon('close', 15)}</button>
+      </div>`)}`);
+  };
+  /** Keep the "Kind of house" choices in step with the kinds above. */
+  const syncHouses = () => { if (estate()) { readHouses(); renderHouses(); } };
   const byBed = () => Boolean(PROPERTY_TYPES[form.elements.type.value]?.byBed);
   const renderRows = () => {
     if (!rowsEl) return;
     const sym = currency().symbol;
     rowsEl.innerHTML = String(html`${rows.map((r, i) => html`
       <div class="variant-row" data-variant-row="${i}">
-        ${field({ name: `variants.${i}.name`, label: 'Variant', control: html`<input class="input" name="variants.${i}.name" value="${r.name}" maxlength="60" autocomplete="off" placeholder="e.g. 2-bedroom apartment" aria-label="Variant ${i + 1} name">` })}
+        ${field({ name: `variants.${i}.name`, label: estate() ? 'Kind of house' : 'Variant', control: html`<input class="input" name="variants.${i}.name" value="${r.name}" maxlength="60" autocomplete="off" placeholder="e.g. 2-bedroom apartment" aria-label="Variant ${i + 1} name">` })}
         ${field({ name: `variants.${i}.unitType`, label: 'Category', control: html`<select class="input" name="variants.${i}.unitType">${options(Object.entries(UNIT_TYPES).map(([k, v]) => [k, v.label]), r.unitType)}</select>` })}
         ${byBed()
     ? field({ name: `variants.${i}.bedSpaces`, label: 'Beds per room', control: html`<input class="input num" name="variants.${i}.bedSpaces" type="number" min="1" max="20" value="${r.bedSpaces}" inputmode="numeric" placeholder="4" title="Each bed is let on its own: its own tenant, lease and rent." aria-label="Variant ${i + 1}: beds per room">` })
@@ -250,6 +285,10 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
   const summarise = ({ fromPlan = false } = {}) => {
     if (editing) return;
     form.classList.toggle('is-whole-house', whole());
+    form.classList.toggle('is-estate', estate());
+    $('#grp-variants', form).textContent = estate() ? 'Kinds of house in the estate' : 'Variants: the kinds of unit this property offers';
+    $('[data-variant-word]', form).textContent = estate() ? 'Add another kind of house' : 'Add another variant';
+    $('[data-field="variants"] > .field__hint', form).textContent = estate() ? 'For example “4-bedroom house”. Leave the rent blank if it is on request.' : VARIANT_HINT;
     $('[data-house-parts]', form).hidden = form.elements.type.value !== 'house';
     const layout = layoutValue();
     $$('[data-layout-fields]', form).forEach((el) => { el.hidden = el.dataset.layoutFields !== layout; });
@@ -284,6 +323,12 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
         ? ` Potential rent from ${money(potential + bedRent, { whole: true })} an academic year${beds ? ' (rent per bed × beds in each room)' : ''}.`
         : ` Potential rent from ${money((potential + bedRent) / freq.months, { whole: true })} per month${beds ? ' (rent per bed × beds in each room)' : ''}.`;
     }
+    if (estate()) {
+      readHouses();
+      const parsed = houseRows.map((h) => parseHouseNumbers(h.numbers));
+      const n = parsed.reduce((sum, r) => sum + r.labels.length, 0);
+      text = parsed.find((r) => r.problem)?.problem || (n ? `Creates ${n} vacant ${n === 1 ? 'house' : 'houses'}. You can set a different owner for any house afterwards.` : 'Creates the estate without houses. Add them from its Structure tab.');
+    }
     if (whole()) text = `${form.elements.name.value.trim() || 'The house'} is let as one home.`;
     $('[data-summary]', form).textContent = text;
   };
@@ -298,15 +343,30 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
     form.addEventListener('change', (event) => {
       if (event.target.closest?.('[data-floor-plan]')) return;
       readRows();
+      if (/^variants\.\d+\.name$/.test(event.target.name || '')) syncHouses();
       syncPlan();
       summarise();
     });
     form.addEventListener('click', (event) => {
+      if (event.target.closest('[data-house-add]')) {
+        readHouses();
+        houseRows.push({ phase: '', numbers: '', variant: houseRows.at(-1).variant });
+        renderHouses();
+        form.elements[`houses.${houseRows.length - 1}.phase`].focus();
+      }
+      const drop = event.target.closest('[data-house-remove]');
+      if (drop && houseRows.length > 1) {
+        readHouses();
+        houseRows.splice(Number(drop.dataset.houseRemove), 1);
+        renderHouses();
+        summarise();
+      }
       if (event.target.closest('[data-variant-add]')) {
         readRows();
         rows.push({ key: rowKey(), name: '', unitType: rows.at(-1)?.unitType || PROPERTY_TYPES[form.elements.type.value].defaultUnit, bedrooms: '', bathrooms: '', bedSpaces: '', sizeSqm: '', rent: '', rentMax: '', count: layoutValue() === 'empty' ? '' : '1' });
         rowsTouched = true;
         renderRows();
+        syncHouses();
         syncPlan();
         summarise();
         form.elements[`variants.${rows.length - 1}.name`].focus();
@@ -317,6 +377,7 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
         rows.splice(Number(remove.dataset.variantRemove), 1);
         rowsTouched = true;
         renderRows();
+        syncHouses();
         syncPlan();
         summarise();
       }
@@ -334,6 +395,7 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
         readRows();
         renderRows(); // a hostel calls the bed column "Beds per room"
       }
+      renderHouses();
       if (type === 'rooms' || type === 'house') form.querySelector('[name="layout"][value="direct"]').checked = true;
       summarise();
     });
@@ -418,6 +480,7 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
     if (!editing) {
       // Drop rows left completely empty, so error positions match what is on screen.
       readRows();
+      readHouses();
       const kept = rows.filter((r) => r.name.trim() || Number(r.count) > 0 || r.rent !== '');
       if (kept.length !== rows.length) {
         rows = kept.length ? kept : rows.slice(0, 1);
@@ -430,7 +493,7 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
       ...data,
       image: photo.getValue(),
       ...(editing ? {} : {
-        setup: { layout: layoutValue(), whole: whole(), buildingName: data.buildingName, floors: data.floors },
+        setup: { layout: layoutValue(), ...(estate() ? { houses: houseRows.map((h) => ({ phase: h.phase, numbers: h.numbers, variant: Math.max(0, rows.findIndex((r) => r.key === h.variant)) })) } : {}), whole: whole(), buildingName: data.buildingName, floors: data.floors },
         variants: rows.map(({ key: _key, ...r }) => ({ ...r, rentFrequency: data.rentFrequency, furnishing: 'unfurnished', amenities: [] })),
         ...(layoutValue() === 'building' && plan ? { floorPlan: plan.values().map((floor) => rows.map((r) => floor[r.key] || 0)) } : {}),
         documents: documents.map((d) => ({ ...d })),
@@ -442,7 +505,7 @@ export async function openPropertyForm({ orgId, orgName = '', property = null, o
       dialog.close();
       toast({
         title: editing ? 'Property updated' : `${saved.name} created`,
-        text: editing ? saved.name : whole() ? 'Ready to let.' : saved.stats.units ? `${saved.stats.units} vacant ${saved.stats.units === 1 ? 'unit' : 'units'} ready to let.` : 'Add buildings, floors and rooms from its workspace.',
+        text: editing ? saved.name : whole() ? 'Ready to let.' : estate() ? (saved.stats.units ? `${saved.stats.units} vacant ${saved.stats.units === 1 ? 'house' : 'houses'} ready to let.` : 'Add its houses from the Structure tab.') : saved.stats.units ? `${saved.stats.units} vacant ${saved.stats.units === 1 ? 'unit' : 'units'} ready to let.` : 'Add buildings, floors and rooms from its workspace.',
         tone: 'success',
       });
       onSaved?.(saved);

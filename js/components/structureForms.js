@@ -26,6 +26,7 @@ import {
 } from './formKit.js';
 import * as repo from '../services/repository.js';
 import { unitName } from '../utils/unitName.js';
+import { parseHouseNumbers, houseLabel } from '../utils/houseNumbers.js';
 
 const {
   UNIT_TYPES, RENT_FREQUENCIES, FURNISHING, UNIT_AMENITIES, SETTABLE_UNIT_STATUSES, DOCUMENT_CATEGORIES, PHOTO_LIBRARY, PROPERTY_TYPES, HOSTEL_GENDERS,
@@ -449,6 +450,177 @@ export async function openFloorForm({ property, floor = null, buildingId = null,
 }
 
 /* ---------------------------------------------------------------------- */
+/* Estates: phases or streets, houses and their owners                     */
+/* ---------------------------------------------------------------------- */
+
+/** Who owns the house: the estate's owner, or someone else with their own fee. */
+const ownerSection = (property, u = {}) => section('Owner', html`
+  <div class="form-grid">
+    ${field({ name: 'houseOwner', label: 'Belongs to', full: true, control: html`<select class="input" name="houseOwner">${options([['estate', `The estate’s owner${property.owner ? ` (${property.owner})` : ''}`], ['own', 'Someone else']], u.owner ? 'own' : 'estate')}</select>` })}
+    ${field({ name: 'owner', label: 'Owner’s name', control: html`<input class="input" name="owner" value="${u.owner || ''}" maxlength="120" autocomplete="off">` })}
+    ${field({ name: 'ownerPhone', label: 'Owner phone', optional: true, control: html`<input class="input" name="ownerPhone" type="tel" value="${u.ownerPhone || ''}" autocomplete="off" placeholder="024 000 0000">` })}
+    ${field({ name: 'ownerEmail', label: 'Owner email', optional: true, control: html`<input class="input" name="ownerEmail" type="email" value="${u.ownerEmail || ''}" autocomplete="off" placeholder="name@example.com">` })}
+    ${field({ name: 'managementFeePct', label: 'Management fee (% of rent)', optional: true, control: html`<input class="input num" name="managementFeePct" type="number" min="0" max="50" step="0.5" value="${u.managementFeePct ?? ''}" inputmode="decimal">` })}
+  </div>`);
+const ownHouse = (f) => f.elements.houseOwner.value === 'own';
+const ownerRules = {
+  owner: (v, f) => (ownHouse(f) && !v.trim() ? 'Enter the owner’s name.' : ''),
+  ownerPhone: (v, f) => (ownHouse(f) ? rules.phone(v, f) : ''),
+  ownerEmail: (v, f) => (ownHouse(f) ? rules.email(v, f) : ''),
+  managementFeePct: (v, f) => (ownHouse(f) ? rules.number('Management fee', { min: 0, max: 50 })(v, f) : ''),
+};
+function bindOwner(form) {
+  const sync = () => { for (const n of Object.keys(ownerRules)) $(`[data-field="${n}"]`, form).hidden = !ownHouse(form); };
+  form.elements.houseOwner.addEventListener('change', sync);
+  sync();
+}
+
+/** "Phase or street": none, an existing one, or a new one typed in. */
+const phaseFields = (buildings, selected = '') => html`
+  ${field({ name: 'phaseId', label: 'Phase or street', control: html`<select class="input" name="phaseId">${options([['', 'None'], ...buildings.map((b) => [b.id, b.name]), ['new', 'Add a new one…']], selected)}</select>` })}
+  ${field({ name: 'phase', label: 'New phase or street', control: html`<input class="input" name="phase" maxlength="60" autocomplete="off" placeholder="e.g. Phase 2">` })}`;
+function bindPhase(form) {
+  const sync = () => { $('[data-field="phase"]', form).hidden = form.elements.phaseId.value !== 'new'; };
+  form.addEventListener('change', sync);
+  sync();
+}
+const phaseRule = { phase: (v, f) => (f.elements.phaseId.value === 'new' && !v.trim() ? 'Enter the phase or street.' : '') };
+
+/** Add one or many houses to an estate. preset: { phaseId: '' | 'new' | id } */
+export async function openHousesForm({ property, preset = {}, onSaved }) {
+  const [buildings, variants] = await Promise.all([repo.listBuildingsForProperty(property.id), repo.listVariants(property.id)]);
+  const first = variants[0];
+  const dialog = openModal({
+    title: 'Add houses',
+    subtitle: property.name,
+    size: 'wide',
+    className: 'modal--form',
+    body: html`
+      <form class="form" id="houses-form" novalidate>
+        ${formErrorBanner()}
+        ${section('Houses', html`
+          <div class="form-grid">
+            ${phaseFields(buildings, preset.phaseId || '')}
+            ${field({ name: 'numbers', label: 'House numbers', full: true, hint: 'One or many, e.g. 24 or 1-40, 42, 24B.', control: html`<input class="input" name="numbers" autocomplete="off" placeholder="e.g. 1-40" autofocus>` })}
+            ${variants.length ? field({ name: 'variantId', label: 'Kind of house', control: html`<select class="input" name="variantId">${options([...variants.map((v) => [v.id, v.name]), ['', 'Something else']], first.id)}</select>` }) : ''}
+            ${field({ name: 'bedrooms', label: 'Bedrooms', optional: true, control: html`<input class="input num" name="bedrooms" type="number" min="0" max="20" value="${first?.bedrooms ?? ''}" inputmode="numeric">` })}
+            ${field({ name: 'bathrooms', label: 'Bathrooms', optional: true, control: html`<input class="input num" name="bathrooms" type="number" min="0" max="20" step="0.5" value="${first?.bathrooms ?? ''}" inputmode="decimal">` })}
+            ${field({ name: 'rent', label: `Rent for each house (${currency().symbol})`, optional: true, control: html`<input class="input num" name="rent" type="number" min="0" step="50" value="${first?.rent ?? ''}" inputmode="decimal">` })}
+            ${field({ name: 'rentFrequency', label: 'Charged', control: html`<select class="input" name="rentFrequency">${options(Object.entries(RENT_FREQUENCIES).map(([k, v]) => [k, v.label]), first?.rentFrequency || 'monthly')}</select>` })}
+          </div>
+          <p class="meta" data-houses-note aria-live="polite"></p>`)}
+        ${ownerSection(property)}
+        ${demoNotice()}
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="houses-form" data-submit>Add houses</button>`,
+  });
+  const form = $('#houses-form', dialog.element);
+  const submit = $('[data-submit]', dialog.element);
+  bindPhase(form);
+  bindOwner(form);
+  form.elements.variantId?.addEventListener('change', () => {
+    const v = variants.find((x) => x.id === form.elements.variantId.value);
+    if (!v) return;
+    for (const k of ['bedrooms', 'bathrooms', 'rent', 'rentFrequency']) form.elements[k].value = v[k] ?? '';
+  });
+  form.addEventListener('input', () => {
+    const { labels, problem } = parseHouseNumbers(form.elements.numbers.value);
+    $('[data-houses-note]', form).textContent = problem || (labels.length > 1 ? `Adds ${labels.length} houses, ${labels[0]} to ${labels.at(-1)}.` : labels.length ? `Adds ${labels[0]}.` : '');
+  });
+  const validate = bindValidation(form, {
+    ...phaseRule, ...ownerRules,
+    numbers: (v, f) => (!v.trim() ? (f.elements.phaseId.value === 'new' ? '' : 'Enter the house numbers.') : parseHouseNumbers(v).problem),
+    bedrooms: rules.number('Bedrooms', { min: 0, max: 20, integer: true }),
+    bathrooms: halfRule('Bathrooms'),
+    rent: rules.number('Rent', { min: 0, max: 10_000_000 }),
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    save(form, submit, () => repo.addHouses(property.id, readForm(form)), {
+      dialog, onSaved,
+      success: (r) => ({ title: r.created ? `${pluralize(r.created, 'house')} added` : `${r.phase} added`, text: r.created && r.phase ? `${property.name} · ${r.phase}` : property.name }),
+    });
+  });
+}
+
+/** Rename a phase or street. */
+export function openPhaseForm({ property, building, onSaved }) {
+  const dialog = openModal({
+    title: `Rename ${building.name}`,
+    subtitle: property.name,
+    body: html`
+      <form class="form" id="phase-form" novalidate>
+        ${formErrorBanner()}
+        ${field({ name: 'name', label: 'Phase or street', control: html`<input class="input" name="name" value="${building.name}" maxlength="60" autocomplete="off" autofocus>` })}
+        ${demoNotice()}
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="phase-form" data-submit>Save</button>`,
+  });
+  const form = $('#phase-form', dialog.element);
+  const validate = bindValidation(form, { name: rules.minLength(2, 'Enter the phase or street.') });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    save(form, $('[data-submit]', dialog.element), () => repo.updateBuilding(building.id, { name: form.elements.name.value, code: building.code, description: building.description }), {
+      dialog, onSaved, success: (b) => ({ title: 'Renamed', text: b.name }),
+    });
+  });
+}
+
+/** Turn a standalone house into a house of an estate, with everything attached to it. */
+export async function openMoveHouseForm({ property, orgId, onSaved }) {
+  const estates = (await repo.listProperties(orgId)).filter((p) => p.type === 'townhouses');
+  if (!estates.length) {
+    toast({ title: 'Add the estate first', text: 'Press Add property and choose Gated estate. You can leave its house numbers blank, then move this house in.', tone: 'info' });
+    return;
+  }
+  const phases = new Map(await Promise.all(estates.map(async (e) => [e.id, await repo.listBuildingsForProperty(e.id)])));
+  const dialog = openModal({
+    title: `Move ${property.name} into an estate`,
+    subtitle: 'Its tenant, lease, payments, repairs and owner stay with it.',
+    body: html`
+      <form class="form" id="move-house-form" novalidate>
+        ${formErrorBanner()}
+        <div class="form-grid">
+          ${field({ name: 'estateId', label: 'Estate', full: true, control: html`<select class="input" name="estateId">${options(estates.map((e) => [e.id, `${e.name}${e.area ? `, ${e.area}` : ''}`]), estates[0].id)}</select>` })}
+          ${phaseFields(phases.get(estates[0].id))}
+          ${field({ name: 'number', label: 'House number', full: true, control: html`<input class="input" name="number" maxlength="24" autocomplete="off" placeholder="e.g. 24" autofocus>` })}
+        </div>
+        <p class="meta" data-move-note aria-live="polite"></p>
+        <p class="meta">${property.name} is then archived as a separate property. Staff who only see some properties need the estate added to their access to keep seeing this house.</p>
+        ${demoNotice()}
+      </form>`,
+    footer: html`
+      <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
+      <button class="btn btn--primary" type="submit" form="move-house-form" data-submit>Move the house</button>`,
+  });
+  const form = $('#move-house-form', dialog.element);
+  bindPhase(form);
+  form.elements.estateId.addEventListener('change', () => {
+    form.elements.phaseId.innerHTML = String(html`${options([['', 'None'], ...phases.get(form.elements.estateId.value).map((b) => [b.id, b.name]), ['new', 'Add a new one…']], '')}`);
+  });
+  const note = () => {
+    const label = houseLabel(form.elements.number.value);
+    $('[data-move-note]', form).textContent = label ? `It will be called ${label}, ${estates.find((e) => e.id === form.elements.estateId.value).name}.` : '';
+  };
+  form.addEventListener('input', note);
+  form.addEventListener('change', note);
+  const validate = bindValidation(form, { ...phaseRule, number: rules.required('House number') });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!validate()) return;
+    save(form, $('[data-submit]', dialog.element), () => repo.moveIntoEstate(property.id, readForm(form)), {
+      dialog, onSaved, success: (u) => ({ title: `${u.houseName} is now ${u.label}`, text: u.estateName }),
+    });
+  });
+}
+
+/* ---------------------------------------------------------------------- */
 /* Room / unit                                                             */
 /* ---------------------------------------------------------------------- */
 
@@ -478,13 +650,15 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
   // A unit that is already a bed can't be split again.
   const hostel = Boolean(PROPERTY_TYPES[property.type]?.byBed);
   const canSplit = !unit?.room;
+  // An estate: houses by phase or street (a phase has one level, never shown).
+  const estate = property.type === 'townhouses' && buildings.every((b) => b.floors.length <= 1);
   if (hostel && !editing && u.bedSpaces == null) u.bedSpaces = 4;
   const amenities = [...new Set([...UNIT_AMENITIES, ...(u.amenities || [])])];
   const floorsOf = (bId) => buildings.find((b) => b.id === bId)?.floors || [];
   const floorOptions = (bId, sel) => floorsOf(bId).map((f) => html`<option value="${f.id}" ${f.id === sel ? 'selected' : ''}>${f.name}</option>`);
 
   const dialog = openModal({
-    title: editing ? `Edit ${unit.room ? 'bed' : 'unit'} ${unit.label}` : hostel ? 'Add a room' : 'Add a room or unit',
+    title: estate ? (editing ? `Edit ${unitName(unit.label)}` : 'Add a house') : editing ? `Edit ${unit.room ? 'bed' : 'unit'} ${unit.label}` : hostel ? 'Add a room' : 'Add a room or unit',
     subtitle: property.name,
     size: 'wide',
     className: 'modal--form',
@@ -498,13 +672,13 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
                 <option value="">None — a one-off unit</option>
                 ${variants.map((v) => html`<option value="${v.id}" ${v.id === u.variantId ? 'selected' : ''}>${v.name}${v.archived ? '' : ` · ${variantPrice(v)}`}</option>`)}
               </select>` })}
-            ${field({ name: 'label', label: 'Room / unit number', hint: 'Unique within the property, e.g. B-104 or Room 7.', control: html`<input class="input" name="label" value="${u.label || ''}" maxlength="24" autocomplete="off" placeholder="e.g. B-104" autofocus>` })}
+            ${field({ name: 'label', label: estate ? 'House number' : 'Room / unit number', hint: estate ? 'Unique within the estate, e.g. 24 or 24B.' : 'Unique within the property, e.g. B-104 or Room 7.', control: html`<input class="input" name="label" value="${u.label || ''}" maxlength="24" autocomplete="off" placeholder="${estate ? 'e.g. House 24' : 'e.g. B-104'}" autofocus>` })}
             ${field({ name: 'type', label: 'Category', control: html`<select class="input" name="type">${options(Object.entries(UNIT_TYPES).map(([k, v]) => [k, v.label]), u.type)}</select>` })}
             ${hostel ? field({ name: 'gender', label: 'Room for', hint: unit?.room ? `Applies to every bed in room ${unit.room}.` : 'Pink: girls, blue: boys, grey: mixed.', control: genderControl(property, u.gender || '') }) : ''}
-            ${field({ name: 'buildingId', label: 'Building', hint: buildings.length ? '' : 'This property has no buildings, so the unit sits directly under it.', control: html`
+            ${field({ name: 'buildingId', label: estate ? 'Phase or street' : 'Building', hint: buildings.length ? '' : estate ? 'This estate has no phases or streets yet. Add them from its Structure tab.' : 'This property has no buildings, so the unit sits directly under it.', control: html`
               <select class="input" name="buildingId" ${buildings.length ? '' : 'disabled'}>
-                <option value="">None — directly under the property</option>
-                ${buildings.map((b) => html`<option value="${b.id}" ${b.id === u.buildingId ? 'selected' : ''}>${b.name}</option>`)}
+                <option value="">${estate ? 'None' : 'None — directly under the property'}</option>
+                ${buildings.filter((b) => !estate || b.floors.length).map((b) => html`<option value="${b.id}" ${b.id === u.buildingId ? 'selected' : ''}>${b.name}</option>`)}
               </select>` })}
             ${field({ name: 'floorId', label: 'Floor', control: html`<select class="input" name="floorId">${floorOptions(u.buildingId, u.floorId)}</select>` })}
           </div>`)}
@@ -536,15 +710,17 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
           </div>
           <p class="meta" data-rent-note aria-live="polite"></p>`)}
 
+        ${estate ? ownerSection(property, u) : ''}
         ${section('Photos', html`<div data-photos></div>`, { lede: 'The first photo is the cover.' })}
         ${demoNotice()}
       </form>`,
     footer: html`
       <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
-      <button class="btn btn--primary" type="submit" form="unit-form" data-submit>${editing ? 'Save unit' : 'Add unit'}</button>`,
+      <button class="btn btn--primary" type="submit" form="unit-form" data-submit>${editing ? `Save ${estate ? 'house' : 'unit'}` : `Add ${estate ? 'house' : 'unit'}`}</button>`,
   });
 
   const form = $('#unit-form', dialog.element);
+  if (estate) bindOwner(form);
   const submit = $('[data-submit]', dialog.element);
   const pickerOptions = { library: PHOTO_LIBRARY.unit, multiple: true, max: 6, label: 'Unit photos', resize: { maxWidth: 1000, maxHeight: 750, quality: 0.7 } };
   const photos = mountImagePicker($('[data-photos]', form), { ...pickerOptions, value: u.images });
@@ -577,7 +753,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
   const syncFloors = () => {
     const bId = form.elements.buildingId.value;
     const wrap = form.querySelector('[data-field="floorId"]');
-    wrap.hidden = !bId;
+    wrap.hidden = !bId || estate;
     if (bId) {
       const current = form.elements.floorId.value;
       form.elements.floorId.innerHTML = String(html`${floorOptions(bId, current)}`);
@@ -648,7 +824,8 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
   bedsNote();
 
   const validate = bindValidation(form, {
-    label: rules.required('Room / unit number'),
+    label: rules.required(estate ? 'House number' : 'Room / unit number'),
+    ...(estate ? ownerRules : {}),
     floorId: (v, f) => (f.elements.buildingId.value && !v ? 'Choose a floor, or add one to this building first.' : ''),
     bedrooms: rules.number('Bedrooms', { min: 0, max: 20, integer: true }),
     bathrooms: halfRule('Bathrooms'),
@@ -663,6 +840,7 @@ export async function openUnitForm({ property, unit = null, preset = {}, onSaved
     if (!validate()) return;
     const data = { ...readForm(form, ['amenities']), images: photos.getValue() };
     if (!form.elements.buildingId.value) Object.assign(data, { buildingId: '', floorId: '' });
+    if (estate && data.type === 'house' && data.label !== unit?.label) data.label = houseLabel(data.label);
     // Beds only for rooms; editing a room into beds splits it after saving.
     const { bedSpaces, ...fields } = data;
     const beds = ROOM_TYPES.includes(data.type) ? Math.floor(Number(bedSpaces) || 0) : 0;

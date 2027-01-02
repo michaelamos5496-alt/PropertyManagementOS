@@ -21,7 +21,7 @@ import { toast } from '../components/toast.js';
 import { openActionMenu } from '../components/actionMenu.js';
 import {
   openBuildingForm, openFloorForm, openCopyFloorForm, openUnitForm, openDocumentForm, archiveWithConfirm, restoreArchived,
-  openVariantForm, openVariantUnitsForm, variantPrice,
+  openVariantForm, openVariantUnitsForm, variantPrice, openHousesForm, openPhaseForm, openMoveHouseForm,
 } from '../components/structureForms.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
 import { openImportDialog, canImport } from '../components/importDialog.js';
@@ -30,7 +30,7 @@ import { issueHref, issueCard, bindIssueCard } from '../components/maintenanceVi
 import { termLabel } from '../services/rentSchedule.js';
 import { sweepPage } from '../components/rowSweep.js';
 import { genderSwitch, genderFilter, GENDER_FILTERS } from '../components/genderControls.js';
-import { isSingleHouse, isWhole, unitName } from '../utils/unitName.js';
+import { isEstate, isSingleHouse, isWhole, unitName } from '../utils/unitName.js';
 
 // What the signed-in member may change (their role; see services/access.js).
 const canEditProperty = () => repo.can('properties', 'manage');
@@ -54,6 +54,9 @@ const TABS = [
   { id: 'activity', label: 'Activity' },
   { id: 'maintenance', label: 'Maintenance' },
 ];
+
+/** What an estate calls them. */
+const ESTATE_TABS = { variants: 'Kinds of house', units: 'Houses' };
 
 const UNIT_FILTERS = [
   { id: 'all', label: 'All' },
@@ -169,7 +172,7 @@ function overviewTab(p) {
       </div>
 
       <article class="card">
-        ${cardHead(isSingleHouse(p) ? 'The house' : 'Buildings', html`<button class="btn btn--ghost btn--sm" type="button" data-tab-link="structure">Manage structure ${icon('arrowRight', 14)}</button>`)}
+        ${cardHead(isSingleHouse(p) ? 'The house' : isEstate(p) ? 'Phases and streets' : 'Buildings', html`<button class="btn btn--ghost btn--sm" type="button" data-tab-link="structure">Manage structure ${icon('arrowRight', 14)}</button>`)}
         ${isSingleHouse(p) ? html`
           <div class="list"><a class="list-row" href="${unitHref(p, p.units[0])}">
             <span class="building__icon">${icon('home', 18)}</span>
@@ -181,7 +184,7 @@ function overviewTab(p) {
                 <span class="building__icon">${icon('building', 18)}</span>
                 <span class="list-row__body">
                   <span class="list-row__title" style="display:block">${b.name}</span>
-                  <span class="list-row__sub" style="display:block">${pluralize(b.floors.length, 'floor')} · ${unitCount(b.floors.flatMap((f) => f.units))} · ${b.occupancy.vacant} vacant</span>
+                  <span class="list-row__sub" style="display:block">${isEstate(p) ? '' : `${pluralize(b.floors.length, 'floor')} · `}${spaceCount(p, b.floors.flatMap((f) => f.units))} · ${b.occupancy.vacant} vacant</span>
                   <span style="display:block;margin-top:8px">${meter(b.occupancy.rate, { label: `${b.name} occupancy` })}</span>
                 </span>
                 <span class="list-row__end num">${percent(b.occupancy.rate, 0)}</span>
@@ -190,11 +193,11 @@ function overviewTab(p) {
               <button class="list-row" type="button" data-tab-link="structure">
                 <span class="building__icon">${icon('door', 18)}</span>
                 <span class="list-row__body">
-                  <span class="list-row__title" style="display:block">Directly under the property</span>
-                  <span class="list-row__sub" style="display:block">${pluralize(p.directUnits.length, 'room or unit', 'rooms or units')} without a building</span>
+                  <span class="list-row__title" style="display:block">${isEstate(p) ? (p.buildings.length ? 'Other houses' : 'All houses') : 'Directly under the property'}</span>
+                  <span class="list-row__sub" style="display:block">${isEstate(p) ? spaceCount(p, p.directUnits) : `${pluralize(p.directUnits.length, 'room or unit', 'rooms or units')} without a building`}</span>
                 </span>
               </button>` : ''}
-          </div>` : emptyState({ iconName: 'layers', title: 'No structure yet', text: 'Add a building with floors, or add rooms directly under the property.', action: html`<button class="btn btn--secondary btn--sm" type="button" data-tab-link="structure">Set up structure</button>` })}
+          </div>` : emptyState({ iconName: 'layers', title: isEstate(p) ? 'No houses yet' : 'No structure yet', text: isEstate(p) ? 'Add the house numbers you manage.' : 'Add a building with floors, or add rooms directly under the property.', action: html`<button class="btn btn--secondary btn--sm" type="button" data-tab-link="structure">Set up structure</button>` })}
       </article>
 
       <article class="card">
@@ -242,7 +245,7 @@ function detailsTab(p) {
           ['Year built', p.yearBuilt ? html`<span class="num">${p.yearBuilt}</span>` : ''],
           ['Land size', p.landSizeAcres ? html`<span class="num">${p.landSizeAcres} acres</span>` : ''],
           ['Parking spaces', p.parkingSpaces ?? ''],
-          ['Structure', isSingleHouse(p) ? 'One house' : `${pluralize(p.stats.buildings, 'building')} · ${pluralize(p.stats.floors, 'floor')} · ${pluralize(p.stats.units, 'unit')}`],
+          ['Structure', isSingleHouse(p) ? 'One house' : isEstate(p) ? `${p.stats.buildings ? `${pluralize(p.stats.buildings, 'phase or street', 'phases or streets')} · ` : ''}${spaceCount(p, p.units)}` : `${pluralize(p.stats.buildings, 'building')} · ${pluralize(p.stats.floors, 'floor')} · ${pluralize(p.stats.units, 'unit')}`],
           ['Amenities', p.amenities.length ? html`<span class="row gap-2" style="flex-wrap:wrap">${p.amenities.map((a) => badge(a, 'accent'))}</span>` : ''],
         ])}
       </article>
@@ -348,6 +351,9 @@ function unitCount(units) {
   return `${pluralize(rooms, 'room')} · ${pluralize(beds.length, 'bed')}`;
 }
 
+/** "12 houses" in an estate, otherwise units, rooms and beds. */
+const spaceCount = (p, units) => (isEstate(p) && units.every((u) => !u.room && u.type === 'house') ? pluralize(units.length, 'house') : unitCount(units));
+
 // attrs: data attributes built here from record ids (never user text), so not escaped.
 const addTile = (attrs, label, text = 'Add unit') => html`
   <button class="unit-tile unit-tile--add" type="button" ${raw(attrs)} aria-label="${label}">
@@ -406,6 +412,7 @@ function houseCard(p, editable) {
       </div>
       <dl class="figure-row">${facts.map(([k, v]) => html`<div class="figure-row__item"><dt>${k}</dt><dd>${v}</dd></div>`)}</dl>
       ${editable ? html`<div class="house-parts"><span class="meta">${isWhole(u.label) ? 'Let as one home.' : `Recorded as ${unitName(u.label)}. Rename it “Whole house” to leave the unit number off leases and invoices.`} Let part of it separately, such as a boys’ quarters?</span><button class="btn btn--ghost btn--sm" type="button" data-action="add-unit">${icon('plus', 14)} Add a part</button></div>` : ''}
+      ${editable && repo.canMoveHouse() ? html`<div class="house-parts"><span class="meta">Is this house in an estate where you manage others?</span><button class="btn btn--ghost btn--sm" type="button" data-action="move-house">${icon('home', 14)} Move into an estate</button></div>` : ''}
     </article>`;
 }
 
@@ -414,6 +421,7 @@ function structureTab(p, { showArchived, gender = 'all' }) {
   const archivedTotal = p.archivedStructure.buildings.length + p.archivedStructure.floors.length + p.archivedStructure.units.length;
   const editable = !p.archived && canEditProperty();
   if (isSingleHouse(p) && !showArchived && !archivedTotal) return houseCard(p, editable);
+  const estate = isEstate(p);
   const toolbar = html`
     <div class="toolbar structure-toolbar">
       <div class="legend" aria-label="Unit status legend">
@@ -422,7 +430,9 @@ function structureTab(p, { showArchived, gender = 'all' }) {
 
       <div class="row gap-2 ml-auto" style="flex-wrap:wrap">
         ${archivedTotal || showArchived ? html`<button class="btn btn--ghost btn--sm" type="button" data-action="toggle-archived" aria-pressed="${showArchived}">${icon('archive', 14)} ${showArchived ? 'Hide' : 'Show'} archived${archivedTotal ? html` <span class="tab__count">${archivedTotal}</span>` : ''}</button>` : ''}
-        ${editable ? html`
+        ${editable && estate ? html`
+          <button class="btn btn--secondary btn--sm" type="button" data-action="add-phase">${icon('plus', 14)} Add phase or street</button>
+          <button class="btn btn--primary btn--sm" type="button" data-action="add-houses">${icon('home', 14)} Add houses</button>` : editable ? html`
           <button class="btn btn--secondary btn--sm" type="button" data-action="add-building">${icon('building', 14)} Add building</button>
           <button class="btn btn--secondary btn--sm" type="button" data-action="add-floor">${icon('stairs', 14)} Add floor</button>
           <button class="btn btn--primary btn--sm" type="button" data-action="add-unit">${icon('plus', 14)} Add room / unit</button>` : ''}
@@ -437,12 +447,39 @@ function structureTab(p, { showArchived, gender = 'all' }) {
   if (!p.buildings.length && !p.directUnits.length) {
     return html`
       ${toolbar}
-      <div class="card">${emptyState({
+      <div class="card">${estate ? emptyState({
+        iconName: 'home', title: 'No houses yet', text: 'Add the house numbers you manage, such as 1-40 or 12, 14, 24B. Group them by phase or street if the estate has them.',
+        action: editable ? html`<button class="btn btn--primary" type="button" data-action="add-houses">${icon('home', 15)} Add houses</button>` : '',
+      }) : emptyState({
         iconName: 'layers',
         title: 'This property has no buildings or rooms yet',
         text: 'Organise it as buildings with floors, or keep it simple with rooms directly under the property, as for a house let room by room.',
         action: editable ? html`<div class="row gap-2" style="justify-content:center;flex-wrap:wrap"><button class="btn btn--secondary" type="button" data-action="add-building">${icon('building', 15)} Add a building</button><button class="btn btn--primary" type="button" data-action="add-unit">${icon('door', 15)} Add a room directly</button></div>` : '',
       })}</div>
+      ${showArchived ? archivedSection(p) : ''}`;
+  }
+
+  if (estate) {
+    const group = (id, name, units, menu, attrs) => html`
+      <article class="card" ${raw(id ? `id="building-${id}"` : 'id="direct-units"')}>
+        <div class="building__head">
+          <div class="building__title">
+            <span class="building__icon">${icon('home', 19)}</span>
+            <div><h3 class="h3">${name}</h3><p class="meta">${spaceCount(p, units)} · ${units.filter((u) => u.status === 'occupied').length} occupied · ${units.filter((u) => u.status === 'vacant').length} vacant</p></div>
+          </div>
+          ${menu}
+        </div>
+        <div class="unit-tiles" data-swipe="units" data-swipe-label="${name}">
+          ${unitTiles(p, units)}
+          ${editable ? addTile(attrs, `Add houses to ${name}`, 'Add') : ''}
+        </div>
+      </article>`;
+    return html`
+      ${toolbar}
+      <div class="structure">
+        ${p.buildings.map((b) => group(b.id, b.name, b.floors.flatMap((f) => f.units), editable ? menuButton('data-building-menu', b.id, `Actions for ${b.name}`) : '', `data-add-houses="${b.id}"`))}
+        ${p.directUnits.length ? group('', p.buildings.length ? 'Other houses' : 'Houses', p.directUnits, '', 'data-add-houses=""') : ''}
+      </div>
       ${showArchived ? archivedSection(p) : ''}`;
   }
 
@@ -911,7 +948,7 @@ export default async function propertyDetailPage(ctx) {
     <section class="property-summary">
       <div class="property-summary__media"><img src="${p.image}" alt="Photo of ${p.name}" width="840" height="525"></div>
       <div class="stat-tiles" data-swipe="tiles" data-swipe-label="Statistics">
-        ${isSingleHouse(p) ? html`<div class="card stat-tile"><div class="stat-tile__label">${icon('home', 14)} Bedrooms</div><div class="stat-tile__value figure num">${p.units[0].bedrooms ?? '—'}</div><div class="stat-tile__note">Let as one home</div></div>` : html`<div class="card stat-tile"><div class="stat-tile__label">${icon('layers', 14)} Buildings · units</div><div class="stat-tile__value figure num">${s.buildings} · ${s.units}</div><div class="stat-tile__note">${pluralize(s.floors, 'floor')}${s.directUnits ? ` · ${s.directUnits} direct` : ''}</div></div>`}
+        ${isSingleHouse(p) ? html`<div class="card stat-tile"><div class="stat-tile__label">${icon('home', 14)} Bedrooms</div><div class="stat-tile__value figure num">${p.units[0].bedrooms ?? '—'}</div><div class="stat-tile__note">Let as one home</div></div>` : isEstate(p) ? html`<div class="card stat-tile"><div class="stat-tile__label">${icon('home', 14)} Houses</div><div class="stat-tile__value figure num">${s.units}</div><div class="stat-tile__note">${s.buildings ? pluralize(s.buildings, 'phase or street', 'phases or streets') : 'In one estate'}</div></div>` : html`<div class="card stat-tile"><div class="stat-tile__label">${icon('layers', 14)} Buildings · units</div><div class="stat-tile__value figure num">${s.buildings} · ${s.units}</div><div class="stat-tile__note">${pluralize(s.floors, 'floor')}${s.directUnits ? ` · ${s.directUnits} direct` : ''}</div></div>`}
         <div class="card stat-tile"><div class="stat-tile__label">${icon('key', 14)} Occupied</div><div class="stat-tile__value figure num">${s.occupied}</div><div class="stat-tile__note">${pluralize(s.tenants, 'current tenant')}</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">${icon('door', 14)} Vacant</div><div class="stat-tile__value figure num ${s.vacant ? 'text-danger' : ''}">${s.vacant}</div><div class="stat-tile__note">${[s.reserved ? `${s.reserved} reserved` : '', s.maintenance ? `${s.maintenance} under maintenance` : ''].filter(Boolean).join(' · ') || 'Available to let'}</div></div>
         <div class="card stat-tile"><div class="stat-tile__label">${icon('chart', 14)} Occupancy</div><div class="stat-tile__value figure num">${percent(s.occupancyRate)}</div><div style="margin-top:10px">${meter(s.occupancyRate)}</div></div>
@@ -924,7 +961,7 @@ export default async function propertyDetailPage(ctx) {
       <div class="tabs" role="tablist" aria-label="Property sections">
         ${tabsFor().map((t) => html`
           <button class="tab" type="button" role="tab" id="tab-${t.id}" data-tab="${t.id}" aria-selected="${t.id === state.tab}" aria-controls="property-panel" tabindex="${t.id === state.tab ? 0 : -1}">
-            ${t.label}${tabCount[t.id] ? html` <span class="tab__count">${tabCount[t.id]}</span>` : ''}
+            ${(isEstate(p) && ESTATE_TABS[t.id]) || t.label}${tabCount[t.id] ? html` <span class="tab__count">${tabCount[t.id]}</span>` : ''}
           </button>`)}
       </div>
     </div>
@@ -937,6 +974,9 @@ export default async function propertyDetailPage(ctx) {
 
   const run = {
     'edit-property': () => actions.editProperty(p),
+    'add-houses': () => openHousesForm({ property: p }),
+    'add-phase': () => openHousesForm({ property: p, preset: { phaseId: 'new' } }),
+    'move-house': () => openMoveHouseForm({ property: p, orgId, onSaved: (u) => ctx.navigate(`#/properties/${u.estateId}/units/${u.id}`) }),
     'add-building': () => openBuildingForm({ property: p }),
     'add-floor': () => openFloorForm({ property: p }),
     'add-unit': () => openUnitForm({ property: p, onSaved: (u) => ctx.navigate(`#/properties/${p.id}/units/${u.id}`) }),
@@ -953,6 +993,21 @@ export default async function propertyDetailPage(ctx) {
 
   function buildingMenu(trigger, id) {
     const b = findBuilding(id);
+    if (isEstate(p)) {
+      openActionMenu(trigger, [
+        { id: 'houses', label: 'Add houses here', icon: 'plus' },
+        { id: 'rename', label: 'Rename', icon: 'edit' },
+        'divider',
+        { id: 'archive', label: 'Archive with its houses', icon: 'archive', danger: true },
+        { id: 'delete', label: 'Delete with its houses', icon: 'trash', danger: true },
+      ], (choice) => {
+        if (choice === 'houses') openHousesForm({ property: p, preset: { phaseId: id } });
+        if (choice === 'rename') openPhaseForm({ property: p, building: b });
+        if (choice === 'archive') archiveWithConfirm('building', id, b.name);
+        if (choice === 'delete') deleteWithConfirm('building', id, b.name);
+      }, { label: `${b.name} actions` });
+      return;
+    }
     openActionMenu(trigger, [
       { id: 'floor', label: 'Add a floor', icon: 'stairs' },
       { id: 'unit', label: 'Add a unit', icon: 'plus', disabled: !b.floors.length, hint: b.floors.length ? '' : 'Add a floor first' },
@@ -1033,7 +1088,7 @@ export default async function propertyDetailPage(ctx) {
     actions: editable ? [
       { id: 'more', label: 'More', icon: 'more' },
       { id: 'edit-property', label: 'Edit', icon: 'edit' },
-      { id: 'add-unit', label: isSingleHouse(p) ? 'Add a part' : 'Add room / unit', icon: 'plus', variant: 'primary' },
+      isEstate(p) ? { id: 'add-houses', label: 'Add houses', icon: 'plus', variant: 'primary' } : { id: 'add-unit', label: isSingleHouse(p) ? 'Add a part' : 'Add room / unit', icon: 'plus', variant: 'primary' },
     ] : [
       { id: 'delete-property', label: 'Delete', icon: 'trash' },
       { id: 'restore-property', label: 'Restore property', icon: 'restore', variant: 'primary' },
@@ -1042,9 +1097,12 @@ export default async function propertyDetailPage(ctx) {
     onAction(id, trigger) {
       if (id === 'more') {
         openActionMenu(trigger, [
-          { id: 'add-building', label: 'Add a building', icon: 'building' },
-          { id: 'add-variant', label: 'Add a variant', icon: 'layers' },
-          { id: 'add-floor', label: 'Add a floor', icon: 'stairs' },
+          ...(isEstate(p) ? [{ id: 'add-phase', label: 'Add a phase or street', icon: 'plus' }, { id: 'add-variant', label: 'Add a kind of house', icon: 'layers' }] : [
+            { id: 'add-building', label: 'Add a building', icon: 'building' },
+            { id: 'add-variant', label: 'Add a variant', icon: 'layers' },
+            { id: 'add-floor', label: 'Add a floor', icon: 'stairs' },
+          ]),
+          ...(isSingleHouse(p) && repo.canMoveHouse() ? [{ id: 'move-house', label: 'Move into an estate', icon: 'home' }] : []),
           { id: 'add-document', label: 'Record a document', icon: 'file' },
           ...(canImport() ? [{ id: 'import-excel', label: 'Import from Excel', icon: 'upload' }] : []),
           'divider',
@@ -1151,6 +1209,7 @@ export default async function propertyDetailPage(ctx) {
       bindLeaseActions(root, cleanup, (id) => p.leases.find((l) => l.id === id), { rows: false });
       cleanup.add(delegate(root, 'click', '[data-unit-menu]', (event, el) => { event.stopPropagation(); unitMenu(el, el.dataset.unitMenu); }));
       cleanup.add(delegate(root, 'click', '[data-add-unit-floor]', (_e, el) => openUnitForm({ property: p, preset: { buildingId: el.dataset.building, floorId: el.dataset.addUnitFloor } })));
+      cleanup.add(delegate(root, 'click', '[data-add-houses]', (_e, el) => openHousesForm({ property: p, preset: { phaseId: el.dataset.addHouses } })));
       cleanup.add(delegate(root, 'click', '[data-add-unit-direct]', () => openUnitForm({ property: p })));
       cleanup.add(delegate(root, 'click', '[data-add-floor-building]', (_e, el) => openFloorForm({ property: p, buildingId: el.dataset.addFloorBuilding })));
       cleanup.add(delegate(root, 'click', '[data-restore]', (_e, el) => restoreArchived(el.dataset.restore, el.dataset.id, el.dataset.name)));

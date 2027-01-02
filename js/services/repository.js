@@ -80,7 +80,7 @@ const COLLECTION_OF = {
   document: 'documents', tenant: 'tenants', lease: 'leases', maintenance: 'maintenance', member: 'team',
 };
 const ENTITY_LABEL = { property: 'Property', building: 'Building', floor: 'Floor', unit: 'Unit', variant: 'Unit type', document: 'Document', tenant: 'Tenant', lease: 'Lease', maintenance: 'Maintenance request', member: 'Team member', role: 'Job role', organisation: 'Company details' };
-const VERB = { created: 'created', updated: 'edited', archived: 'archived', restored: 'restored', added: 'added', removed: 'removed', terminated: 'ended', suspended: 'suspended', status_changed: 'status changed', access_changed: 'properties changed', reset: 'reset to FIE’s defaults', permissions_changed: 'access changed', permissions_reset: 'access set back to their job role' };
+const VERB = { created: 'created', updated: 'edited', archived: 'archived', restored: 'restored', added: 'added', removed: 'removed', terminated: 'ended', suspended: 'suspended', status_changed: 'status changed', access_changed: 'properties changed', reset: 'reset to FIE’s defaults', permissions_changed: 'access changed', permissions_reset: 'access set back to their job role', houses_added: 'houses added', moved: 'moved into an estate' };
 
 function recordAudit(action, args, result) {
   const [entity, verb] = action.split('.');
@@ -158,6 +158,15 @@ export const archiveFloor = audited('properties', 'floor.archived', portfolio.ar
 export const restoreFloor = audited('properties', 'floor.restored', portfolio.restoreFloor);
 export const createUnit = audited('properties', 'unit.created', portfolio.createUnit);
 export const updateUnit = audited('properties', 'unit.updated', portfolio.updateUnit);
+export const addHouses = audited('properties', 'property.houses_added', portfolio.addHouses);
+/** Its lease, rent and repairs move too, so all of those must be theirs to change. */
+export const canMoveHouse = () => ['properties', 'tenants', 'leases', 'finance', 'maintenance'].every((m) => can(m, 'manage'));
+const moveHouse = audited('properties', 'property.moved', portfolio.moveIntoEstate);
+export const moveIntoEstate = async (propertyId, input) => {
+  for (const m of ['tenants', 'leases', 'finance', 'maintenance']) assertCan(m, [propertyId]);
+  assertCan('properties', [input?.estateId]);
+  return moveHouse(propertyId, input);
+};
 export const splitIntoBeds = audited('properties', 'unit.split', portfolio.splitIntoBeds);
 export const combineIntoRoom = audited('properties', 'unit.combine', portfolio.combineIntoRoom);
 export const roomCandidates = readGuard('properties', 'unit', portfolio.roomCandidates);

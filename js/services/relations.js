@@ -36,13 +36,17 @@ export function liveUnitsOfOrg(orgId) {
 
 /* ---- Placement ---------------------------------------------------------- */
 
+/** A house in an estate has a phase or street, not a building and floor. */
+const estateOf = (unit, building) => byId(db.properties, unit.propertyId)?.type === 'townhouses'
+  && (!building || db.floors.filter((f) => f.buildingId === building.id && !f.archivedAt).length <= 1);
+
 export function placementOf(unit) {
   const building = unit.buildingId ? byId(db.buildings, unit.buildingId) : null;
   const floor = unit.floorId ? byId(db.floors, unit.floorId) : null;
   return {
     buildingName: building?.name || null,
     floorName: floor?.name || null,
-    placement: building ? `${building.name} · ${floor?.name || 'No floor'}` : DIRECT_PLACEMENT,
+    placement: estateOf(unit, building) ? building?.name || 'No phase or street' : building ? `${building.name} · ${floor?.name || 'No floor'}` : DIRECT_PLACEMENT,
   };
 }
 

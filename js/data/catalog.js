@@ -7,13 +7,14 @@
  */
 
 export const PROPERTY_TYPES = {
-  house: { label: 'Standalone house', category: 'residential', defaultUnit: 'house' },
+  house: { label: 'Standalone house', category: 'residential', defaultUnit: 'house', hint: 'One house, let as a home.' },
   apartments: { label: 'Apartment complex', category: 'residential', defaultUnit: 'apartment' },
   commercial: { label: 'Commercial building', category: 'commercial', defaultUnit: 'office' },
   rooms: { label: 'Rooms for rent', category: 'rooms', defaultUnit: 'room' },
   // Rooms shared by several tenants: each bed is let as its own unit.
   hostel: { label: 'Hostel', category: 'rooms', defaultUnit: 'room', byBed: true, defaultRentFrequency: 'academic' },
-  townhouses: { label: 'Townhouse estate', category: 'residential', defaultUnit: 'house' },
+  // Key kept from when it was called "Townhouse estate"; spreadsheets may still say that.
+  townhouses: { label: 'Gated estate', category: 'residential', defaultUnit: 'house', alias: 'Townhouse estate', hint: 'Several houses in one estate, each with its own number.' },
   mixed: { label: 'Mixed-use building', category: 'commercial', defaultUnit: 'apartment' },
 };
 
