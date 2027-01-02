@@ -507,6 +507,12 @@ await step('an approved CEO opens their company for the first time', async () =>
   await sleep(1500);
   await shot('03-overview-empty');
   check('a new company sees a Get started checklist with its first step', /Get started/.test(await text('#view')) && await ev(`!!document.querySelector('.get-started__step.is-next [data-action=add-property]')`));
+  check('the checklist also asks how tenants pay', await ev(`!!document.querySelector('.get-started__step:not(.is-next) [data-action=pay-to]')`));
+  await click('[data-action=pay-to]'); await until(`document.querySelector('#payto-form')`, 'payment details during setup');
+  await ev(`(()=>{const f=document.querySelector('#payto-form').elements; f.bankName.value='GCB Bank'; f.bankAccount.value='1020304050'; f.bankHolder.value='Kwahu Lettings Ltd'; document.querySelector('.modal [data-submit]').click()})()`);
+  await until(`!document.querySelector('.modal') && document.querySelector('.get-started__step.is-done') && !document.querySelector('[data-action=pay-to]')`, 'the step ticked off');
+  for (let i = 0; i < 60 && !docOf(KWAHU).organisations[0].payTo; i += 1) await sleep(100);
+  check('details added during setup are saved where the portal reads them', docOf(KWAHU).organisations[0].payTo?.bank?.account === '1020304050');
   check('the overview has no sample figures in an empty company', !/Cantonments|Sankofa|G29/i.test(await text('#view')));
 });
 
@@ -676,8 +682,8 @@ await step('tenant payments and photos', async () => {
   await until(`/Enter the name on the account/.test(document.querySelector('.modal').textContent)`, 'a number needs a name');
   await ev(`(()=>{const f=document.querySelector('#payto-form').elements; f.momoName.value='Kwahu Ltd'; document.querySelector('.modal [data-submit]').click()})()`);
   await until(`!document.querySelector('.modal') && /024 400 0000/.test(document.querySelector('#settings-pay').textContent)`, 'payment details shown');
-  for (let i = 0; i < 60 && !docOf(KWAHU).organisations[0].payTo; i += 1) await sleep(100);
-  check('how tenants pay is saved with the company', docOf(KWAHU).organisations[0].payTo?.momo?.name === 'Kwahu Ltd');
+  for (let i = 0; i < 60 && !docOf(KWAHU).organisations[0].payTo?.momo; i += 1) await sleep(100);
+  check('how tenants pay is saved with the company, and the bank added during setup is kept', docOf(KWAHU).organisations[0].payTo?.momo?.name === 'Kwahu Ltd' && docOf(KWAHU).organisations[0].payTo.bank?.account === '1020304050');
   check('Settings has no undefined text', await ev(`!/undefined|null/.test(document.querySelector('main').innerText)`));
   await shot('03j-pay-settings');
 

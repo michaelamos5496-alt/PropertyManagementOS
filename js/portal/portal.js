@@ -414,8 +414,12 @@ async function refresh() {
   got.messages ??= data.messages;
   keepExtras(got);
   const changed = records(got) !== records(data);
+  const newPayTo = JSON.stringify(got.payTo) !== JSON.stringify(data.payTo);
   data = got;
   sum = summarise(data, ymd());
+  // The office changed where to pay: never leave an old number on screen.
+  const paying = $('[data-pay]');
+  if (paying && newPayTo) mount(paying.querySelector('[data-steps]'), html`${paySteps(paying.elements.method.value)}`);
   const reports = $('[data-reports]');
   const news = $('[data-updates]');
   if (reports) { if (changed) { mount(reports, html`${reportList()}`); markRepairsSeen(); } }

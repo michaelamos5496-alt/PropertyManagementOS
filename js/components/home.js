@@ -30,7 +30,7 @@ const PLANS = [
       { amount: 'GH₵ 6,000', per: 'for 1 year', note: '' },
       { amount: 'GH₵ 15,000', per: 'for 3 years', note: 'Save GH₵ 3,000' },
     ],
-    features: ['Unlimited staff accounts', 'Price fixed for 3 years on the 3-year licence', 'Rent tracking and reports', 'Receipts and statements', 'WhatsApp receipts and reminders', 'Tenant portal', 'Messages with tenants', 'Import from Excel', 'Your logo and company name', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup', 'Free 15-day trial first'],
+    features: ['Unlimited staff accounts', 'Price fixed for 3 years on the 3-year licence', 'Rent tracking and reports', 'Receipts and statements', 'WhatsApp receipts and reminders', 'Tenant portal', 'Messages with tenants', 'Payments confirmed from the portal', 'Import from Excel', 'Your logo and company name', 'Technical support', 'Data storage and backups', 'Updates and new features', 'Cloud synchronisation', 'Free guided setup', 'Free 15-day trial first'],
   },
 ];
 
@@ -48,7 +48,7 @@ const CONTACT = { company: '', email: '', phone: '', whatsapp: '', location: '' 
 
 
 const STEPS = [
-  ['Try it free, or buy', 'Request a demo for a free 15-day trial with your own company, or request access to buy FIE straight away. The FIE team gets in touch and sets up your workspace.'],
+  ['Try it free, or buy', 'Request a demo for a free 15-day trial with your own company, or request access to buy FIE straight away. The FIE team gets in touch and sets up your workspace. Add your Mobile Money number and bank account, and tenants see them in their portal.'],
   ['Set up your buildings', 'Add each building floor by floor, or import your rooms from Excel. Same rooms on every floor? Set one and copy it up.'],
   ['Add tenants and leases', 'Register tenants and their leases, or bring them in from the same spreadsheet. FIE schedules every rent date, and gives you each tenant’s portal link to send.'],
   ['Record rent, FIE does the rest', 'Payments, receipts, balances, arrears and reports stay up to date on their own.'],
@@ -66,7 +66,8 @@ const FEATURES = [
   ['image', 'Your brand, not ours', 'Your logo and company name on your workspace, your team’s sign-in page, receipts and statements.'],
   ['user', 'Tenant portal', 'Tenants see their balance, receipts and lease on their own phone. Add a tenant and their private link is ready to send by WhatsApp or email.'],
   ['mail', 'Messages with tenants', 'Write to one tenant, or to everyone at a property at once. Each message reaches the colleagues whose role and properties it concerns.'],
-  ['wrench', 'Maintenance', 'Log repairs or let tenants report them, set priorities and follow them through to the fix. Tenants see the progress.'],
+  ['checkCircle', 'Payments to confirm', 'Tenants send the transaction ID and reference after they pay. FIE flags anything missing, your office checks the money arrived, and only then is it recorded.'],
+  ['wrench', 'Maintenance', 'Log repairs or let tenants report them with photos, set priorities and follow them through to the fix. Tenants see the progress.'],
   ['chart', 'Reports and dashboards', 'Collection, occupancy and outstanding rent in clear, animated charts, with tenant statements ready to print or send.'],
   ['users', 'Your whole team', 'Managers, accounts, facility and maintenance officers, each with the access their role needs, for all properties or only some. Staff sign in with an email or a simple PIN. Every change is recorded.'],
 ];
@@ -74,8 +75,9 @@ const FEATURES = [
 const FAQ = [
   ['Who is FIE for?', 'Property companies, landlords, hostels and student housing, and owners of mixed-use or commercial buildings: anyone who lets homes, rooms, beds or shops and wants every tenant and payment in one place.'],
   ['Do my staff need to install anything?', 'No. FIE runs in the web browser on phones, tablets and computers. Team members sign in with your company’s name, their name and a PIN; on a shared device FIE signs them out when they leave it.'],
-  ['Does FIE collect rent online?', 'No. FIE records the payments you receive, by cash, bank transfer or Mobile Money, issues the receipt and keeps every balance up to date. It does not take payments from tenants itself.'],
-  ['What can tenants do in their portal?', 'They see what they owe, every receipt and their lease, report a repair and follow it, and exchange messages with your office. They open a private link you send them and choose their own PIN. Each tenant sees only their own records, and you can turn access off at any time.'],
+  ['Does FIE collect rent online?', 'No. FIE records the payments you receive, by cash, bank transfer or Mobile Money, issues the receipt and keeps every balance up to date. It does not take payments from tenants itself. In the portal, tenants see your Mobile Money number or bank account, pay you directly, then send you the transaction ID to confirm.'],
+  ['What if a tenant forgets the transaction ID?', 'The portal reminds them before they send. If they still leave out the ID, the reference or the sender’s name, FIE flags the payment. Your office can fill in the details, ask the tenant, or mark it as not received. What the tenant owes only changes when your office records the payment.'],
+  ['What can tenants do in their portal?', 'They see what they owe, every receipt and their lease, see how to pay you and tell you when they have, report a repair with photos and follow it, and exchange messages with your office. They open a private link you send them and choose their own PIN. Each tenant sees only their own records, and you can turn access off at any time.'],
   ['Who sees a tenant’s message?', 'The colleagues it concerns. Messages about rent go to people with access to finance, repairs to people with access to maintenance, and so on, and staff limited to certain properties only see messages from tenants there. New messages show while FIE or the portal is open; there is no SMS or email alert.'],
   ['Which currency does FIE use?', 'Each company chooses its own currency when its workspace is set up, and all of its rent, payments and reports use it.'],
   ['Can I let a room by the bed?', 'Yes. A room can be split into beds, and each bed is let on its own lease to its own tenant, with its own rent.'],
@@ -185,13 +187,13 @@ const TILES = [
 const PORTAL_SHOTS = [
   ['repairs', 'Repairs screen: repairs the tenant reported and how far each one is'],
   ['home', 'Home screen: the balance, the next payment and the latest payments'],
-  ['messages', 'Messages screen: updates and a conversation with the office'],
+  ['pay', 'Make a payment screen: the company’s Mobile Money number, the name to check and the reference to use'],
 ];
 const PORTAL_POINTS = [
-  ['wallet', 'What they owe', 'Their balance, anything overdue and the next payment.'],
+  ['home', 'What they owe', 'Their balance, anything overdue, the next payment and their lease.'],
   ['receipt', 'Every receipt', 'All their payments, with a receipt to print or save for each.'],
-  ['lease', 'Their lease', 'Dates, days left, rent and the deposit held.'],
-  ['wrench', 'Report a repair', 'They say what is wrong and follow it to the fix.'],
+  ['wallet', 'How to pay you', 'Your Mobile Money number or bank account, step by step. Then they send the transaction ID for your office to confirm.'],
+  ['wrench', 'Report a repair', 'They say what is wrong, add photos and follow it to the fix.'],
   ['message', 'Message the office', 'It reaches the right colleague, and the answer comes back in the portal.'],
   ['lock', 'A private link and PIN', 'Nothing to install. Each tenant sees only their own records.'],
 ];
@@ -284,7 +286,7 @@ export function showHome({ signedIn = false, who = '' } = {}) {
             <header class="home-head">
               <p class="home-portal__soon">Included with FIE</p>
               <h2 class="home-title" id="portal-title">A portal for your tenants.</h2>
-              <p class="home-sub">Tenants check their rent, report repairs and write to your office from their own phone.</p>
+              <p class="home-sub">Tenants check their rent, see how to pay, report repairs and write to your office from their own phone.</p>
             </header>
             <div class="home-portal__phones">
               ${PORTAL_SHOTS.map(([name, alt]) => html`<div class="home-portal__phone"><img src="${portalSrc(name)}" alt="${alt}" width="780" height="1600" loading="lazy" decoding="async" data-portal-shot="${name}"></div>`)}
@@ -292,7 +294,7 @@ export function showHome({ signedIn = false, who = '' } = {}) {
             <ul class="home-portal__points">
               ${PORTAL_POINTS.map(([ic, title, text]) => html`<li>${icon(ic, 22)}<h3>${title}</h3><p>${text}</p></li>`)}
             </ul>
-            <p class="home-portal__note">The portal doesn’t take payments. The screens show a made-up company.</p>
+            <p class="home-portal__note">The portal doesn’t take money: tenants pay you directly and your office confirms it. The screens show a made-up company.</p>
           </div>
         </section>
 

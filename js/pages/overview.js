@@ -8,6 +8,8 @@
  * unit mix, activity) and the property portfolio. Everything follows the
  * signed-in member's role and properties (services/briefingService.js).
  */
+import { openPayToForm, payToLines } from '../components/payToForm.js';
+import { photosAvailable } from '../services/paymentNotices.js';
 import { html, mount, $, $$, delegate, createCleanup } from '../utils/dom.js';
 import { money, moneyCompact, number, percent, dateShort, timeAgo, monthShort, pluralize } from '../utils/format.js';
 import * as repo from '../services/repository.js';
@@ -204,7 +206,10 @@ export default async function overviewPage(ctx) {
     repo.listProperties(orgId),
   ]);
   const setup = repo.can('properties', 'manage') ? await repo.getSetupProgress(orgId) : null;
+  const payTo = repo.companyProfile(orgId)?.payTo || {};
   const setupSteps = setup ? [
+    // Any time, not in order: shown in the tenant portal, and the same details as in Settings.
+    ...(photosAvailable() && repo.canEditCompanyProfile() ? [{ done: payToLines(payTo).length > 0, anytime: true, title: 'Add how tenants pay you', text: 'Your Mobile Money number and bank account. Tenants see exactly these in their portal when they make a payment.', action: 'pay-to', label: 'Add payment details' }] : []),
     { done: setup.properties > 0, title: 'Add your first property', text: 'A building with floors and rooms, or a standalone house or shop.', action: 'add-property', label: 'Add property' },
     { done: setup.units > 0, title: 'Add its units or rooms', text: 'Each flat, room or shop you let, with its rent.', href: setup.firstPropertyId ? `#/properties/${setup.firstPropertyId}` : null, label: 'Open the property' },
     { done: setup.leases > 0, title: 'Register a tenant and their lease', text: 'FIE then schedules the rent charges for the whole lease.', action: 'add-tenant', label: 'Add tenant' },
@@ -386,6 +391,7 @@ export default async function overviewPage(ctx) {
         if (a === 'add-property') actions.addProperty();
         if (a === 'log-maintenance') actions.logMaintenance();
         if (a === 'add-tenant') actions.addTenant();
+        if (a === 'pay-to') openPayToForm({ orgId, payTo });
       }));
 
       // Period control — refreshes only the collection card.
@@ -413,7 +419,7 @@ export default async function overviewPage(ctx) {
 
 /** Shown to a new company until the basics exist; each step opens the form for it. */
 function getStartedCard(steps) {
-  const next = steps.findIndex((st) => !st.done);
+  const next = steps.findIndex((st) => !st.done && !st.anytime);
   return html`
     <section class="card get-started" aria-labelledby="get-started-title">
       ${cardHead(html`<span id="get-started-title">Get started</span>`, html`<span class="meta">${steps.filter((st) => st.done).length} of ${steps.length} done</span>`)}
@@ -422,8 +428,8 @@ function getStartedCard(steps) {
           <li class="get-started__step ${st.done ? 'is-done' : ''} ${i === next ? 'is-next' : ''}">
             <span class="get-started__mark" aria-hidden="true">${st.done ? icon('check', 14) : i + 1}</span>
             <span class="get-started__body"><span class="get-started__title">${st.title}${st.done ? html`<span class="sr-only"> (done)</span>` : ''}</span><span class="meta">${st.text}</span></span>
-            ${!st.done && i === next ? (st.action
-              ? html`<button class="btn btn--primary btn--sm" type="button" data-action="${st.action}">${st.label}</button>`
+            ${!st.done && (i === next || st.anytime) ? (st.action
+              ? html`<button class="btn btn--${i === next ? 'primary' : 'secondary'} btn--sm" type="button" data-action="${st.action}">${st.label}</button>`
               : st.href ? html`<a class="btn btn--primary btn--sm" href="${st.href}">${st.label}</a>` : '') : ''}
           </li>`)}
       </ol>
