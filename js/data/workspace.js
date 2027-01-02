@@ -11,6 +11,7 @@
  *   demoWorkspace()   the fictional GHS demo company, for exploring FIE
  */
 
+import { newStaffId } from '../utils/staffId.js';
 import { ROLES, AUTHORITIES, defaultAuthority } from './team.js';
 import { generateDemoDatabase } from './generate.js';
 import { demoDataset } from './demoCompany.js';
@@ -33,6 +34,7 @@ export function memberRecord({ userId, email, name, role, authority, status = 'a
   return {
     id: `mem-${userId}`,
     userId,
+    staffId: newStaffId(),
     organisationId,
     name: name || String(email || '').split('@')[0] || 'Member',
     email: String(email || '').toLowerCase(),

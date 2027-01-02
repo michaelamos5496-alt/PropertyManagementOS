@@ -162,6 +162,7 @@ export async function openMemberForm({ orgId, member = null, onSaved }) {
           <div class="form-grid">
             ${field({ name: 'name', label: 'Full name', control: html`<input class="input" name="name" value="${m.name || ''}" maxlength="80" autocomplete="off" autofocus>` })}
             ${field({ name: 'jobTitle', label: 'Job title', optional: true, control: html`<input class="input" name="jobTitle" value="${m.jobTitle || ''}" maxlength="80" autocomplete="off" placeholder="e.g. Facility Officer">` })}
+            ${field({ name: 'staffId', label: 'Staff ID', optional: true, hint: 'Tenants check this when the person comes for a repair. Use your own work ID, or leave it empty and FIE gives one.', control: html`<input class="input" name="staffId" value="${m.staffId || ''}" maxlength="20" autocomplete="off" placeholder="e.g. ST-204">` })}
             ${field({ name: 'email', label: 'Email (their sign-in)', control: html`<input class="input" name="email" type="email" value="${m.email || ''}" autocomplete="off" inputmode="email">` })}
             ${field({ name: 'phone', label: 'Phone', optional: true, control: html`<input class="input num" name="phone" type="tel" value="${m.phone || ''}" autocomplete="off" inputmode="tel" placeholder="024 412 3456">` })}
             ${field({ name: 'group', label: 'Team', control: html`<select class="input" name="group">${options(Object.entries(catalog.groups), m.group)}</select>` })}

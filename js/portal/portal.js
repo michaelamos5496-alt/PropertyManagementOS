@@ -76,6 +76,7 @@ async function api(action, body = {}) {
     invalid_report: 'Say what is wrong in a few words, then send it again.',
     invalid_visit: 'Choose an answer. For another day, pick a date in the next six months.',
     visit_changed: 'The office has just changed this visit. Close this, then open the report again to see the new day.',
+    already_reported: 'You have already told the office about this visit.',
     no_current_lease: 'You can report repairs while you have an active lease. Contact the office instead.',
     too_many_reports: 'You already have several open reports. Contact the office if something new needs fixing.',
     invalid_payment: 'Check the amount and the date, then send it again.',
@@ -204,20 +205,26 @@ const canReport = () => Array.isArray(data.repairs);
 const openRepairs = () => (data.repairs || []).filter((r) => r.status !== 'resolved');
 const repairNote = (r) => (r.status === 'resolved' && r.resolvedAt ? `Fixed ${date(r.resolvedAt.slice(0, 10))}` : r.scheduledFor ? `Visit on ${visitWhen(r.scheduledFor, r.visitTime)}` : `Reported ${date(r.reportedAt.slice(0, 10))}`);
 const STEPS = Object.keys(REPAIR);
-const repairKey = (r) => `repair-${r.id}-${r.status}-${r.scheduledFor || ''}${r.visitTime ? `-${r.visitTime}` : ''}`;
+const repairKey = (r) => `repair-${r.id}-${r.status}-${r.scheduledFor || ''}${r.visitTime ? `-${r.visitTime}` : ''}${r.who ? `-${r.who.key.slice(0, 8)}` : ''}`;
 /** What to call it: with a day still to come it is scheduled, even if the office already started on it. */
 const stageOf = (r) => (r.status !== 'resolved' && r.scheduledFor && (r.status === 'open' || r.scheduledFor.slice(0, 10) > ymd()) ? 'scheduled' : REPAIR[r.status] ? r.status : 'open');
 const stageText = (r) => REPAIR[stageOf(r)][0].toLowerCase();
 /** They can answer the planned visit (needs migration 0032). */
-const canAnswer = (r) => 'visitReply' in r && r.status !== 'resolved' && Boolean(r.scheduledFor) && r.scheduledFor.slice(0, 10) >= ymd();
+const canAnswer = (r) => 'visitReply' in r && r.status !== 'resolved' && Boolean(r.scheduledFor);
+/** The planned day has gone by and it isn't fixed: only another day makes sense. */
+const visitPassed = (r) => r.scheduledFor.slice(0, 10) < ymd();
 function answerText(r) {
   const state = replyState(r);
   if (state === 'agreed') return 'The office agreed to the day you asked for.';
   if (state !== 'current') return '';
   return { home: 'You said you will be home.', enter: 'You said they can go in while you are out.', change: `You asked for ${visitWhen(r.visitReply.day, r.visitReply.time)}. Waiting for the office.` }[r.visitReply.answer] || '';
 }
+/** Who is coming (needs migration 0033): "Ama Owusu · Staff ID ST-204". */
+const whoText = (r) => (r.who && r.scheduledFor && r.status !== 'resolved' ? (r.who.staffId ? `${r.who.name} · Staff ID ${r.who.staffId}` : `${r.who.name} · Outside contractor`) : '');
+const REPORTED = { mismatch: 'You told the office that the name or ID didn’t match.', noshow: 'You told the office that no one came.' };
+const reportsFor = (r) => (r.visitReports || []).filter((x) => x.forDay === r.scheduledFor?.slice(0, 10) && x.forTime === (r.visitTime || ''));
 const repairMoved = (r) => r.status !== 'open' || Boolean(r.scheduledFor);
-const repairRow = (r, seen) => { const [label, tone] = REPAIR[stageOf(r)]; const step = STEPS.indexOf(stageOf(r)); const answer = r.status === 'resolved' ? '' : answerText(r); return html`<div class="item repair"><span class="ic">${icon(r.status === 'resolved' ? 'check' : 'wrench', 20)}</span><span><strong>${r.title}</strong><span class="tag ${tone}">${label}</span><small>${CATEGORY[r.category] || r.category} · ${repairNote(r)}</small><span class="steps" aria-hidden="true">${STEPS.map((_, n) => html`<i class="${n <= step ? 'on' : ''}"></i>`)}</span>${repairMoved(r) && !seen.has(repairKey(r)) ? html`<small class="new">New update</small>` : ''}${answer ? html`<small class="new">${answer}</small>` : ''}<button class="fill" type="button" data-repair="${r.id}">${canAnswer(r) && !answer ? 'Is this day OK?' : 'Open report'}</button>${photoLine('repair', r.id, r.status !== 'resolved', REPAIR_PHOTOS)}</span></div>`; };
+const repairRow = (r, seen) => { const [label, tone] = REPAIR[stageOf(r)]; const step = STEPS.indexOf(stageOf(r)); const answer = r.status === 'resolved' ? '' : answerText(r); return html`<div class="item repair"><span class="ic">${icon(r.status === 'resolved' ? 'check' : 'wrench', 20)}</span><span><strong>${r.title}</strong><span class="tag ${tone}">${label}</span><small>${CATEGORY[r.category] || r.category} · ${repairNote(r)}</small>${whoText(r) ? html`<small>${whoText(r)}</small>` : ''}<span class="steps" aria-hidden="true">${STEPS.map((_, n) => html`<i class="${n <= step ? 'on' : ''}"></i>`)}</span>${repairMoved(r) && !seen.has(repairKey(r)) ? html`<small class="new">New update</small>` : ''}${answer ? html`<small class="new">${answer}</small>` : ''}<button class="fill" type="button" data-repair="${r.id}">${canAnswer(r) && !answer ? (visitPassed(r) ? 'Reschedule' : 'Answer the visit') : 'Open report'}</button>${photoLine('repair', r.id, r.status !== 'resolved', REPAIR_PHOTOS)}</span></div>`; };
 const reportList = () => { const seen = seenUpdates(); return data.repairs.length ? html`<div class="card list">${data.repairs.map((r) => repairRow(r, seen))}</div>` : html`<section class="card"><h2>No reports yet</h2><p class="sub">When you report a repair, you can follow it here.</p><a class="btn go gap" href="#report">${cta('Report a repair')}</a></section>`; };
 /** Their repairs have been looked at: nothing about them counts as new any more. */
 const keepSeen = (ids) => { try { localStorage.setItem(SEEN(), JSON.stringify(ids.slice(-1000))); } catch { /* private browsing */ } };
@@ -449,26 +456,73 @@ function openDetails(n) {
   sheet.showModal();
 }
 /** One repair in full, and their answer to the planned visit. */
+/** Who to expect, to compare with the person at the door. */
+const whoCard = (r) => html`<section class="card pad who"><h2>Who is coming</h2>${r.who
+  ? html`${dl([['Name', r.who.name], ['Staff ID', r.who.staffId], ['Job', r.who.kind === 'contractor' ? 'Outside contractor' : r.who.role]])}<p class="sub">${r.who.staffId ? 'Ask to see their staff ID before you let them in. The name and the ID must both match.' : `Sent by ${data.company.name}. Ask for their name before you let them in.`}</p>`
+  : html`<p class="sub">The office hasn’t said who is coming yet. Their name and staff ID will show here.</p>`}</section>`;
+/** Telling the office that the wrong person came, or no one did. */
+function problemCard(r) {
+  const sent = reportsFor(r);
+  const can = (kind) => !sent.some((x) => x.kind === kind && !x.handledAt);
+  const pick = (kind, name, title) => (can(kind) ? html`<label><input type="radio" name="kind" value="${kind}"><span>${icon(name, 20)}${title}</span></label>` : '');
+  const missed = r.scheduledFor.slice(0, 10) <= ymd() && !(replyState(r) === 'current' && r.visitReply.answer === 'change');
+  const phone = data.company.phone;
+  return html`<form class="card pad report" novalidate data-problem="${r.id}" data-day="${r.scheduledFor.slice(0, 10)}" data-time="${r.visitTime || ''}">
+    <fieldset><legend><h2>Something wrong with the visit?</h2></legend>
+      ${sent.map((x) => html`<p class="sub" data-sent>${REPORTED[x.kind]} ${x.handledAt ? 'The office has dealt with it.' : 'They will get back to you.'}</p>`)}
+      <div class="choices answers">${pick('mismatch', 'alert', 'The name or ID doesn’t match')}${missed ? pick('noshow', 'clock', 'No one came') : ''}</div></fieldset>
+    <div class="fields" data-after hidden>
+      <p class="err" data-danger hidden>Don’t let them in.${phone ? html` <a href="tel:${phone}">Call the office</a> now if they are still there.` : ''}</p>
+      <div class="fields"><label for="p-note">What happened? (optional)</label><textarea id="p-note" name="note" rows="2" maxlength="500" placeholder="The name they gave, or how long you waited"></textarea></div>
+      <p class="err" role="alert" data-err></p><button class="btn go">${cta('Tell the office')}</button></div></form>`;
+}
+async function sendProblem(form) {
+  const button = form.querySelector('.btn');
+  const err = form.querySelector('[data-err]');
+  button.disabled = true;
+  err.textContent = '';
+  try { await api('visitReport', { id: form.dataset.problem, forDay: form.dataset.day, forTime: form.dataset.time, kind: form.elements.kind.value, note: form.elements.note.value.trim() }); } catch (e) { button.disabled = false; err.textContent = e.message; return; }
+  await reload();
+  const list = $('[data-reports]');
+  if (list) mount(list, html`${reportList()}`); else show();
+  const r = data.repairs.find((x) => x.id === form.dataset.problem);
+  sheet.close();
+  if (r) { openRepair(r); sheet.querySelector('[data-sent]')?.scrollIntoView({ block: 'center' }); }
+}
 function openRepair(r) {
   const reply = replyState(r) === 'current' ? r.visitReply : null;
-  const pick = (id, title, text) => html`<label class="answer"><input type="radio" name="answer" value="${id}" ${reply?.answer === id ? 'checked' : ''}><span><strong>${title}</strong><small>${text}</small></span></label>`;
+  const passed = canAnswer(r) && visitPassed(r);
+  const noName = 'who' in r && !r.who; // they only let in someone the office has named
+  const pick = (id, name, title) => html`<label><input type="radio" name="answer" value="${id}" ${reply?.answer === id ? 'checked' : ''} ${id === 'enter' && noName ? 'disabled' : ''}><span>${icon(name, 20)}${title}</span></label>`;
   const answer = answerText(r);
   mount(sheet, html`<div class="row"><h2 id="sheet-title">${r.title}</h2><button class="x" type="button" data-close aria-label="Close">${icon('close', 20)}</button></div>
     <section class="card sheetcard">${dl([['Status', REPAIR[stageOf(r)][0]], r.scheduledFor && r.status !== 'resolved' && ['Visit', visitWhen(r.scheduledFor, r.visitTime)], ['Kind', CATEGORY[r.category] || r.category], ['Reported', date(r.reportedAt.slice(0, 10))], r.resolvedAt && ['Fixed', date(r.resolvedAt.slice(0, 10))]].filter(Boolean))}${r.description ? html`<p class="sub">${r.description}</p>` : ''}</section>
-    ${canAnswer(r) ? html`<form class="card pad report" novalidate data-visit="${r.id}" data-day="${r.scheduledFor.slice(0, 10)}" data-time="${r.visitTime || ''}">
-      <fieldset><legend><h2>Is ${visitWhen(r.scheduledFor, r.visitTime)} OK?</h2></legend>${answer ? html`<p class="sub">${answer}${reply ? ' You can change your answer.' : ''}</p>` : ''}
-        ${pick('home', 'Yes, I will be home', 'Someone can let them in.')}
-        ${pick('enter', 'I won’t be home, but go in', 'You allow the office to enter for this repair.')}
-        ${pick('change', 'Another day is better', 'Suggest a day. The office confirms it.')}</fieldset>
+    ${canAnswer(r) && 'who' in r ? whoCard(r) : ''}
+    ${canAnswer(r) ? html`<form class="card pad report" novalidate data-visit="${r.id}" data-day="${r.scheduledFor.slice(0, 10)}" data-time="${r.visitTime || ''}" data-who="${r.who?.key || ''}">
+      <fieldset><legend><h2>${passed ? 'The planned day has passed' : `Visit on ${visitWhen(r.scheduledFor, r.visitTime)}`}</h2></legend>${answer ? html`<p class="sub">${answer}${reply ? ' You can change your answer.' : ''}</p>` : ''}
+        <div class="choices answers">${passed ? '' : html`${pick('home', 'check', 'I’m available')}${pick('enter', 'key', 'Not available, but you can go in')}`}${pick('change', 'calendar', 'Reschedule')}</div>${noName && !passed ? html`<p class="sub">You can allow them in while you are out once the office names who is coming.</p>` : ''}</fieldset>
+      <div class="fields" data-after ${reply ? '' : 'hidden'}>
       <div class="pair" data-change ${reply?.answer === 'change' ? '' : 'hidden'}><div class="fields"><label for="v-day">Which day?</label><input id="v-day" name="day" type="date" min="${ymd()}" value="${reply?.day || ''}"></div>
         <div class="fields"><label for="v-time">What time?</label><select id="v-time" name="time">${Object.entries(VISIT_TIMES).map(([id, label]) => html`<option value="${id}" ${id === (reply?.time || '') ? 'selected' : ''}>${label}</option>`)}</select></div></div>
       <div class="fields"><label for="v-note">Comment (optional)</label><textarea id="v-note" name="note" rows="2" maxlength="500" placeholder="The key is with the security man">${reply?.note || ''}</textarea></div>
-      <p class="err" role="alert"></p><button class="btn go">${cta(reply ? 'Change my answer' : 'Send my answer')}</button></form>`
-      : r.status !== 'resolved' ? html`<p class="sub sheetnote">${r.scheduledFor ? 'Write to the office if the day no longer works.' : 'The office hasn’t set a day yet. When they do, you can say here if it works for you.'}</p>` : ''}`);
+      <p class="err" role="alert"></p><button class="btn go">${cta(reply ? 'Change my answer' : 'Send to the office')}</button></div></form>`
+      : r.status !== 'resolved' ? html`<p class="sub sheetnote">${r.scheduledFor ? '' : 'The office hasn’t set a day yet. When they do, you can answer here.'}</p>` : ''}
+    ${canAnswer(r) && 'who' in r ? problemCard(r) : ''}`);
   sheet.showModal();
 }
 sheet.addEventListener('change', (event) => {
-  if (event.target.name === 'answer') event.target.form.querySelector('[data-change]').hidden = event.target.value !== 'change';
+  if (event.target.name === 'kind') {
+    const problem = event.target.form;
+    problem.querySelector('[data-after]').hidden = false;
+    problem.querySelector('[data-danger]').hidden = event.target.value !== 'mismatch';
+    problem.querySelector('.btn').scrollIntoView({ block: 'nearest' });
+  }
+  if (event.target.name !== 'answer') return;
+  const form = event.target.form;
+  form.querySelector('[data-after]').hidden = false;
+  form.querySelector('[data-change]').hidden = event.target.value !== 'change';
+  form.querySelector('.err').textContent = '';
+  form.querySelector('.btn').scrollIntoView({ block: 'nearest' });
 });
 async function sendVisit(form) {
   const f = form.elements;
@@ -480,7 +534,7 @@ async function sendVisit(form) {
   if (answer === 'change' && f.day.value === form.dataset.day && f.time.value === form.dataset.time) { err.textContent = 'That is the day already planned. Choose another day or time.'; f.day.focus(); return; }
   err.textContent = '';
   button.disabled = true;
-  try { await api('visit', { id: form.dataset.visit, forDay: form.dataset.day, forTime: form.dataset.time, answer, day: answer === 'change' ? f.day.value : '', time: answer === 'change' ? f.time.value : '', note: f.note.value.trim() }); } catch (e) {
+  try { await api('visit', { id: form.dataset.visit, forDay: form.dataset.day, forTime: form.dataset.time, forWho: form.dataset.who, answer, day: answer === 'change' ? f.day.value : '', time: answer === 'change' ? f.time.value : '', note: f.note.value.trim() }); } catch (e) {
     button.disabled = false;
     err.textContent = e.message;
     if (e.code === 'visit_changed') { await reload(); const list = $('[data-reports]'); if (list) mount(list, html`${reportList()}`); }
@@ -495,6 +549,7 @@ sheet.addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target;
   if (form.hasAttribute('data-visit')) return sendVisit(form);
+  if (form.hasAttribute('data-problem')) return sendProblem(form);
   const value = (name) => form.elements[name]?.value.trim() || '';
   const button = form.querySelector('.btn');
   if (!value('transactionId') && !value('reference') && !value('senderName')) { form.querySelector('.err').textContent = 'Fill in at least one.'; return; }

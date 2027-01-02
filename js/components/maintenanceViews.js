@@ -18,7 +18,7 @@ import { statusBadge, priorityTag, MAINTENANCE_STATUS, UNIT_STATUS } from './ui.
 import { toast } from './toast.js';
 import { mountPhotos } from './tenantPhotos.js';
 import { unitName } from '../utils/unitName.js';
-import { VISIT_TIMES, visitWhen, replyState } from '../utils/visit.js';
+import { VISIT_TIMES, REPORT_TEXT, openReports, visitWhen, replyState } from '../utils/visit.js';
 
 export const issueHref = (m) => (m.unitId
   ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}`
@@ -42,7 +42,7 @@ export function visitAnswer(m) {
   const state = m.status === 'resolved' ? null : replyState(m);
   if (!state) return '';
   if (state === 'agreed') return 'The visit is on the day the tenant asked for';
-  return { home: 'The tenant will be home', enter: 'The tenant won’t be home, but allows you to go in', change: `The tenant asks for another day: ${visitWhen(m.visitReply.day, m.visitReply.time)}` }[m.visitReply.answer] || '';
+  return { home: 'The tenant accepted the date and will be home', enter: `The tenant accepted the date. They won’t be home, but ${m.visitReply.who ? `${m.visitReply.who} can` : 'you can'} go in`, change: `The tenant asks for another day: ${visitWhen(m.visitReply.day, m.visitReply.time)}` }[m.visitReply.answer] || '';
 }
 function visitNotice(m, editable) {
   const text = visitAnswer(m);
@@ -50,6 +50,45 @@ function visitNotice(m, editable) {
   const asks = replyState(m) === 'current' && m.visitReply.answer === 'change';
   return html`<div class="notice ${asks ? 'notice--warning' : ''}" style="margin-top:16px" data-visit-answer>${icon(asks ? 'calendar' : 'checkCircle', 16)}<span><strong>${text}</strong>${m.visitReply.note ? html`<br>“${m.visitReply.note}”` : ''}<br><span class="subtle">Answered in the tenant portal ${timeAgo(m.visitReply.at)}</span>
     ${asks && editable ? html`<br><button class="btn btn--primary btn--sm" type="button" style="margin-top:10px" data-issue-accept="${m.id}" data-day="${m.visitReply.day}" data-time="${m.visitReply.time || ''}">Move the visit to this day</button>` : ''}</span></div>`;
+}
+
+/** What went wrong with a visit, as the tenant reported it, until someone here has dealt with it. */
+function reportNotice(m, editable) {
+  const list = m.status === 'resolved' ? [] : openReports(m);
+  if (!list.length) return '';
+  return html`<div class="notice notice--warning" role="status" style="margin-top:16px" data-visit-reports>${icon('alert', 16)}<span>
+    ${list.map((r) => html`<span style="display:block;margin-bottom:8px"><strong>${REPORT_TEXT[r.kind]}</strong> · visit on ${visitWhen(r.forDay, r.forTime)}${r.who ? html`<br>They were told to expect ${r.who}${r.staffId ? ` (${r.staffId})` : ''}.` : ''}${r.note ? html`<br>“${r.note}”` : ''}<br><span class="subtle">Reported in the tenant portal ${timeAgo(r.at)}</span></span>`)}
+    ${list.some((r) => r.kind === 'mismatch') ? html`<span style="display:block;margin-bottom:8px">Call the tenant now, and check who went. Permission to go in has been withdrawn.</span>` : ''}
+    ${editable ? html`<button class="btn btn--primary btn--sm" type="button" data-issue-handled="${m.id}">I’ve dealt with this</button>` : ''}</span></div>`;
+}
+
+/** Who is coming: someone from the team (the tenant sees their name and staff ID) or a named contractor. */
+function assignControls(m) {
+  const people = repo.repairPeople(m);
+  const now = m.assigneeId || (m.vendor ? 'typed' : '');
+  const gone = now && !['typed', 'contractor'].includes(now) && !people.some((p) => p.id === now);
+  return html`
+    <label class="row gap-2" style="align-items:center">
+      <span class="meta">Assigned to</span>
+      <select class="input input--sm" data-issue-assignee="${m.id}" aria-label="Who is doing the work on ${m.title}" style="width:min(260px,100%)">
+        <option value="" ${now ? '' : 'selected'}>Not assigned</option>
+        ${now === 'typed' || gone ? html`<option value="${now}" selected disabled>${m.vendor}${gone ? ' (can’t be sent)' : ''}</option>` : ''}
+        <optgroup label="Your team">${people.map((p) => html`<option value="${p.id}" ${p.id === now ? 'selected' : ''}>${[p.name, p.staffId].filter(Boolean).join(' · ')}</option>`)}</optgroup>
+        <option value="contractor" ${now === 'contractor' ? 'selected' : ''}>Outside contractor…</option>
+      </select>
+    </label>
+    <label class="row gap-2" style="align-items:center" data-contractor ${now === 'contractor' ? '' : 'hidden'}>
+      <span class="meta">Contractor’s name</span>
+      <input class="input input--sm" data-issue-vendor="${m.id}" value="${now === 'contractor' ? m.vendor || '' : ''}" maxlength="100" placeholder="Kofi Mensah, Volta Electricals" style="width:min(240px,100%)">
+    </label>`;
+}
+/** What the tenant can check at the door, for a repair they reported. */
+function whoNote(m) {
+  if (!m.reportedByTenant || m.status === 'resolved') return '';
+  const person = m.assigneeId && repo.repairPeople(m).find((p) => p.id === m.assigneeId);
+  return html`<p class="meta" style="margin-top:12px" data-who-note>${person ? `The tenant sees ${person.name}${person.staffId ? ` and staff ID ${person.staffId}` : ''} in their portal, to check at the door.`
+    : m.assigneeId === 'contractor' ? `The tenant sees “${m.vendor}” in their portal, as an outside contractor.`
+      : 'Choose who is going from the list, so the tenant can check their name and staff ID. Until then they can’t allow anyone in while they are out.'}</p>`;
 }
 
 export function issueCard(m, { editable = true } = {}) {
@@ -76,6 +115,7 @@ export function issueCard(m, { editable = true } = {}) {
         ${m.resolvedAt ? html`<dt>Resolved</dt><dd>${date(m.resolvedAt.slice(0, 10))}</dd>` : ''}
         ${m.unitId ? html`<dt>Unit now</dt><dd>${statusBadge(UNIT_STATUS, m.unitStatus)}</dd>` : ''}
       </dl>
+      ${reportNotice(m, editable)}
       ${visitNotice(m, editable)}
       <div class="notice" style="margin-top:16px">${icon(m.blocksOccupancy && open && m.unitStatus !== 'occupied' ? 'alert' : 'info', 16)}<span data-readiness>${readinessText(m)}</span></div>
       ${editable ? html`
@@ -86,10 +126,7 @@ export function issueCard(m, { editable = true } = {}) {
               ${Object.entries(MAINTENANCE_STATUS).map(([id, s]) => html`<option value="${id}" ${id === m.status ? 'selected' : ''}>${s.label}</option>`)}
             </select>
           </label>
-          <label class="row gap-2" style="align-items:center">
-            <span class="meta">Assigned to</span>
-            <input class="input input--sm" data-issue-vendor="${m.id}" value="${m.vendor || ''}" maxlength="100" placeholder="Team member or contractor" aria-label="Who is doing the work on ${m.title}" style="width:min(240px,100%)">
-          </label>
+          ${assignControls(m)}
           <label class="row gap-2" style="align-items:center">
             <span class="meta">Visit</span>
             <input class="input input--sm" type="date" data-issue-visit="${m.id}" value="${m.scheduledFor || ''}" aria-label="Scheduled visit for ${m.title}">
@@ -100,7 +137,8 @@ export function issueCard(m, { editable = true } = {}) {
               <input type="checkbox" data-issue-blocks="${m.id}" ${m.blocksOccupancy ? 'checked' : ''}>
               <span>${unitName(m.unitLabel)} can’t be let until this is resolved</span>
             </label>` : ''}
-        </div>` : ''}
+        </div>
+        ${whoNote(m)}` : ''}
     </article>`;
 }
 
@@ -109,10 +147,11 @@ export function bindIssueCard(root, cleanup) {
   const save = async (el, patch) => {
     el.disabled = true;
     try {
-      const m = await repo.updateMaintenance(el.dataset.issueStatus || el.dataset.issueBlocks || el.dataset.issueVendor || el.dataset.issueVisit || el.dataset.issueTime || el.dataset.issueAccept, patch);
+      const m = await repo.updateMaintenance(el.dataset.issueStatus || el.dataset.issueBlocks || el.dataset.issueVendor || el.dataset.issueVisit || el.dataset.issueTime || el.dataset.issueAccept || el.dataset.issueAssignee || el.dataset.issueHandled, patch);
       const unit = m.unitId ? ` · ${unitName(m.unitLabel)}` : '';
       const text = 'blocksOccupancy' in patch ? (patch.blocksOccupancy ? `Off the market until resolved${unit}` : `No longer affects availability${unit}`)
-        : 'vendor' in patch ? (m.vendor ? `Assigned to ${m.vendor}` : 'No longer assigned')
+        : patch.reportsHandled ? 'Marked as dealt with. The tenant can see that.'
+        : 'vendor' in patch || 'assigneeId' in patch ? (m.vendor ? `Assigned to ${m.vendor}` : 'No longer assigned')
         : 'scheduledFor' in patch || 'visitTime' in patch ? (m.scheduledFor ? `Visit on ${visitWhen(m.scheduledFor, m.visitTime)}` : 'Visit date cleared')
         : 'Status updated';
       toast({ title: `${MAINTENANCE_STATUS[m.status].label}: ${m.title}`, text, tone: 'success' });
@@ -124,7 +163,14 @@ export function bindIssueCard(root, cleanup) {
   };
   cleanup.add(delegate(root, 'change', '[data-issue-status]', (_e, el) => save(el, { status: el.value })));
   cleanup.add(delegate(root, 'change', '[data-issue-blocks]', (_e, el) => save(el, { blocksOccupancy: el.checked })));
-  cleanup.add(delegate(root, 'change', '[data-issue-vendor]', (_e, el) => save(el, { vendor: el.value })));
+  cleanup.add(delegate(root, 'change', '[data-issue-vendor]', (_e, el) => save(el, { assigneeId: 'contractor', vendor: el.value })));
+  cleanup.add(delegate(root, 'change', '[data-issue-assignee]', (_e, el) => {
+    const box = el.closest('[data-issue]').querySelector('[data-contractor]');
+    box.hidden = el.value !== 'contractor';
+    // A contractor is saved once they have a name.
+    if (el.value === 'contractor') box.querySelector('input').focus(); else save(el, { assigneeId: el.value || null });
+  }));
+  cleanup.add(delegate(root, 'click', '[data-issue-handled]', (_e, el) => save(el, { reportsHandled: true })));
   cleanup.add(delegate(root, 'change', '[data-issue-visit]', (_e, el) => save(el, { scheduledFor: el.value || null })));
   cleanup.add(delegate(root, 'change', '[data-issue-time]', (_e, el) => save(el, { visitTime: el.value })));
   cleanup.add(delegate(root, 'click', '[data-issue-accept]', (_e, el) => save(el, { scheduledFor: el.dataset.day, visitTime: el.dataset.time })));

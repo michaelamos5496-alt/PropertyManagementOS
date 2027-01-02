@@ -209,7 +209,7 @@ const emailOf = (name) => {
 /** Team records for a fresh dataset (or one saved before the team existed). */
 export function seedTeam(organisationId, now = new Date()) {
   const created = new Date(now.getTime() - 30 * 86400000).toISOString();
-  return MEMBERS.map((m) => ({
+  return MEMBERS.map((m, i) => ({
     id: m.id,
     organisationId,
     name: m.name,
@@ -223,6 +223,7 @@ export function seedTeam(organisationId, now = new Date()) {
     photo: m.photo ? PHOTO + m.photo : null,
     phone: '',
     demoAccount: Boolean(m.demoAccount),
+    staffId: `ST-${201 + i}`,
     source: m.demoAccount ? 'demo' : 'g29-website',
     createdAt: created,
     createdBy: 'Ama Owusu',

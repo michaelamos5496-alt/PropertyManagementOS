@@ -16,6 +16,7 @@ import { ValidationError } from './errors.js';
 import { ROLES, MODULES, LEVELS, LEVEL_LABELS, TEAM_GROUPS, AUTHORITIES, authorityOf, grantable, roleAccess, roleCustomised } from '../data/team.js';
 import { actor, actorName, accessOf, assertCan, can } from './access.js';
 import { isCloud } from './environment.js';
+import { STAFF_ID, cleanStaffId, newStaffId } from '../utils/staffId.js';
 
 const fail = (message, field) => { throw new ValidationError(message, field); };
 const text = (v, max = 120) => (v == null ? '' : String(v).trim()).slice(0, max);
@@ -78,7 +79,7 @@ export async function listTeam(orgId, { query = '', status = 'all' } = {}) {
   const order = Object.keys(ROLES);
   return clone(teamOf(orgId)
     .filter((m) => status === 'all' || m.status === status)
-    .filter((m) => !q || `${m.name} ${m.email} ${m.jobTitle} ${ROLES[m.role]?.label}`.toLowerCase().includes(q))
+    .filter((m) => !q || `${m.name} ${m.staffId || ''} ${m.email} ${m.jobTitle} ${ROLES[m.role]?.label}`.toLowerCase().includes(q))
     .sort((a, b) => (a.status === 'suspended') - (b.status === 'suspended') || order.indexOf(a.role) - order.indexOf(b.role) || a.name.localeCompare(b.name))
     .map(describeMember));
 }
@@ -134,8 +135,13 @@ function memberFields(orgId, input, existing) {
   const propertyIds = scope === 'assigned' ? [...new Set([].concat(input.propertyIds || []))].filter((id) => known.has(id)) : [];
   if (scope === 'assigned' && !propertyIds.length) fail('Choose at least one property this person is in charge of, or give them all properties.', 'propertyIds');
   if (['owner', 'manager'].includes(role) && scope === 'assigned') fail('Owners and portfolio managers always see every property.', 'scope');
+  // What tenants check at the door: one per person, kept unless it is changed.
+  const staffId = cleanStaffId(input.staffId) || existing?.staffId || newStaffId(db.team || []);
+  if (!STAFF_ID.test(staffId)) fail('Use 2 to 20 letters and numbers, like ST-204.', 'staffId');
+  const holder = (db.team || []).find((m) => m.organisationId === orgId && m.staffId === staffId && m.id !== existing?.id);
+  if (holder) fail(`${holder.name} already has this staff ID.`, 'staffId');
   const group = TEAM_GROUPS[input.group] ? input.group : 'other';
-  return { name, email, phone, role, authority, signIn, scope, propertyIds, group, jobTitle: text(input.jobTitle, 80) || ROLES[role].label };
+  return { name, staffId, email, phone, role, authority, signIn, scope, propertyIds, group, jobTitle: text(input.jobTitle, 80) || ROLES[role].label };
 }
 
 const describeChange = (before, after) => {
@@ -146,6 +152,7 @@ const describeChange = (before, after) => {
     notes.push(after.scope === 'all' ? 'clearance: all properties' : `clearance: ${after.propertyIds.length} ${after.propertyIds.length === 1 ? 'property' : 'properties'}`);
   }
   if (before.email !== after.email) notes.push('sign-in email changed');
+  if ((before.staffId || '') !== after.staffId) notes.push(`staff ID ${after.staffId}`);
   if (before.name !== after.name || before.jobTitle !== after.jobTitle || before.phone !== after.phone || before.group !== after.group) notes.push('profile details');
   return notes.join(', ');
 };

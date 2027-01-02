@@ -648,6 +648,8 @@ await step('a tenant answers a repair visit', async () => {
   await until(`/asks for another day/.test(document.querySelector('#view').innerText)`, 'the answer in the maintenance list');
   await ev(`location.hash = '#/properties/${lease.propertyId}/units/${lease.unitId}?issue=mnt-visit'`);
   await until(`document.querySelector('[data-issue-accept]')`, 'the answer on the request');
+  const mate = docOf(KWAHU).team.find((m) => m.status === 'active');
+  check('the repair can be given to someone on the team', await ev(`[...document.querySelectorAll('[data-issue-assignee] option')].some((o) => o.value === '${mate.id}')`));
   check('the office sees the day asked for and the comment', /in the morning/.test(await text('[data-visit-answer]')) && /At work, <b>sorry<\/b>/.test(await text('[data-visit-answer]')));
   await sleep(600);
   await shot('03f-repair-visit');
@@ -656,6 +658,20 @@ await step('a tenant answers a repair visit', async () => {
   for (let i = 0; i < 40 && docOf(KWAHU).maintenance.find((m) => m.id === 'mnt-visit')?.visitTime !== 'morning'; i += 1) await sleep(100);
   const saved = docOf(KWAHU).maintenance.find((m) => m.id === 'mnt-visit');
   check('one press moves the visit there', saved.scheduledFor === day(3) && saved.visitTime === 'morning' && saved.visitReply.answer === 'change');
+  await ev(`(()=>{const s=document.querySelector('[data-issue-assignee]'); s.value='${mate.id}'; s.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  await until(`/The tenant sees/.test(document.querySelector('[data-who-note]')?.innerText || '')`, 'who the tenant will see');
+  for (let i = 0; i < 40 && docOf(KWAHU).maintenance.find((m) => m.id === 'mnt-visit')?.assigneeId !== mate.id; i += 1) await sleep(100);
+  const now = docOf(KWAHU);
+  writeDoc(KWAHU, { ...now, maintenance: now.maintenance.map((m) => (m.id === 'mnt-visit' ? { ...m, visitReports: [{ id: 'vr1', kind: 'mismatch', forDay: day(3), forTime: 'morning', who: mate.name, staffId: 'ST-204', note: 'Said <b>Kofi</b>', at, handledAt: null }] } : m)) });
+  await ev(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(`document.querySelector('[data-visit-reports]')`, 'the tenant’s report');
+  check('the office is told the person didn’t match', /didn’t match/.test(await text('[data-visit-reports]')) && /Said <b>Kofi<\/b>/.test(await text('[data-visit-reports]')) && /ST-204/.test(await text('[data-visit-reports]')));
+  await sleep(600);
+  await shot('03f2-visit-report');
+  await click('[data-issue-handled]');
+  await until(`!document.querySelector('[data-visit-reports]')`, 'dealt with');
+  for (let i = 0; i < 40 && !docOf(KWAHU).maintenance.find((m) => m.id === 'mnt-visit').visitReports[0].handledAt; i += 1) await sleep(100);
+  check('…until someone deals with it', Boolean(docOf(KWAHU).maintenance.find((m) => m.id === 'mnt-visit').visitReports[0].handledAt));
 });
 
 await step('tenant payments and photos', async () => {

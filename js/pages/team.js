@@ -31,7 +31,7 @@ export default async function teamPage(ctx) {
         ${avatar(m.name, { size: 'lg', photo: m.photo })}
         <span class="member-row__body">
           <span class="member-row__name">${m.name}${m.isYou ? html` <span class="meta">(you)</span>` : ''}</span>
-          <span class="member-row__sub">${m.jobTitle}</span>
+          <span class="member-row__sub">${[m.jobTitle, m.staffId].filter(Boolean).join(' · ')}</span>
         </span>
         <span class="member-row__role">${badge(m.authorityLabel, ['ceo', 'leadership', 'administrator'].includes(m.authority) ? 'accent' : '')} <span class="meta">${m.roleLabel}</span></span>
         <span class="member-row__scope">
@@ -49,7 +49,7 @@ export default async function teamPage(ctx) {
     const needle = q.trim().toLowerCase();
     const rows = team
       .filter((m) => roleFilter === 'all' || m.role === roleFilter)
-      .filter((m) => !needle || `${m.name} ${m.email} ${m.jobTitle} ${m.roleLabel} ${m.properties.map((p) => p.name).join(' ')}`.toLowerCase().includes(needle));
+      .filter((m) => !needle || `${m.name} ${m.staffId || ''} ${m.email} ${m.jobTitle} ${m.roleLabel} ${m.properties.map((p) => p.name).join(' ')}`.toLowerCase().includes(needle));
     if (!rows.length) return html`<div class="card">${emptyState({ iconName: 'users', title: 'No one matches', text: 'Try another name, role or property.' })}</div>`;
     return GROUP_ORDER
       .map((g) => ({ g, rows: rows.filter((m) => (m.group || 'other') === g) }))

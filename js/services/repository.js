@@ -14,7 +14,7 @@
  * js/services/deletionService.js. All are re-exported below.
  */
 
-import { VISIT_TIMES, visitWhen, replyState } from '../utils/visit.js';
+import { VISIT_TIMES, REPORT_TEXT, openReports, visitWhen, replyState } from '../utils/visit.js';
 import { config } from '../config.js';
 import * as catalogData from '../data/catalog.js';
 import {
@@ -821,11 +821,17 @@ export async function listNotifications(orgId) {
   // Their answers to a planned visit, while they are about the day it is planned for.
   const answered = can('maintenance') ? ofOrg(db.maintenance, orgId).filter((m) => m.status !== 'resolved' && replyState(m) === 'current').map(enrich).map((m) => ({
     id: `ntf-visit-${m.id}-${m.visitReply.at}`, organisationId: orgId, kind: m.visitReply.answer === 'change' ? 'warning' : 'info', icon: 'wrench', at: m.visitReply.at,
-    title: { home: 'Tenant will be home for the repair', enter: 'You can go in while the tenant is out', change: `Tenant asks for ${visitWhen(m.visitReply.day, m.visitReply.time)}` }[m.visitReply.answer],
+    title: { home: 'Tenant accepted the repair date and will be home', enter: 'Tenant accepted the repair date: you can go in while they are out', change: `Tenant asks for ${visitWhen(m.visitReply.day, m.visitReply.time)}` }[m.visitReply.answer],
     text: [m.title, m.propertyName, m.unitLabel && `${unitName(m.unitLabel)}`].filter(Boolean).join(' · '),
     href: m.unitId ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}` : '#/maintenance',
   })) : [];
-  return clone([...answered, ...reported, ...ofOrg(db.notifications, orgId).filter((n) => allowed(n.href))].sort((a, b) => new Date(b.at) - new Date(a.at)));
+  // Someone who didn't match, or a visit nobody came to, until the office has dealt with it.
+  const wrong = can('maintenance') ? ofOrg(db.maintenance, orgId).filter((m) => m.status !== 'resolved').map(enrich).flatMap((m) => openReports(m).map((r) => ({
+    id: `ntf-visitreport-${r.id}`, organisationId: orgId, kind: 'danger', icon: 'alert', at: r.at, title: REPORT_TEXT[r.kind],
+    text: [m.title, m.propertyName, m.unitLabel && `${unitName(m.unitLabel)}`].filter(Boolean).join(' · '),
+    href: m.unitId ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}` : '#/maintenance',
+  }))) : [];
+  return clone([...wrong, ...answered, ...reported, ...ofOrg(db.notifications, orgId).filter((n) => allowed(n.href))].sort((a, b) => new Date(b.at) - new Date(a.at)));
 }
 
 /* ---------------------------------------------------------------------- */
@@ -962,6 +968,12 @@ export async function createMaintenanceRequest(orgId, input = {}) {
   return clone(enrich(record));
 }
 
+/** Who a repair can be given to: active staff who may see its property. { id, name, staffId, jobTitle } */
+export const repairPeople = (m) => clone((db.team || [])
+  .filter((p) => p.organisationId === m.organisationId && p.status === 'active' && (p.scope !== 'assigned' || p.propertyIds.includes(m.propertyId)))
+  .map(({ id, name, staffId = '', jobTitle = '' }) => ({ id, name, staffId, jobTitle }))
+  .sort((a, b) => a.name.localeCompare(b.name)));
+
 const MAINTENANCE_STATUSES = ['open', 'scheduled', 'in_progress', 'resolved'];
 
 export async function getMaintenance(id) {
@@ -985,7 +997,7 @@ export async function updateMaintenanceStatus(id, status) {
 
 /**
  * Change a request's status and/or whether it takes its unit out of service.
- * patch: { status?, blocksOccupancy?, vendor?, scheduledFor?, visitTime? }. The unit's availability follows
+ * patch: { status?, blocksOccupancy?, assigneeId? (a team member's id, 'contractor' with vendor, or null), vendor?, reportsHandled?, scheduledFor?, visitTime? }. The unit's availability follows
  * (syncTenancies): out of service while open, available again once resolved.
  */
 export async function updateMaintenance(id, patch) {
@@ -998,10 +1010,24 @@ export async function updateMaintenance(id, patch) {
     record.blocksOccupancy = Boolean(patch.blocksOccupancy);
   }
   // Assignment: who is doing the work (a team member or an outside contractor) and when.
-  if ('vendor' in patch) {
+  const wasGiven = `${record.assigneeId || ''}|${record.vendor || ''}`;
+  if ('assigneeId' in patch && patch.assigneeId && patch.assigneeId !== 'contractor') {
+    const person = repairPeople(record).find((p) => p.id === patch.assigneeId);
+    if (!person) throw new ValidationError('Choose someone from your team who looks after this property.', 'assigneeId');
+    record.assigneeId = person.id;
+    record.vendor = person.name;
+  } else if ('vendor' in patch || 'assigneeId' in patch) {
     const who = String(patch.vendor ?? '').trim().replace(/\s+/g, ' ');
     if (who.length > 100) throw new ValidationError('Keep the name under 100 characters.', 'vendor');
+    if (patch.assigneeId === 'contractor' && !who) throw new ValidationError('Enter the contractor’s name, so the tenant knows who to expect.', 'vendor');
     record.vendor = who || null;
+    record.assigneeId = patch.assigneeId || null;
+  }
+  // The tenant let a particular person in while they are out, nobody else.
+  if (wasGiven !== `${record.assigneeId || ''}|${record.vendor || ''}` && record.visitReply?.answer === 'enter') record.visitReply = null;
+  if (patch.reportsHandled) {
+    const at = new Date().toISOString();
+    record.visitReports = (record.visitReports || []).map((r) => (r.handledAt ? r : { ...r, handledAt: at }));
   }
   if ('scheduledFor' in patch) {
     const day = patch.scheduledFor ? String(patch.scheduledFor) : null;

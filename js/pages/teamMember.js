@@ -214,6 +214,7 @@ export default async function teamMemberPage(ctx) {
         <article class="card">
           ${cardHead('Account')}
           ${kv([
+            ['Staff ID', m.staffId ? html`<strong class="num">${m.staffId}</strong>` : ''],
             ['Signs in with', m.signIn === 'pin' ? 'Company name, their name and a PIN' : 'Email and password'],
             ['Sign-in email', m.email ? html`<a href="mailto:${m.email}">${m.email}</a>` : ''],
             ['PIN', m.signIn === 'pin' ? (m.locked ? badge('Locked', 'danger') : m.pinSet ? badge('Set', 'success') : badge('Waiting for first sign-in', 'warning')) : ''],

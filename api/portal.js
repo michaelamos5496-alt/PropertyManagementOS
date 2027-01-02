@@ -186,8 +186,17 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
     const s = readSession(headers);
     if (!s) return json(401, { error: 'not_signed_in' });
     if (await limited('visit', headers, 30, 3600)) return json(429, { error: 'too_many_attempts' });
-    const p = Object.fromEntries(['id', 'forDay', 'forTime', 'answer', 'day', 'time', 'note'].map((k) => [k, typeof input[k] === 'string' ? input[k].slice(0, 501) : '']));
+    const p = Object.fromEntries(['id', 'forDay', 'forTime', 'answer', 'day', 'time', 'note', 'forWho'].map((k) => [k, typeof input[k] === 'string' ? input[k].slice(0, 501) : '']));
     await svc('svc_portal_visit', { p_ref: s.ref, p_epoch: s.epoch, p });
+    return json(200, { ok: true });
+  }
+  /** The person at the door didn't match, or no one came (migration 0033). */
+  async function visitReport(input, headers) {
+    const s = readSession(headers);
+    if (!s) return json(401, { error: 'not_signed_in' });
+    if (await limited('visit', headers, 30, 3600)) return json(429, { error: 'too_many_attempts' });
+    const p = Object.fromEntries(['id', 'forDay', 'forTime', 'kind', 'note'].map((k) => [k, typeof input[k] === 'string' ? input[k].slice(0, 501) : '']));
+    await svc('svc_portal_visit_report', { p_ref: s.ref, p_epoch: s.epoch, p });
     return json(200, { ok: true });
   }
   async function homes(input, headers) {
@@ -236,6 +245,7 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
       if (input.action === 'messages') return await messages(input, headers);
       if (input.action === 'message') return await message(input, headers);
       if (input.action === 'visit') return await visit(input, headers);
+      if (input.action === 'visitReport') return await visitReport(input, headers);
       if (input.action === 'report') return await report(input, headers);
       if (['pay', 'payDetails'].includes(input.action)) return await pay(input, headers);
       if (['addPhoto', 'photo', 'removePhoto'].includes(input.action)) return await photo(input, headers);
@@ -243,7 +253,7 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
       return await { info, cover, setup, signin }[input.action](input, headers);
     } catch (e) {
       const code = e.code || 'server_error';
-      return json({ no_access: 403, outside_clearance: 403, not_found: 404, not_signed_in: 401, invalid_report: 400, invalid_visit: 400, visit_changed: 409, no_current_lease: 409, too_many_reports: 429, invalid_message: 400, too_many_messages: 429, invalid_payment: 400, invalid_photo: 400, already_sent: 409, already_reviewed: 409, too_many_payments: 429, too_many_photos: 429 }[code] || 502, { error: code });
+      return json({ no_access: 403, outside_clearance: 403, not_found: 404, not_signed_in: 401, invalid_report: 400, invalid_visit: 400, visit_changed: 409, already_reported: 409, no_current_lease: 409, too_many_reports: 429, invalid_message: 400, too_many_messages: 429, invalid_payment: 400, invalid_photo: 400, already_sent: 409, already_reviewed: 409, too_many_payments: 429, too_many_photos: 429 }[code] || 502, { error: code });
     }
   };
 }
