@@ -109,7 +109,7 @@ export function openPaymentReview({ orgId, notice }) {
     let recorded = false;
     openRecordPayment({
       orgId, tenantId: n.tenantId, leaseId: n.leaseId,
-      prefill: { noticeId: n.id, amountMinor: n.amountMinor, method: n.method, paidOn: n.paidOn, momoNetwork: n.momoNetwork, senderNumber: n.senderNumber, transactionRef: details.transactionId,
+      prefill: { noticeId: n.id, amountMinor: n.amountMinor, method: n.method, paidOn: n.paidOn, ...(n.momoNetwork ? { momoNetwork: n.momoNetwork } : {}), senderNumber: n.senderNumber, transactionRef: details.transactionId,
         notes: `Sent by the tenant in their portal. ${cash ? 'Given to' : 'Reference'}: ${details.reference}. ${cash ? 'Paid by' : 'Sender'}: ${details.senderName}.` },
       onSaved: async (payment) => {
         recorded = true;

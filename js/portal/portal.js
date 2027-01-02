@@ -358,15 +358,20 @@ const missingWords = (keys, method) => listed(keys.map((k) => (method === 'cash'
 let payFor = ''; // the bill being paid, when they came from one
 const billToPay = () => sum.charges.find((c) => c.id === payFor && c.leftMinor);
 const payReference = () => { const b = billToPay()?.bill; if (b?.reference || b?.number) return b.reference || b.number; const l = home(); return [isWhole(l?.unit) ? l.property : l?.unit, l?.reference].filter(Boolean)[0] || data.tenant.name; };
-const copyRow = (label, value, copy = true) => html`<div class="copyrow"><span class="grow"><small>${label}</small><strong>${value}</strong></span>${copy ? html`<button class="link" type="button" data-copy="${value}" aria-label="Copy ${label}">Copy</button>` : ''}</div>`;
+/** The bill they came from, or everything due that they haven't already sent. */
+const toPay = () => { const b = billToPay(); return b ? b.leftMinor : Math.max(0, sum.owedMinor - waitingMinor()); };
+const copyRow = (label, value, copy = value) => html`<div class="copyrow"><span class="grow"><small>${label}</small><strong>${value}</strong></span>${copy ? html`<button class="copy" type="button" data-copy="${copy}" aria-label="Copy ${label.toLowerCase()}">Copy</button>` : ''}</div>`;
+const digits = (v) => String(v).replace(/\s+/g, '');
 function paySteps(method) {
   const { momo, bank, cash } = data.payTo || {};
-  const ask = (what) => html`<p>${data.company.name} hasn’t added its ${what} here yet. <a href="#contact">Ask the office</a> for it before you send any money.</p>`;
-  const ref = html`<li>Use this as the reference, so the office knows it is from you.${copyRow('Reference', payReference())}</li>`;
-  if (method === 'mobile_money') return momo?.number ? html`<ol class="how"><li>Send the money to this ${MOMO_NETWORKS[momo.network] || 'Mobile Money'} number.${copyRow('Number', momo.number)}</li><li>Check that this name shows before you enter your PIN.${copyRow('Name', momo.name, false)}</li>${ref}<li>Keep the message you get. It has the transaction ID.</li></ol>` : ask('Mobile Money number');
-  if (method === 'bank_transfer') return bank?.account ? html`<ol class="how"><li>Send the money to this account.${copyRow('Bank', [bank.bank, bank.branch].filter(Boolean).join(', '), false)}${copyRow('Account number', bank.account)}${copyRow('Account name', bank.name)}</li>${ref}<li>Keep the transaction ID your bank gives you.</li></ol>` : ask('bank account');
-  if (method === 'cash') return html`<ol class="how"><li>${cash || 'Pay at the office, to a member of staff.'}</li><li>Ask for the name of the person who takes the money.</li></ol>`;
-  return html`<p>Agree with the office how to pay first. <a href="#contact">Write to the office</a>.</p>`;
+  const ask = (what) => html`<p class="paynote">${data.company.name} hasn’t added its ${what} here yet. <a href="#contact">Ask the office</a> for it before you send any money.</p>`;
+  const due = toPay();
+  const cur = billToPay()?.currency || currency();
+  const rows = html`${due ? copyRow('Amount', money(due, cur), fromMinor(due, cur).toFixed(2)) : ''}${copyRow('Reference to use', payReference())}`;
+  if (method === 'mobile_money') return momo?.number ? html`<div class="payto">${copyRow(`${MOMO_NETWORKS[momo.network] || 'Mobile Money'} number`, momo.number, digits(momo.number))}${copyRow('Name you should see', momo.name, '')}${rows}</div><p class="paynote">If another name shows, stop and call the office. Don’t enter your PIN.</p>` : ask('Mobile Money number');
+  if (method === 'bank_transfer') return bank?.account ? html`<div class="payto">${copyRow('Bank', [bank.bank, bank.branch].filter(Boolean).join(', '), '')}${copyRow('Account number', bank.account, digits(bank.account))}${copyRow('Account name', bank.name)}${rows}</div>` : ask('bank account');
+  if (method === 'cash') return html`<p class="paynote">${cash || 'Pay at the office, to a member of staff.'} Ask for the name of the person who takes the money.</p>`;
+  return html`<p class="paynote">Agree with the office how to pay first. <a href="#contact">Write to the office</a>.</p>`;
 }
 /** Show the steps and the questions that fit the chosen method. */
 function payMethod(form) {
@@ -377,11 +382,11 @@ function payMethod(form) {
   form.querySelector('[for=senderName]').textContent = method === 'cash' ? 'Who paid?' : 'Name on the account you paid from';
   payWarned(form, '');
 }
-const payWarned = (form, keys) => { form.dataset.warned = keys; form.querySelector('.btn span').textContent = keys ? 'Send without it' : 'Tell the office I have paid'; };
+const payWarned = (form, keys) => { form.dataset.warned = keys; form.querySelector('[data-send] span').textContent = keys ? 'Send without it' : 'Send to the office'; };
 let paid = null;
 async function sendPayment(form) {
   const err = form.querySelector('#err');
-  const button = form.querySelector('.btn');
+  const button = form.querySelector('[data-send]');
   const f = form.elements;
   const value = (name) => f[name].value.trim();
   const fail = (text, name) => { err.textContent = text; f[name]?.focus(); };
@@ -616,29 +621,36 @@ const VIEWS = {
     const set = { mobile_money: data.payTo?.momo?.number, bank_transfer: data.payTo?.bank?.account, cash: data.payTo?.cash };
     const methods = [...PAY_WITH].sort((a, b) => Boolean(set[b]) - Boolean(set[a]));
     const bill = billToPay();
-    const left = bill ? bill.leftMinor : Math.max(0, sum.owedMinor - waitingMinor());
+    const left = toPay();
+    const sentMinor = waitingMinor();
+    const sentNote = !sentMinor ? '' : bill ? `You already sent ${money(sentMinor)} that the office is checking. Only send a new one if you paid again.` : `${money(sentMinor)} you sent is being checked, so it is not counted here.`;
+    const about = bill ? `${bill.description}, pay by ${date(bill.dueDate)}` : left ? (!sum.overdueMinor ? 'Due today.' : sum.overdueMinor === sum.owedMinor ? 'All of this is overdue.' : 'Some of this is overdue.') : sum.next ? `Next: ${sum.next.description}, ${money(sum.next.leftMinor, sum.next.currency)} on ${date(sum.next.dueDate)}. You can pay early.` : 'You can still tell the office about a payment.';
+    const me = data.tenant.name;
     return html`
       <div class="view">${backHead('Make a payment', '#payments')}
-        <p class="sub">The portal doesn’t take money. Pay with one of these, then tell the office here.</p>
-        ${bill ? html`<p class="card" role="note" data-paying-bill><strong>${bill.description}</strong><br><span class="sub">${money(bill.leftMinor, bill.currency)}, pay by ${date(bill.dueDate)}</span></p>` : ''}
-        ${waiting().length ? html`<p class="card sub" role="note">You already sent ${money(waitingMinor())} that the office is checking. Only send a new one if you paid again.</p>` : ''}
-        <form class="view-form report" novalidate data-pay>
-          <section class="card"><fieldset><legend><h2>1. How will you pay?</h2></legend>
+        <section class="card ink due" ${bill ? html`data-paying-bill` : ''}><p class="sub">${bill ? 'This bill' : 'To pay now'}</p><p class="big">${left ? money(left, bill?.currency) : 'Nothing due'}</p><p class="sub">${about}</p>${sentNote ? html`<p class="sub">${sentNote}</p>` : ''}</section>
+        <form class="view-form report" novalidate data-pay data-step="1">
+          <section class="card" data-part="1"><fieldset><legend><h2 tabindex="-1">1. Pay</h2></legend>
+            <p class="sub">The portal doesn’t take money. Choose how you will pay.</p>
             <div class="choices">${methods.map((m, i) => html`<label><input type="radio" name="method" value="${m}" data-method ${i ? '' : 'checked'}><span>${m === 'other' ? 'Another way' : PAYMENT_METHODS[m].label}</span></label>`)}</div></fieldset>
-            <div data-steps aria-live="polite"></div></section>
-          <section class="card pad"><h2>2. After you have paid</h2>
+            <div data-steps aria-live="polite"></div>
+            <button class="btn go onlyphone" type="button" data-go-step="2">${cta('I have paid')}</button></section>
+          <section class="card pad" data-part="2"><div class="row"><h2 tabindex="-1">2. Tell the office</h2><button class="link onlyphone" type="button" data-go-step="1">How to pay</button></div>
             ${leases.length > 1 ? html`<label for="leaseId">Which home?</label><select id="leaseId" name="leaseId">${leases.map((l) => html`<option value="${l.id}" ${l.id === bill?.leaseId ? 'selected' : ''}>${place(l) || l.reference}</option>`)}</select>` : html`<input type="hidden" name="leaseId" value="${leases[0]?.id || ''}">`}
-            <label for="amount">Amount you paid (${symbol()})</label><input id="amount" name="amount" inputmode="decimal" autocomplete="off" value="${left ? fromMinor(left, currency()).toFixed(2) : ''}" aria-describedby="err">
-            <label for="paidOn">Day you paid</label><input id="paidOn" name="paidOn" type="date" max="${ymd()}" value="${ymd()}">
+            <div class="pair"><div class="fields"><label for="amount">Amount you paid (${symbol()})</label><input id="amount" name="amount" inputmode="decimal" autocomplete="off" value="${left ? fromMinor(left, currency()).toFixed(2) : ''}" aria-describedby="err"></div>
+              <div class="fields"><label for="paidOn">Day you paid</label><input id="paidOn" name="paidOn" type="date" max="${ymd()}" value="${ymd()}"></div></div>
             <div class="fields" data-for="mobile_money bank_transfer other"><label for="transactionId">Transaction ID</label><input id="transactionId" name="transactionId" maxlength="60" autocomplete="off" aria-describedby="txn-hint"><p class="sub" id="txn-hint">It is in the message or receipt you got after paying.</p></div>
-            <label for="reference">Reference you used</label><input id="reference" name="reference" maxlength="80" autocomplete="off">
-            <label for="senderName">Name on the account you paid from</label><input id="senderName" name="senderName" maxlength="120" autocomplete="name">
-            <div class="fields" data-for="mobile_money"><label for="momoNetwork">Network you paid from</label><select id="momoNetwork" name="momoNetwork">${Object.entries(MOMO_NETWORKS).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select>
-              <label for="senderNumber">Number you paid from (optional)</label><input id="senderNumber" name="senderNumber" inputmode="tel" maxlength="20" autocomplete="tel"></div>
-            <label for="note">Note (optional)</label><textarea id="note" name="note" rows="2" maxlength="500">${bill ? `For: ${bill.description}` : ''}</textarea>
+            <div class="fields"><label for="reference">Reference you used</label><input id="reference" name="reference" maxlength="80" autocomplete="off">
+              <button class="fill" type="button" data-for="mobile_money bank_transfer other" data-fill="reference" data-value="${payReference()}">I used ${payReference()}</button></div>
+            <div class="fields"><label for="senderName">Name on the account you paid from</label><input id="senderName" name="senderName" maxlength="120" autocomplete="name">
+              <button class="fill" type="button" data-fill="senderName" data-value="${me}">It was ${me}</button></div>
             ${picker('Add a screenshot or receipt (optional)', PAYMENT_PHOTOS)}
+            <details class="more"><summary>Add more details (optional)</summary><div class="fields">
+              <div class="fields" data-for="mobile_money"><label for="momoNetwork">Network you paid from</label><select id="momoNetwork" name="momoNetwork"><option value="">Choose</option>${Object.entries(MOMO_NETWORKS).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select>
+                <label for="senderNumber">Number you paid from</label><input id="senderNumber" name="senderNumber" inputmode="tel" maxlength="20" autocomplete="tel"></div>
+              <label for="note">Note</label><textarea id="note" name="note" rows="2" maxlength="500">${bill ? `For: ${bill.description}` : ''}</textarea></div></details>
             <p class="err" id="err" role="alert"></p>
-            <button class="btn go">${cta('Tell the office I have paid')}</button></section>
+            <button class="btn go" data-send>${cta('Send to the office')}</button></section>
         </form>
       </div>`;
   },
@@ -850,6 +862,8 @@ document.addEventListener('click', async (event) => {
   else if (b?.dataset.receipt) receipt(data.payments.find((p) => p.id === b.dataset.receipt));
   else if (b?.dataset.bill) openBill(sum.charges.find((c) => c.id === b.dataset.bill));
   else if (b?.dataset.payBill) { payFor = b.dataset.payBill; location.hash = 'pay'; }
+  else if (b?.dataset.fill) { const box = b.form.elements[b.dataset.fill]; box.value = b.dataset.value; box.focus({ preventScroll: true }); }
+  else if (b?.dataset.goStep) { const part = b.form.querySelector(`[data-part="${b.dataset.goStep}"]`); b.form.dataset.step = b.dataset.goStep; part.scrollIntoView({ block: 'start' }); part.querySelector('h2').focus({ preventScroll: true }); }
   else if (b?.dataset.filter) { payFilter = b.dataset.filter; const top = main.scrollTop; show(false); main.scrollTop = top; main.querySelector(`[data-filter="${payFilter}"]`)?.focus({ preventScroll: true }); }
   else if (b?.dataset.photos) openPhotos(b.dataset.photos);
   else if (b?.dataset.details) openDetails(data.notices.find((n) => n.id === b.dataset.details));

@@ -178,13 +178,21 @@ fieldset { margin: 0; padding: 0; border: 0; } legend { padding: 0; }
 .choices label { position: relative; } .choices input[type=radio] { position: absolute; inset: 0; width: 100%; min-height: 0; height: 100%; opacity: 0; cursor: pointer; }
 .choices span { display: grid; place-items: center; min-height: 50px; padding: 6px 10px; border-radius: 99px; background: var(--muted); text-align: center; font-weight: 600; }
 .choices input:checked + span { background: var(--black); color: var(--onblack); } .choices input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: 2px; }
-.how { display: grid; gap: 14px; margin: 0; padding-left: 20px; }
-.copyrow { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding: 8px 18px; border-radius: 20px; background: var(--muted); } .copyrow small, .copyrow strong { display: block; } .copyrow small { color: var(--ink3); font-size: 12.5px; } .copyrow strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+.payto { border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
+.copyrow { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 10px 8px 16px; } .copyrow + .copyrow { border-top: 1px solid var(--line); } .copyrow small, .copyrow strong { display: block; } .copyrow small { color: var(--ink3); font-size: 12.5px; } .copyrow strong { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.copy, .fill { flex: none; min-height: 44px; padding: 0 16px; border-radius: 99px; background: var(--soft); color: var(--accentink); font-size: 13.5px; font-weight: 700; }
+.fill { justify-self: start; max-width: 100%; padding-block: 8px; }
+.paynote { margin-top: 12px; padding: 12px 16px; border-radius: 18px; background: var(--muted); font-size: 13.5px; }
+.view-form .btn.go { margin-top: 16px; } .due .sub + .sub { margin-top: 6px; } .view-form h2:focus { outline: none; } fieldset .sub { margin-top: 4px; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: end; }
+.more summary { min-height: 44px; padding: 11px 0; font-size: 13.5px; font-weight: 700; cursor: pointer; } .more .fields { padding-top: 4px; }
 /* Between phone and tablet, and everything narrower than two columns: keep lines readable */
 .view:not(.signin) { width: 100%; max-width: 560px; margin-inline: auto; }
 
 /* On a phone the lease opens on its photo, edge to edge, with the buttons over it */
 @media (max-width: 719px) {
+  /* One step of a payment at a time */
+  [data-pay][data-step="1"] [data-part="2"], [data-pay][data-step="2"] [data-part="1"] { display: none; }
   .view.bleed { position: relative; padding-top: 0; }
   .bleed > header .refresh { background: var(--glass); color: #fff; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
   .bleed > header { position: absolute; z-index: 1; inset: max(16px, env(safe-area-inset-top)) 16px auto; } .bleed > header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -196,6 +204,7 @@ fieldset { margin: 0; padding: 0; border: 0; } legend { padding: 0; }
 
 /* Tablets: two columns, the menu still under the thumbs */
 @media (min-width: 720px) {
+  .onlyphone { display: none; }
   .view:not(.signin) { max-width: 980px; gap: 24px; padding: max(28px, env(safe-area-inset-top)) 28px 140px; }
   .view h1 { font-size: 27px; } .back h1 { font-size: 19px; }
   .cols { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 24px; align-items: start; }
