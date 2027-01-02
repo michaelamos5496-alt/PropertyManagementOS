@@ -552,6 +552,8 @@ await step('tenant portal access', async () => {
   await ev(`document.querySelector('.modal:has([data-send]) [data-modal-close]').click(); true`); await sleep(400);
   await ev(`document.querySelector('.modal [data-modal-close]')?.click(); true`); await sleep(400);
   state.portal = undefined;
+  check('a company without its own logo shows the FIE logo', await ev(`(()=>{const i=document.querySelector('.company-mark img');return Boolean(i)&&/fie-192\\.png$/.test(i.src)&&i.complete&&i.naturalWidth===192})()`));
+  check('the home-screen and desktop icon is the FIE logo', await ev(`(async()=>{const m=await(await fetch(document.querySelector('link[rel=manifest]').href)).json();const all=[...m.icons.map((i)=>i.src),document.querySelector('link[rel=apple-touch-icon]').href];return m.short_name==='FIE'&&m.start_url==='/#/'&&(await Promise.all(all.map(async(u)=>/image\\/png/.test((await fetch(u)).headers.get('content-type'))))).every(Boolean)})()`));
   // Messages with tenants.
   check('Messages stays hidden until the server has it', await ev(`!document.querySelector('[data-nav="messages"]')`));
   const someone = docOf(KWAHU).tenants[0];

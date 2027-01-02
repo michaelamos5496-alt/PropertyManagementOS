@@ -10,6 +10,7 @@ import * as repo from '../services/repository.js';
 import { imageFileToDataUrl } from '../utils/images.js';
 import { openModal } from './modal.js';
 import { icon } from './icons.js';
+import { FIE_ICON } from './brand.js';
 import { toast } from './toast.js';
 import { field, formErrorBanner, readForm, applyServerError, setBusy } from './formKit.js';
 
@@ -18,7 +19,7 @@ export function openCompanyProfileForm({ org, onSaved }) {
   const canRename = repo.canRenameCompany();
   const logoPreview = () => (logo
     ? html`<img class="profile-logo__img" src="${logo}" alt="Company logo">`
-    : html`<span class="profile-logo__empty" aria-hidden="true">${(org.name || '?').slice(0, 1)}</span>`);
+    : html`<img class="profile-logo__img" src="${FIE_ICON}" alt="FIE logo, shown until you add your own">`);
 
   const dialog = openModal({
     title: 'Company details',

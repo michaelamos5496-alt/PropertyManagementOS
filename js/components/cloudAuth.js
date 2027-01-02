@@ -25,7 +25,7 @@ import { icon } from './icons.js';
 import * as sb from '../services/supabase.js';
 import { environment } from '../services/environment.js';
 import { publicAccess } from '../services/cloudWorkspace.js';
-import { brandLogo, brandWord } from './brand.js';
+import { brandLogo, brandWord, FIE_ICON } from './brand.js';
 import { sweepIn, sweepSwap } from './rowSweep.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -90,14 +90,13 @@ export function rememberBrand(company) {
     if (localStorage.getItem(BRAND_KEY) !== value) localStorage.setItem(BRAND_KEY, value);
   } catch { /* full or private: no branding next time */ }
 }
-const initialsOf = (name) => String(name || '?').replace(/\(.*?\)/g, '').split(/\s+/).filter((w) => /^[A-Za-z0-9]/.test(w) && !/^(ltd|limited|plc|inc|llc|co|the|and|&)$/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
 /** The company's logo and name at the top of a sign-in card, or FIE's (companyId: only for that company). */
 function brandHead(companyId = null) {
   const b = savedBrand();
   if (!b || (companyId && b.companyId !== companyId)) return brandSmall();
   return html`
     <div class="signin__company">
-      <span class="signin__company-mark ${b.logo ? 'has-logo' : ''}">${b.logo ? html`<img src="${b.logo}" alt="">` : initialsOf(b.name)}</span>
+      <span class="signin__company-mark has-logo"><img src="${b.logo || FIE_ICON}" alt=""></span>
       <span class="signin__company-name"><b>${b.name}</b><span>on ${brandWord({ label: 'FIE' })}</span></span>
     </div>`;
 }

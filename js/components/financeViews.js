@@ -9,6 +9,7 @@ import { html, delegate } from '../utils/dom.js';
 import { money, date, percent, isoDate } from '../utils/format.js';
 import { PERIOD_PRESETS, periodText, resolvePeriod } from '../utils/periods.js';
 import { icon } from './icons.js';
+import { FIE_ICON } from './brand.js';
 import { greetingName } from '../utils/whatsapp.js';
 import { badge, emptyState, CHARGE_STATUS } from './ui.js';
 
@@ -269,7 +270,7 @@ export function letterhead(org, title, meta = '') {
   return html`
     <header class="doc-head">
       <div class="doc-head__org">
-        ${org.logo ? html`<img class="doc-head__logo" src="${org.logo}" alt="" width="44" height="44">` : html`<span class="doc-head__mark" aria-hidden="true">${(org.name || '?').slice(0, 1)}</span>`}
+        <img class="doc-head__logo" src="${org.logo || FIE_ICON}" alt="" width="44" height="44">
         <div>
           <div class="doc-head__name">${org.name}</div>
           <div class="doc-head__contact">${contactLine(org)}</div>

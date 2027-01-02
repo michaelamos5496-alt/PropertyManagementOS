@@ -52,7 +52,7 @@ export default async function settingsPage(ctx) {
           <article class="card" id="settings-org">
             <div class="card__head"><h2 class="card__title">Organisation</h2>${badge(`${org?.plan} plan`, 'accent')}${org && repo.canEditCompanyProfile() ? html`<button class="btn btn--secondary btn--sm ml-auto" type="button" data-edit-company>${icon('edit', 14)} Edit details</button>` : ''}</div>
             <dl class="kv">
-              <dt>Logo</dt><dd>${org?.logo ? html`<img class="settings-logo" src="${org.logo}" alt="${org.name} logo">` : html`<span class="subtle">None yet${repo.canEditCompanyProfile() ? ': add one to show it on receipts and statements' : ''}</span>`}</dd>
+              <dt>Logo</dt><dd>${org?.logo ? html`<img class="settings-logo" src="${org.logo}" alt="${org.name} logo">` : html`<span class="subtle">None yet, so the FIE logo is shown${repo.canEditCompanyProfile() ? '. Add yours to replace it, also on receipts and statements' : ''}</span>`}</dd>
               <dt>Name</dt><dd>${org?.name}</dd>
               <dt>Head office</dt><dd>${org?.address || `${org?.city}, Ghana`}</dd>
               ${org?.phone ? html`<dt>Phone</dt><dd>${org.phone}</dd>` : ''}

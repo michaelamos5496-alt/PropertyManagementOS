@@ -8,13 +8,12 @@ import { store } from '../utils/store.js';
 import { navFor } from '../navigation.js';
 import { can, isCloud } from '../services/repository.js';
 import { icon } from './icons.js';
-import { brandMark, brandWord } from './brand.js';
+import { brandMark, brandWord, FIE_ICON } from './brand.js';
 
-const initials = (name) => String(name || '?').replace(/\(.*?\)/g, '').split(/\s+/).filter((w) => /^[A-Za-z0-9]/.test(w) && !/^(ltd|limited|plc|inc|llc|co|the|and|&)$/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
 
 /*
  * The company's own logo and name head the sidebar (Settings → Edit details),
- * with a small "on FIE" underneath. Without a company yet, FIE's logo.
+ * with a small "on FIE" underneath. Without a logo of its own, or without a company yet, FIE's logo.
  */
 export function createSidebar(el, { onToggle, onFeedback, isDemoCompany = () => false, company = () => null } = {}) {
   let counts = {};
@@ -41,7 +40,7 @@ export function createSidebar(el, { onToggle, onFeedback, isDemoCompany = () => 
           </div>`;
         return html`
           <a class="sidebar__brand sidebar__brand--company" href="#/" title="${c.name}">
-            <span class="company-mark ${c.logo ? 'has-logo' : ''}">${c.logo ? html`<img src="${c.logo}" alt="">` : html`<span aria-hidden="true">${initials(c.name)}</span>`}</span>
+            <span class="company-mark has-logo"><img src="${c.logo || FIE_ICON}" alt=""></span>
             <span class="company-name" data-collapsible>
               <span class="company-name__text">${c.name}</span>
               <span class="company-name__on">on ${brandWord({ label: 'FIE' })}</span>

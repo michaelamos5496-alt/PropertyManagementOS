@@ -1,0 +1,30 @@
+{
+  "id": "/portal",
+  "name": "Tenant portal",
+  "short_name": "Tenant portal",
+  "start_url": "/portal",
+  "scope": "/portal",
+  "display": "browser",
+  "background_color": "#F3F2EE",
+  "theme_color": "#F3F2EE",
+  "icons": [
+    {
+      "src": "/assets/icons/fie-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/fie-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/icons/fie-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

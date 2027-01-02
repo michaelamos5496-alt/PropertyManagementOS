@@ -8,6 +8,7 @@
  */
 import { html, mount } from '../utils/dom.js';
 import { icon } from '../components/icons.js';
+import { FIE_ICON } from '../components/brand.js';
 import { waNumber, waLink } from '../utils/whatsapp.js';
 import { fromMinor } from '../utils/money.js';
 import { ymd, toDay, daysBetweenDays } from '../utils/dates.js';
@@ -65,7 +66,7 @@ async function api(action, body = {}) {
 
 /* ---- Signing in ------------------------------------------------------- */
 
-const brand = (name, logo) => html`<div class="co">${logo ? html`<img src="${logo}" alt="">` : html`<b aria-hidden="true">${name.trim().slice(0, 1).toUpperCase()}</b>`}<span>${name}</span></div>`;
+const brand = (name, logo) => html`<div class="co"><img src="${logo || FIE_ICON}" alt=""><span>${name}</span></div>`;
 
 function message(title, text, retry = false) {
   tabs.hidden = true;

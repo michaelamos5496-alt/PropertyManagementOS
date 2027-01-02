@@ -6,6 +6,7 @@
  */
 
 import { createPdf, loadJpeg, A4 } from './pdf.js';
+import { FIE_ICON } from '../components/brand.js';
 import { cellText, contactLine } from '../components/financeViews.js';
 
 const L = 40;
@@ -42,7 +43,7 @@ export async function reportPdf({ org, title, meta = [], report, footer = '' }) 
   let y = TOP;
 
   // Letterhead (first page).
-  const logo = await loadJpeg(org.logo);
+  const logo = await loadJpeg(org.logo || FIE_ICON);
   let tx = L;
   if (logo) { pdf.image(logo.bytes, logo.w, logo.h, L, y - 6, 40, 40 * (logo.h / logo.w)); tx = L + 50; }
   pdf.text(tx, y + 8, org.name, { size: 13, bold: true });

@@ -8,6 +8,7 @@ import { html, mount, $ } from '../utils/dom.js';
 import { store } from '../utils/store.js';
 import { timeAgo, money } from '../utils/format.js';
 import { icon } from './icons.js';
+import { FIE_ICON } from './brand.js';
 import { avatar } from './ui.js';
 import { openPopover, closeActivePopover } from './popover.js';
 import { openModal } from './modal.js';
@@ -156,9 +157,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
         <div class="popover__label eyebrow">Organisation</div>
         ${session.organisations.map((o) => html`
           <button class="menu-item" type="button" data-org="${o.id}" aria-pressed="${o.id === currentOrg}" ${session.organisations.length === 1 ? 'disabled style="opacity:1;cursor:default"' : ''}>
-            ${o.logo
-              ? html`<span class="avatar avatar--sm avatar--square avatar--logo" style="--avatar-bg:${o.avatarBg}" aria-hidden="true"><img src="${o.logo}" alt=""></span>`
-              : html`<span class="avatar avatar--sm avatar--square" style="--avatar-bg:${o.avatarBg}" aria-hidden="true">${o.shortName.slice(0, 1)}</span>`}
+            <span class="avatar avatar--sm avatar--square avatar--logo" style="--avatar-bg:${o.avatarBg}" aria-hidden="true"><img src="${o.logo || FIE_ICON}" alt=""></span>
             <span class="grow">
               <span style="display:block">${o.name}</span>
               <span class="meta">${o.demo ? 'Demo company' : o.pilot ? 'Your company' : o.client ? 'Client' : 'Sample data'} · ${o.role} · ${o.currency}</span>

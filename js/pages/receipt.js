@@ -14,6 +14,7 @@ import { html, delegate, createCleanup } from '../utils/dom.js';
 import { money, date } from '../utils/format.js';
 import * as repo from '../services/repository.js';
 import { icon } from '../components/icons.js';
+import { FIE_ICON } from '../components/brand.js';
 import { toast } from '../components/toast.js';
 import { letterhead, notFoundPage, contactLine, receiptMessage } from '../components/financeViews.js';
 import { createPdf, loadJpeg, A4 } from '../utils/pdf.js';
@@ -105,7 +106,7 @@ export default async function receiptPage(ctx) {
     const ink = [30, 35, 33];
     const mute = [110, 118, 115];
     let y = 52;
-    const logo = await loadJpeg(org.logo);
+    const logo = await loadJpeg(org.logo || FIE_ICON);
     let tx = L;
     if (logo) { pdf.image(logo.bytes, logo.w, logo.h, L, y - 6, 40, 40 * (logo.h / logo.w)); tx = L + 50; }
     pdf.text(tx, y + 8, org.name, { size: 13, bold: true });
