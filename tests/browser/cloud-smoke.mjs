@@ -635,6 +635,29 @@ await step('tenant portal access', async () => {
   await ev(`location.hash = '#/'; true`); await sleep(400);
 });
 
+await step('a tenant answers a repair visit', async () => {
+  const doc = docOf(KWAHU);
+  const lease = doc.leases.find((l) => !l.terminatedOn && l.unitId);
+  const at = new Date().toISOString();
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const visit = { id: 'mnt-visit', organisationId: lease.organisationId, propertyId: lease.propertyId, unitId: lease.unitId, title: 'Some switches don’t turn on', description: '', category: 'Electrical', priority: 'high', status: 'in_progress', vendor: null, costEstimate: null, actualCost: null, reportedAt: at, scheduledFor: day(1), resolvedAt: null, blocksOccupancy: false, reportedByTenant: lease.tenantId,
+    visitReply: { answer: 'change', forDay: day(1), forTime: '', day: day(3), time: 'morning', note: 'At work, <b>sorry</b>', at } };
+  writeDoc(KWAHU, { ...doc, maintenance: [...(doc.maintenance || []), visit] });
+  await ev(`location.hash = '#/maintenance'`);
+  await ev(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(`/asks for another day/.test(document.querySelector('#view').innerText)`, 'the answer in the maintenance list');
+  await ev(`location.hash = '#/properties/${lease.propertyId}/units/${lease.unitId}?issue=mnt-visit'`);
+  await until(`document.querySelector('[data-issue-accept]')`, 'the answer on the request');
+  check('the office sees the day asked for and the comment', /in the morning/.test(await text('[data-visit-answer]')) && /At work, <b>sorry<\/b>/.test(await text('[data-visit-answer]')));
+  await sleep(600);
+  await shot('03f-repair-visit');
+  await click('[data-issue-accept]');
+  await until(`/on the day the tenant asked for/.test(document.querySelector('[data-visit-answer]')?.innerText || '')`, 'the visit moved');
+  for (let i = 0; i < 40 && docOf(KWAHU).maintenance.find((m) => m.id === 'mnt-visit')?.visitTime !== 'morning'; i += 1) await sleep(100);
+  const saved = docOf(KWAHU).maintenance.find((m) => m.id === 'mnt-visit');
+  check('one press moves the visit there', saved.scheduledFor === day(3) && saved.visitTime === 'morning' && saved.visitReply.answer === 'change');
+});
+
 await step('tenant payments and photos', async () => {
   check('Payments to confirm stays hidden until the server has it', await ev(`!document.querySelector('[data-nav="notices"]')`));
   const doc = docOf(KWAHU);

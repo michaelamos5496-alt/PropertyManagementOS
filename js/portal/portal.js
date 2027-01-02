@@ -21,9 +21,11 @@ import { openCropper } from '../utils/cropper.js';
 import { ymd, toDay, daysBetweenDays } from '../utils/dates.js';
 import { PAYMENT_METHODS, MOMO_NETWORKS, RENT_FREQUENCIES, MAINTENANCE_CATEGORIES } from '../data/catalog.js';
 import { useCompanyIcon, useFieIcon, useLastIcon } from '../utils/appIcon.js';
+import { keepUpdated, unfinished } from '../utils/autoUpdate.js';
 import { summarise } from './summary.js';
 import { invoiceLines, payToLines } from '../utils/invoice.js';
 import { isWhole } from '../utils/unitName.js';
+import { VISIT_TIMES, visitWhen, replyState } from '../utils/visit.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
@@ -72,6 +74,8 @@ async function api(action, body = {}) {
     invalid_message: 'Write a message first.',
     too_many_messages: 'You have sent many messages in the last hour. Wait a little, or call the office.',
     invalid_report: 'Say what is wrong in a few words, then send it again.',
+    invalid_visit: 'Choose an answer. For another day, pick a date in the next six months.',
+    visit_changed: 'The office has just changed this visit. Close this, then open the report again to see the new day.',
     no_current_lease: 'You can report repairs while you have an active lease. Contact the office instead.',
     too_many_reports: 'You already have several open reports. Contact the office if something new needs fixing.',
     invalid_payment: 'Check the amount and the date, then send it again.',
@@ -194,16 +198,27 @@ const chargeRow = (c) => (c.bill ? html`<button class="item" type="button" data-
 const plainCharge = (c) => html`<div class="item"><span class="grow"><strong>${c.description}</strong><small>Due ${date(c.dueDate)}${c.paidMinor && c.leftMinor ? ` · ${money(c.paidMinor, c.currency)} paid` : ''}</small></span><span class="end"><span class="num">${money(c.leftMinor || c.amountMinor, c.currency)}</span>${tag(c.status)}</span></div>`;
 
 /* Repairs: only what this tenant reported. Cooling is "HVAC" to the office. */
-const REPAIR = { open: ['Received', 'w'], scheduled: ['Scheduled', ''], in_progress: ['Being fixed', ''], resolved: ['Fixed', ''] };
+const REPAIR = { open: ['Received', 'w'], scheduled: ['Repair scheduled', ''], in_progress: ['Being fixed', ''], resolved: ['Fixed', ''] };
 const CATEGORY = { HVAC: 'Air conditioning', Structural: 'Walls, roof, doors or windows', Grounds: 'Compound or shared areas', Other: 'Something else' };
 const canReport = () => Array.isArray(data.repairs);
 const openRepairs = () => (data.repairs || []).filter((r) => r.status !== 'resolved');
-const repairNote = (r) => (r.status === 'resolved' && r.resolvedAt ? `Fixed ${date(r.resolvedAt.slice(0, 10))}` : r.scheduledFor ? `Planned for ${date(r.scheduledFor.slice(0, 10))}` : `Reported ${date(r.reportedAt.slice(0, 10))}`);
+const repairNote = (r) => (r.status === 'resolved' && r.resolvedAt ? `Fixed ${date(r.resolvedAt.slice(0, 10))}` : r.scheduledFor ? `Visit on ${visitWhen(r.scheduledFor, r.visitTime)}` : `Reported ${date(r.reportedAt.slice(0, 10))}`);
 const STEPS = Object.keys(REPAIR);
-const repairKey = (r) => `repair-${r.id}-${r.status}-${r.scheduledFor || ''}`;
+const repairKey = (r) => `repair-${r.id}-${r.status}-${r.scheduledFor || ''}${r.visitTime ? `-${r.visitTime}` : ''}`;
+/** What to call it: with a day still to come it is scheduled, even if the office already started on it. */
+const stageOf = (r) => (r.status !== 'resolved' && r.scheduledFor && (r.status === 'open' || r.scheduledFor.slice(0, 10) > ymd()) ? 'scheduled' : REPAIR[r.status] ? r.status : 'open');
+const stageText = (r) => REPAIR[stageOf(r)][0].toLowerCase();
+/** They can answer the planned visit (needs migration 0032). */
+const canAnswer = (r) => 'visitReply' in r && r.status !== 'resolved' && Boolean(r.scheduledFor) && r.scheduledFor.slice(0, 10) >= ymd();
+function answerText(r) {
+  const state = replyState(r);
+  if (state === 'agreed') return 'The office agreed to the day you asked for.';
+  if (state !== 'current') return '';
+  return { home: 'You said you will be home.', enter: 'You said they can go in while you are out.', change: `You asked for ${visitWhen(r.visitReply.day, r.visitReply.time)}. Waiting for the office.` }[r.visitReply.answer] || '';
+}
 const repairMoved = (r) => r.status !== 'open' || Boolean(r.scheduledFor);
-const repairRow = (r, seen) => { const [label, tone] = REPAIR[r.status] || REPAIR.open; const step = Math.max(0, STEPS.indexOf(r.status)); return html`<div class="item"><span class="ic">${icon(r.status === 'resolved' ? 'check' : 'wrench', 20)}</span><span><strong>${r.title}</strong><small>${CATEGORY[r.category] || r.category} · ${repairNote(r)}</small><span class="steps" aria-hidden="true">${STEPS.map((_, n) => html`<i class="${n <= step ? 'on' : ''}"></i>`)}</span>${repairMoved(r) && !seen.has(repairKey(r)) ? html`<small class="new">New update</small>` : ''}${photoLine('repair', r.id, r.status !== 'resolved', REPAIR_PHOTOS)}</span><span class="tag ${tone}">${label}</span></div>`; };
-const reportList = () => { const seen = seenUpdates(); return data.repairs.length ? html`<section><h2>Your reports</h2><div class="card list">${data.repairs.map((r) => repairRow(r, seen))}</div></section>` : ''; };
+const repairRow = (r, seen) => { const [label, tone] = REPAIR[stageOf(r)]; const step = STEPS.indexOf(stageOf(r)); const answer = r.status === 'resolved' ? '' : answerText(r); return html`<div class="item repair"><span class="ic">${icon(r.status === 'resolved' ? 'check' : 'wrench', 20)}</span><span><strong>${r.title}</strong><span class="tag ${tone}">${label}</span><small>${CATEGORY[r.category] || r.category} · ${repairNote(r)}</small><span class="steps" aria-hidden="true">${STEPS.map((_, n) => html`<i class="${n <= step ? 'on' : ''}"></i>`)}</span>${repairMoved(r) && !seen.has(repairKey(r)) ? html`<small class="new">New update</small>` : ''}${answer ? html`<small class="new">${answer}</small>` : ''}<button class="fill" type="button" data-repair="${r.id}">${canAnswer(r) && !answer ? 'Is this day OK?' : 'Open report'}</button>${photoLine('repair', r.id, r.status !== 'resolved', REPAIR_PHOTOS)}</span></div>`; };
+const reportList = () => { const seen = seenUpdates(); return data.repairs.length ? html`<div class="card list">${data.repairs.map((r) => repairRow(r, seen))}</div>` : html`<section class="card"><h2>No reports yet</h2><p class="sub">When you report a repair, you can follow it here.</p><a class="btn go gap" href="#report">${cta('Report a repair')}</a></section>`; };
 /** Their repairs have been looked at: nothing about them counts as new any more. */
 const keepSeen = (ids) => { try { localStorage.setItem(SEEN(), JSON.stringify(ids.slice(-1000))); } catch { /* private browsing */ } };
 let seenOnServer = null;
@@ -239,7 +254,7 @@ async function sendReport(form) {
   // It is saved even if a photo or this refresh fails: say so, never invite a second report.
   sent = { lost: await sendPicked('repair', id) };
   await reload();
-  show();
+  location.hash = 'repairs';
 }
 async function reload() {
   try { const got = await api('data'); joinSeen(got); got.repairs ??= data.repairs; got.messages ??= data.messages; keepExtras(got); data = got; sum = summarise(data, ymd()); } catch { /* shown next time */ }
@@ -433,9 +448,53 @@ function openDetails(n) {
       <p class="err" role="alert"></p><button class="btn">Send to the office</button></form>`);
   sheet.showModal();
 }
+/** One repair in full, and their answer to the planned visit. */
+function openRepair(r) {
+  const reply = replyState(r) === 'current' ? r.visitReply : null;
+  const pick = (id, title, text) => html`<label class="answer"><input type="radio" name="answer" value="${id}" ${reply?.answer === id ? 'checked' : ''}><span><strong>${title}</strong><small>${text}</small></span></label>`;
+  const answer = answerText(r);
+  mount(sheet, html`<div class="row"><h2 id="sheet-title">${r.title}</h2><button class="x" type="button" data-close aria-label="Close">${icon('close', 20)}</button></div>
+    <section class="card sheetcard">${dl([['Status', REPAIR[stageOf(r)][0]], r.scheduledFor && r.status !== 'resolved' && ['Visit', visitWhen(r.scheduledFor, r.visitTime)], ['Kind', CATEGORY[r.category] || r.category], ['Reported', date(r.reportedAt.slice(0, 10))], r.resolvedAt && ['Fixed', date(r.resolvedAt.slice(0, 10))]].filter(Boolean))}${r.description ? html`<p class="sub">${r.description}</p>` : ''}</section>
+    ${canAnswer(r) ? html`<form class="card pad report" novalidate data-visit="${r.id}" data-day="${r.scheduledFor.slice(0, 10)}" data-time="${r.visitTime || ''}">
+      <fieldset><legend><h2>Is ${visitWhen(r.scheduledFor, r.visitTime)} OK?</h2></legend>${answer ? html`<p class="sub">${answer}${reply ? ' You can change your answer.' : ''}</p>` : ''}
+        ${pick('home', 'Yes, I will be home', 'Someone can let them in.')}
+        ${pick('enter', 'I won’t be home, but go in', 'You allow the office to enter for this repair.')}
+        ${pick('change', 'Another day is better', 'Suggest a day. The office confirms it.')}</fieldset>
+      <div class="pair" data-change ${reply?.answer === 'change' ? '' : 'hidden'}><div class="fields"><label for="v-day">Which day?</label><input id="v-day" name="day" type="date" min="${ymd()}" value="${reply?.day || ''}"></div>
+        <div class="fields"><label for="v-time">What time?</label><select id="v-time" name="time">${Object.entries(VISIT_TIMES).map(([id, label]) => html`<option value="${id}" ${id === (reply?.time || '') ? 'selected' : ''}>${label}</option>`)}</select></div></div>
+      <div class="fields"><label for="v-note">Comment (optional)</label><textarea id="v-note" name="note" rows="2" maxlength="500" placeholder="The key is with the security man">${reply?.note || ''}</textarea></div>
+      <p class="err" role="alert"></p><button class="btn go">${cta(reply ? 'Change my answer' : 'Send my answer')}</button></form>`
+      : r.status !== 'resolved' ? html`<p class="sub sheetnote">${r.scheduledFor ? 'Write to the office if the day no longer works.' : 'The office hasn’t set a day yet. When they do, you can say here if it works for you.'}</p>` : ''}`);
+  sheet.showModal();
+}
+sheet.addEventListener('change', (event) => {
+  if (event.target.name === 'answer') event.target.form.querySelector('[data-change]').hidden = event.target.value !== 'change';
+});
+async function sendVisit(form) {
+  const f = form.elements;
+  const err = form.querySelector('.err');
+  const button = form.querySelector('.btn');
+  const answer = f.answer.value;
+  if (!answer) { err.textContent = 'Choose one of the three answers.'; return; }
+  if (answer === 'change' && (!f.day.value || f.day.value < ymd())) { err.textContent = 'Choose the day that suits you.'; f.day.focus(); return; }
+  if (answer === 'change' && f.day.value === form.dataset.day && f.time.value === form.dataset.time) { err.textContent = 'That is the day already planned. Choose another day or time.'; f.day.focus(); return; }
+  err.textContent = '';
+  button.disabled = true;
+  try { await api('visit', { id: form.dataset.visit, forDay: form.dataset.day, forTime: form.dataset.time, answer, day: answer === 'change' ? f.day.value : '', time: answer === 'change' ? f.time.value : '', note: f.note.value.trim() }); } catch (e) {
+    button.disabled = false;
+    err.textContent = e.message;
+    if (e.code === 'visit_changed') { await reload(); const list = $('[data-reports]'); if (list) mount(list, html`${reportList()}`); }
+    return;
+  }
+  await reload();
+  sheet.close();
+  const list = $('[data-reports]'); // the form beside it keeps what is typed
+  if (list) mount(list, html`${reportList()}`); else show();
+}
 sheet.addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target;
+  if (form.hasAttribute('data-visit')) return sendVisit(form);
   const value = (name) => form.elements[name]?.value.trim() || '';
   const button = form.querySelector('.btn');
   if (!value('transactionId') && !value('reference') && !value('senderName')) { form.querySelector('.err').textContent = 'Fill in at least one.'; return; }
@@ -467,25 +526,25 @@ function updates() {
     ...sum.due.map((c) => ({ id: `due-${c.id}-${c.status}`, icon: 'alert', title: c.status === 'overdue' ? `${c.description} is overdue` : `${c.description} is due today`, text: `${money(c.leftMinor, c.currency)}, due ${date(c.dueDate)}`, ...(c.bill ? { bill: c.id } : { href: '#payments' }) })),
     ...(sum.next && !newBills().includes(sum.next) && days(sum.next.dueDate) <= 7 ? [{ id: `next-${sum.next.id}`, icon: 'calendar', title: 'Payment due soon', text: `${sum.next.description}, ${money(sum.next.leftMinor, sum.next.currency)} on ${date(sum.next.dueDate)}`, href: '#payments' }] : []),
     ...sum.current.filter((l) => days(l.terminatedOn || l.endDate) <= 60).map((l) => ({ id: `lease-${l.id}-${l.terminatedOn || l.endDate}`, icon: 'lease', title: 'Your lease ends soon', text: `${place(l)}, on ${date(l.terminatedOn || l.endDate)}`, href: '#lease' })),
-    ...(data.repairs || []).filter((r) => repairMoved(r) && !(r.resolvedAt && days(r.resolvedAt.slice(0, 10)) < -30)).map((r) => ({ id: repairKey(r), icon: 'wrench', title: `${r.title}: ${(REPAIR[r.status] || REPAIR.open)[0].toLowerCase()}`, text: repairNote(r), href: '#repairs' })),
+    ...(data.repairs || []).filter((r) => repairMoved(r) && !(r.resolvedAt && days(r.resolvedAt.slice(0, 10)) < -30)).map((r) => ({ id: repairKey(r), icon: 'wrench', title: `${r.title}: ${stageText(r)}`, text: repairNote(r), href: '#repairs' })),
     ...(data.notices || []).filter((n) => ['asked', 'refused'].includes(n.status) && days(n.at.slice(0, 10)) >= -30).map((n) => ({ id: `notice-${n.id}-${n.status}`, icon: 'alert', title: n.status === 'asked' ? 'The office has a question about your payment' : 'Payment not received', text: `${money(n.amountMinor, n.currency)}: ${n.officeNote}`, href: '#payments' })),
     ...data.payments.filter((p) => days(p.paidOn) >= -30).map((p) => ({ id: `pay-${p.id}`, icon: 'receipt', title: `Your receipt${p.receiptNumber ? ` ${p.receiptNumber}` : ''}`, text: `The office recorded ${money(p.amountMinor, p.currency)} on ${date(p.paidOn)}. Tap to open it.`, receipt: p.id })),
   ];
 }
 const fresh = () => { const seen = seenUpdates(); return updates().filter((u) => !seen.has(u.id)); };
 const ofRepair = (u) => u.id.startsWith('repair-');
-/** New items per tab: repairs on Repairs, messages and other updates on Messages. */
-const counts = () => ({ repairs: fresh().filter(ofRepair).length, contact: canMessage() ? data.messages.filter((m) => m.unread).length + fresh().filter((u) => !ofRepair(u)).length : 0 });
+/** New items: repairs on Repairs; Messages in the menu counts messages and the other updates. */
+const counts = () => ({ repairs: fresh().filter(ofRepair).length, messages: canMessage() ? data.messages.filter((m) => m.unread).length : 0, updates: fresh().filter((u) => !ofRepair(u)).length });
 /** A bill or receipt opens from its update; the others lead to their page. */
 const updateRow = (u, body) => (u.bill ? html`<button class="item" type="button" data-bill="${u.bill}">${body}</button>` : u.receipt ? html`<button class="item" type="button" data-receipt="${u.receipt}">${body}</button>` : html`<a class="item plain" href="${u.href}">${body}</a>`);
-const updateList = () => { const seen = seenUpdates(); const list = updates().sort((a, b) => seen.has(a.id) - seen.has(b.id)); return list.length ? html`<section><h2>Updates</h2><div class="card list">${list.slice(0, 6).map((u) => updateRow(u, html`<span class="ic">${icon(u.icon, 20)}</span><span><strong>${u.title}</strong><small>${u.text}</small></span>${seen.has(u.id) ? '' : html`<span class="tag">New</span>`}`))}</div></section>` : ''; };
+const updateList = () => { const seen = seenUpdates(); const list = updates().sort((a, b) => seen.has(a.id) - seen.has(b.id)); return list.length ? html`<div class="card list">${list.slice(0, 30).map((u) => updateRow(u, html`<span class="ic">${icon(u.icon, 20)}</span><span><strong>${u.title}</strong><small>${u.text}</small></span>${seen.has(u.id) ? '' : html`<span class="tag">New</span>`}`))}</div>` : html`<p class="card sub">Nothing new. Bills, receipts, repairs and lease dates show here.</p>`; };
 
 /** Ask for new messages; `seen` marks everything shown as read. */
 async function pull(seen) {
   try { data.messages = (await api('messages', seen ? { seen } : {})).messages; } catch { /* next time */ }
 }
-function markSeen() {
-  addSeen(updates().map((u) => u.id));
+const markUpdates = () => addSeen(updates().map((u) => u.id));
+function markMessages() {
   const last = data.messages.at(-1)?.id;
   if (data.messages.some((m) => m.unread)) pull(last).then(() => { if (data) drawTabs(); });
 }
@@ -529,16 +588,21 @@ async function refresh() {
   if (paying && newPayTo) mount(paying.querySelector('[data-steps]'), html`${paySteps(paying.elements.method.value)}`);
   const reports = $('[data-reports]');
   const news = $('[data-updates]');
+  const box = $('[data-bubbles]');
   if (reports) { if (changed) { mount(reports, html`${reportList()}`); markRepairsSeen(); } }
   else if (news) {
     if (changed) mount(news, html`${updateList()}`);
-    if (data.messages.at(-1)?.id !== last) { const box = $('[data-bubbles]'); mount(box, html`${bubbles()}`); box.scrollTop = box.scrollHeight; }
-    markSeen();
-  } else if (changed && !sheet.open && view() !== 'pay') { const top = main.scrollTop; show(false); main.scrollTop = top; }
+    markUpdates();
+  } else if (box) {
+    if (data.messages.at(-1)?.id !== last) { mount(box, html`${bubbles()}`); box.scrollTop = box.scrollHeight; }
+    markMessages();
+  } else if (changed && !sheet.open && !['pay', 'report'].includes(view())) { const top = main.scrollTop; show(false); main.scrollTop = top; }
   drawTabs();
 }
 setInterval(refresh, 20_000);
 document.addEventListener('visibilitychange', refresh);
+window.addEventListener('online', refresh);
+keepUpdated({ busy: () => picked.length > 0 || unfinished() || Boolean($('[data-pay][data-step="2"]')) });
 
 const officeDetails = () => {
   const c = data.company;
@@ -614,6 +678,17 @@ function thanksForPaying() {
   return done ? html`<section class="card" role="status"><h2>Sent to the office</h2><p class="sub">They will check that the money arrived. What you owe changes once they confirm it, and your receipt shows here.</p>${lostNote(done.lost)}</section>` : '';
 }
 
+/** Two tabs at the top of a page. */
+const SPLIT = { repairs: 'repairs', report: 'repairs', contact: 'contact', updates: 'contact' };
+function drawSplit() {
+  const box = $('[data-split]');
+  if (!box) return;
+  const count = counts();
+  const list = SPLIT[view()] === 'repairs' ? [['repairs', 'Your reports', count.repairs], ['report', 'Report a repair', 0]] : [['contact', canMessage() ? 'Messages' : 'Contact', count.messages], ['updates', 'Updates', count.updates]];
+  mount(box, html`${list.map(([id, label, n]) => html`<a href="#${id}" ${id === view() ? html`aria-current="page"` : ''}>${label}${n ? html`<b aria-label="${n} new">${n > 9 ? '9+' : n}</b>` : ''}</a>`)}`);
+}
+const split = (label) => html`<nav class="split" aria-label="${label}" data-split></nav>`;
+
 const VIEWS = {
   pay: () => {
     const billed = data.leases.filter((l) => l.id === billToPay()?.leaseId);
@@ -665,11 +740,11 @@ const VIEWS = {
       <section class="card listing">
         ${l ? house(l, html`<span class="${sum.overdueMinor ? 'late' : ''}">${state}</span>`, '#lease') : ''}
         <div class="listing__body">
-          <p class="price"><small>${sum.owedMinor ? 'You owe' : 'To pay now'}</small>${money(sum.owedMinor)}</p>
+          <p class="price"><small>To pay now</small>${money(sum.owedMinor)}</p>
           ${l ? html`<div class="pills" data-rooms-of="${l.id}">${rooms(l.id)}</div>${address(l)}` : ''}
           <p class="sub">${sum.overdueMinor ? (sum.overdueMinor === sum.owedMinor ? 'All of this is overdue.' : `${money(sum.overdueMinor)} of this is overdue.`) : sum.owedMinor ? 'Due today.' : sum.next ? `Nothing to pay until ${date(sum.next.dueDate)}.` : 'Nothing to pay.'}</p>
           ${waiting().length ? html`<p class="sub">${money(waitingMinor())} you sent is being checked by the office.</p>` : ''}
-          ${canPay() ? html`<a class="btn go" href="#pay">${cta('Make a payment')}</a>` : sum.owedMinor ? html`<a class="btn go" href="#contact">${cta('Contact the office to pay')}</a>` : ''}
+          ${!sum.owedMinor ? '' : canPay() ? html`<a class="btn go" href="#pay">${cta('Make a payment')}</a>` : html`<a class="btn go" href="#contact">${cta('Contact the office to pay')}</a>`}
         </div>
       </section>
       ${tiles([
@@ -679,11 +754,11 @@ const VIEWS = {
         ['receipt', data.payments.length, data.payments.length === 1 ? 'Receipt' : 'Receipts', '#payments'],
       ])}
       </div><div class="col">
-      ${sum.due.length ? html`<section><h2>To pay now</h2><div class="card list">${sum.due.map(chargeRow)}</div></section>` : ''}
+      ${sum.due.length ? html`<section><h2>What this is for</h2><div class="card list">${sum.due.map(chargeRow)}</div></section>` : ''}
       ${coming.length ? html`<section><h2>Bills from the office</h2><div class="card list">${coming.map(chargeRow)}</div></section>` : ''}
       ${sum.creditMinor ? html`<section class="card row"><div><h2>Credit</h2><p class="sub">Paid in advance, not yet used</p></div><strong class="num">${money(sum.creditMinor)}</strong></section>` : ''}
       ${sum.next && !sum.next.bill ? html`<section class="card row"><div><h2>Next payment</h2><p class="sub">${sum.next.description}, due ${date(sum.next.dueDate)}</p></div><strong class="num">${money(sum.next.leftMinor, sum.next.currency)}</strong></section>` : ''}
-      ${canReport() ? html`<section class="card row"><div><h2>Repairs</h2><p class="sub">${openRepairs().length ? `${openRepairs()[0].title}: ${(REPAIR[openRepairs()[0].status] || REPAIR.open)[0].toLowerCase()}${openRepairs().length > 1 ? `, and ${openRepairs().length - 1} more` : ''}` : 'Something broken? Tell the office.'}</p></div><a class="link" href="#repairs">${openRepairs().length ? 'See progress' : 'Report a repair'}</a></section>` : ''}
+      ${canReport() ? html`<section class="card row"><div><h2>Repairs</h2><p class="sub">${openRepairs().length ? `${openRepairs()[0].title}: ${stageText(openRepairs()[0])}${openRepairs().length > 1 ? `, and ${openRepairs().length - 1} more` : ''}` : 'Something broken? Tell the office.'}</p></div><a class="link" href="${openRepairs().length ? '#repairs' : '#report'}">${openRepairs().length ? 'See progress' : 'Report a repair'}</a></section>` : ''}
       <section><div class="row"><h2>Latest payments</h2>${data.payments.length > 3 ? html`<a class="link" href="#payments">See all</a>` : ''}</div>
         <div class="card list">${data.payments.length ? data.payments.slice(0, 3).map(payment) : html`<p class="sub">No payments recorded yet.</p>`}</div></section>
       ${officeCard()}
@@ -699,7 +774,8 @@ const VIEWS = {
     <div class="view">${head('Payments')}
       <div class="cols flip"><div class="col">
       ${thanksForPaying()}
-      <section class="card ink"><p class="sub">Total paid</p><p class="big">${money(sum.paidMinor)}</p><p class="sub">${sum.owedMinor ? `${money(sum.owedMinor)} still to pay` : 'Everything due so far is paid'}</p>${canPay() ? html`<a class="btn go gap" href="#pay">${cta('Make a payment')}</a>` : ''}</section>
+      <section class="card ink"><p class="sub">To pay now</p><p class="big">${sum.owedMinor ? money(sum.owedMinor) : 'Nothing due'}</p><p class="sub">${sum.overdueMinor ? (sum.overdueMinor === sum.owedMinor ? 'All of this is overdue.' : `${money(sum.overdueMinor)} of this is overdue.`) : sum.owedMinor ? 'Due today.' : 'Everything due so far is paid.'}</p>${waiting().length ? html`<p class="sub">${money(waitingMinor())} you sent is being checked by the office.</p>` : ''}${sum.owedMinor && canPay() ? html`<a class="btn go gap" href="#pay">${cta('Make a payment')}</a>` : ''}</section>
+      <section class="card row"><h2>Total paid</h2><strong class="num">${money(sum.paidMinor)}</strong></section>
       </div><div class="col">
       <div class="chips" role="group" aria-label="Show">${chips.map(([id, label]) => html`<button class="chip" type="button" data-filter="${id}" aria-pressed="${id === payFilter}">${label}</button>`)}</div>
       ${on('sent') ? noticeList() : ''}
@@ -709,13 +785,19 @@ const VIEWS = {
     </div>`;
   },
   repairs: () => {
-    const phone = data.company.phone;
     const thanks = sent;
     sent = false;
     return html`
-      <div class="view">${head('Repairs')}
+      <div class="view">${head('Repairs')}${split('Repairs')}
         ${thanks ? html`<section class="card" role="status"><h2>Report sent</h2><p class="sub">The office can see it now. Check back here to follow it.</p>${lostNote(thanks.lost)}</section>` : ''}
-        <div class="${data.repairs.length ? 'cols' : 'one'}"><div class="col" data-reports aria-live="polite">${reportList()}</div><div class="col">
+        <div class="narrow" data-reports aria-live="polite">${reportList()}</div>
+      </div>`;
+  },
+  report: () => {
+    const phone = data.company.phone;
+    return html`
+      <div class="view">${head('Repairs')}${split('Repairs')}
+        <div class="narrow">
         ${sum.current.length ? html`
           <section class="card"><h2>Report a repair</h2>
             <p class="sub">In danger from fire, gas or electricity? Get to safety, then ${phone ? html`<a href="tel:${phone}">call the office</a>` : 'call the office'}.</p>
@@ -732,7 +814,7 @@ const VIEWS = {
               <p class="err" id="err" role="alert"></p>
               <button class="btn go">${cta('Send to the office')}</button>
             </form></section>` : html`<p class="card sub">You can report repairs here while your lease is active. Until then, contact the office.</p>`}
-        </div></div>
+        </div>
       </div>`;
   },
   lease: () => {
@@ -762,14 +844,13 @@ const VIEWS = {
   },
   contact: () => {
     if (!canMessage()) {
-      return html`<div class="view">${head('Contact the office')}
+      return html`<div class="view">${head('Contact the office')}${split('Contact')}
         <p>If a payment is missing or a figure looks wrong, send the office your receipt or transfer reference.</p>${officeDetails()}</div>`;
     }
     const topic = [...data.messages].reverse().find((m) => !m.fromTenant)?.topic || (sum.owedMinor ? 'rent' : 'general');
     return html`
-      <div class="view">${head('Messages')}
+      <div class="view">${head('Messages')}${split('Messages')}
         <div class="cols"><div class="col">
-        <div data-updates>${updateList()}</div>
         <section class="card"><h2>${data.company.name}</h2>
           <div class="bubbles" data-bubbles tabindex="0" aria-label="Messages" aria-live="polite">${bubbles()}</div>
           <form class="pad report" novalidate data-message>
@@ -785,6 +866,10 @@ const VIEWS = {
         </div></div>
       </div>`;
   },
+  updates: () => html`
+      <div class="view">${head('Updates')}${split('Messages')}
+        <div class="narrow" data-updates aria-live="polite">${updateList()}</div>
+      </div>`,
 };
 
 /** A receipt or invoice: the company's letterhead, its number, and what it lists. */
@@ -830,7 +915,7 @@ function openBill(c) {
 /** The page asked for, if this company has it. */
 function view() {
   const asked = location.hash.slice(1);
-  return Object.hasOwn(VIEWS, asked) && (asked !== 'repairs' || canReport()) && (asked !== 'pay' || canPay()) ? asked : 'home';
+  return Object.hasOwn(VIEWS, asked) && (SPLIT[asked] !== 'repairs' || canReport()) && (asked !== 'pay' || canPay()) ? asked : 'home';
 }
 function show(focus = true) {
   if (!data) return;
@@ -841,7 +926,8 @@ function show(focus = true) {
   mount(main, VIEWS[id]());
   main.scrollTop = 0;
   tabs.hidden = false;
-  if (id === 'contact' && canMessage()) { const box = $('[data-bubbles]'); box.scrollTop = box.scrollHeight; markSeen(); }
+  if (id === 'contact' && canMessage()) { const box = $('[data-bubbles]'); box.scrollTop = box.scrollHeight; markMessages(); }
+  if (id === 'updates') markUpdates();
   if (id === 'repairs') markRepairsSeen();
   if (id === 'pay') payMethod($('[data-pay]'));
   drawPortrait();
@@ -851,8 +937,10 @@ function show(focus = true) {
 }
 
 function drawTabs() {
-  const id = view() === 'pay' && !canPay() ? 'payments' : view();
-  const count = counts();
+  const id = SPLIT[view()] || view();
+  const { repairs, messages, updates: news } = counts();
+  const count = { repairs, contact: messages + news };
+  drawSplit();
   mount(tabs, html`${brand(data.company.name, data.company.logo)}${[['home', 'home', 'Home'], ['payments', 'receipt', 'Payments'], ...(canPay() ? [['pay', 'plus', 'Pay']] : []), ...(canReport() ? [['repairs', 'wrench', 'Repairs']] : []), ['lease', 'lease', 'Lease'], ['contact', 'message', canMessage() ? 'Messages' : 'Contact']].map(([t, i, label]) => html`<a class="${t === 'pay' ? 'plus' : t === 'lease' && canPay() && canReport() ? 'wide' : ''}" href="#${t}" ${t === id ? html`aria-current="page"` : ''}><i>${icon(i, 22)}</i>${label}${count[t] ? html`<b class="count" aria-label="${count[t]} new">${count[t] > 9 ? '9+' : count[t]}</b>` : ''}</a>`)}`);
 }
 
@@ -866,6 +954,7 @@ document.addEventListener('click', async (event) => {
   else if (b?.dataset.goStep) { const part = b.form.querySelector(`[data-part="${b.dataset.goStep}"]`); b.form.dataset.step = b.dataset.goStep; part.scrollIntoView({ block: 'start' }); part.querySelector('h2').focus({ preventScroll: true }); }
   else if (b?.dataset.filter) { payFilter = b.dataset.filter; const top = main.scrollTop; show(false); main.scrollTop = top; main.querySelector(`[data-filter="${payFilter}"]`)?.focus({ preventScroll: true }); }
   else if (b?.dataset.photos) openPhotos(b.dataset.photos);
+  else if (b?.dataset.repair) openRepair(data.repairs.find((r) => r.id === b.dataset.repair));
   else if (b?.dataset.details) openDetails(data.notices.find((n) => n.id === b.dataset.details));
   else if (b?.dataset.unpick) { picked.splice(Number(b.dataset.unpick), 1); drawThumbs(); }
   else if (b?.dataset.copy) {

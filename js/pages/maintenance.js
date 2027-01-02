@@ -11,7 +11,8 @@ import { icon } from '../components/icons.js';
 import { emptyState, statusBadge, priorityTag, MAINTENANCE_STATUS } from '../components/ui.js';
 import { toast } from '../components/toast.js';
 import { deleteWithConfirm } from '../components/deleteDialog.js';
-import { issueHref } from '../components/maintenanceViews.js';
+import { issueHref, visitAnswer } from '../components/maintenanceViews.js';
+import { replyState } from '../utils/visit.js';
 import { unitName } from '../utils/unitName.js';
 
 const FILTERS = [
@@ -64,6 +65,7 @@ export default async function maintenancePage(ctx) {
                     <span class="subtle">Reported ${timeAgo(m.reportedAt)}${m.reportedByTenant ? ' by the tenant' : ''}</span>
                     ${m.vendor ? html`<span class="subtle">${icon('user', 13)} ${m.vendor}</span>` : html`<span class="text-warning">No vendor assigned</span>`}
                     ${m.scheduledFor ? html`<span class="subtle">Scheduled ${date(m.scheduledFor)}</span>` : ''}
+                    ${visitAnswer(m) ? html`<span class="${m.visitReply.answer === 'change' && replyState(m) === 'current' ? 'text-warning' : 'subtle'}">${visitAnswer(m)}</span>` : ''}
                     ${m.resolvedAt ? html`<span class="subtle">Resolved ${timeAgo(m.resolvedAt)}</span>` : ''}
                     ${m.blocksOccupancy && m.status !== 'resolved' ? html`<span class="text-warning">${icon('alert', 13)} Unit off the market</span>` : ''}
                   </span>

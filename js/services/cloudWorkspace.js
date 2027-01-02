@@ -446,6 +446,7 @@ function installUpdateCheck() {
   setInterval(() => { if (document.visibilityState === 'visible') checkForUpdates(); }, CHECK_EVERY);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdates(); });
   window.addEventListener('focus', () => checkForUpdates());
+  window.addEventListener('online', () => checkForUpdates());
 }
 
 let guardInstalled = false;

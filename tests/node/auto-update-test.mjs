@@ -1,0 +1,36 @@
+// js/utils/autoUpdate.js: when an open page may reload for a new version.
+const P = process.argv[2];
+const t = (name, cond, extra = '') => console.log(cond ? 'ok  ' : 'FAIL', name, cond ? '' : extra);
+let now = 1_000_000; Date.now = () => now;
+let tick; globalThis.setInterval = (fn) => { tick = fn; return 0; };
+const on = {}; const listen = (type, fn) => { (on[type] ??= []).push(fn); };
+globalThis.window = { addEventListener: listen };
+globalThis.document = { visibilityState: 'visible', addEventListener: listen };
+Object.defineProperty(globalThis, 'navigator', { value: { onLine: true }, configurable: true });
+const session = new Map();
+Object.defineProperty(globalThis, 'sessionStorage', { value: { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => session.set(k, v) }, configurable: true });
+const { keepUpdated, releaseIn } = await import(P + '/js/utils/autoUpdate.js');
+const { envScript } = await import(P + '/scripts/build.mjs');
+t('reads the version the build writes', releaseIn(envScript({ VERCEL_GIT_COMMIT_SHA: 'abc1234def5678' })) === 'abc1234def56');
+
+let live = 'v1'; let busy = false; let reloads = 0; let asked = 0;
+const settle = () => new Promise((r) => setImmediate(r));
+const pass = async (ms) => { now += ms; tick(); await settle(); };
+keepUpdated({ current: 'v1', busy: () => busy, load: async () => { asked += 1; if (live === 'down') throw new Error('x'); return live; }, reload: () => { reloads += 1; } });
+await pass(6 * 60_000);
+t('same version: nothing happens', asked === 1 && reloads === 0);
+live = 'down'; await pass(6 * 60_000);
+live = ''; await pass(6 * 60_000);
+t('no answer, or none given: nothing happens', asked === 3 && reloads === 0);
+live = 'v2'; on.keydown[0](); now += 6 * 60_000; on.keydown[0](); tick(); await settle();
+t('not while someone is using the page', reloads === 0);
+busy = true; await pass(5 * 60_000);
+t('not while something is unsaved', reloads === 0);
+busy = false; navigator.onLine = false; await pass(60_000);
+t('not while offline', reloads === 0);
+navigator.onLine = true; document.visibilityState = 'hidden'; await pass(60_000);
+t('not while hidden', reloads === 0);
+document.visibilityState = 'visible'; await pass(60_000);
+t('then it reloads', reloads === 1);
+await pass(60_000); await pass(6 * 60_000);
+t('once per version, never in a loop', reloads === 1);

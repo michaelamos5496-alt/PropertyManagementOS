@@ -43,6 +43,7 @@ import { createDemoStrip, fitHeroToStrip } from './components/demoStrip.js';
 import { sweepPage } from './components/rowSweep.js';
 import { ROLES } from './data/team.js';
 import { NOTICES_CHANGED, noticeNotifications, noticesToCheck, refreshNotices } from './services/paymentNotices.js';
+import { keepUpdated, unfinished } from './utils/autoUpdate.js';
 import { SEEN_CHANGED, loadSeen } from './services/seen.js';
 import { MESSAGES_CHANGED, messageNotifications, refreshMessages, unreadMessages } from './services/messages.js';
 import { countUp } from './utils/countUp.js';
@@ -266,6 +267,8 @@ if (isCloud) {
   const look = () => { if (session && document.visibilityState === 'visible') { refreshMessages(); refreshNotices(); } };
   setInterval(look, 30_000);
   document.addEventListener('visibilitychange', look);
+  window.addEventListener('online', look);
+  keepUpdated({ current: environment.release, busy: () => unfinished() || busyEditing() || cloud.syncStatus().dirty || cloud.syncStatus().status === 'saving' });
 }
 
 watchSwipers(view);

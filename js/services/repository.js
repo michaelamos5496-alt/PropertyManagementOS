@@ -14,6 +14,7 @@
  * js/services/deletionService.js. All are re-exported below.
  */
 
+import { VISIT_TIMES, visitWhen, replyState } from '../utils/visit.js';
 import { config } from '../config.js';
 import * as catalogData from '../data/catalog.js';
 import {
@@ -817,7 +818,14 @@ export async function listNotifications(orgId) {
     title: `Tenant reported: ${m.title}`, text: [m.propertyName, m.unitLabel && `${unitName(m.unitLabel)}`].filter(Boolean).join(' · '),
     href: m.unitId ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}` : '#/maintenance',
   })) : [];
-  return clone([...reported, ...ofOrg(db.notifications, orgId).filter((n) => allowed(n.href))].sort((a, b) => new Date(b.at) - new Date(a.at)));
+  // Their answers to a planned visit, while they are about the day it is planned for.
+  const answered = can('maintenance') ? ofOrg(db.maintenance, orgId).filter((m) => m.status !== 'resolved' && replyState(m) === 'current').map(enrich).map((m) => ({
+    id: `ntf-visit-${m.id}-${m.visitReply.at}`, organisationId: orgId, kind: m.visitReply.answer === 'change' ? 'warning' : 'info', icon: 'wrench', at: m.visitReply.at,
+    title: { home: 'Tenant will be home for the repair', enter: 'You can go in while the tenant is out', change: `Tenant asks for ${visitWhen(m.visitReply.day, m.visitReply.time)}` }[m.visitReply.answer],
+    text: [m.title, m.propertyName, m.unitLabel && `${unitName(m.unitLabel)}`].filter(Boolean).join(' · '),
+    href: m.unitId ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}` : '#/maintenance',
+  })) : [];
+  return clone([...answered, ...reported, ...ofOrg(db.notifications, orgId).filter((n) => allowed(n.href))].sort((a, b) => new Date(b.at) - new Date(a.at)));
 }
 
 /* ---------------------------------------------------------------------- */
@@ -977,7 +985,7 @@ export async function updateMaintenanceStatus(id, status) {
 
 /**
  * Change a request's status and/or whether it takes its unit out of service.
- * patch: { status?, blocksOccupancy?, vendor?, scheduledFor? }. The unit's availability follows
+ * patch: { status?, blocksOccupancy?, vendor?, scheduledFor?, visitTime? }. The unit's availability follows
  * (syncTenancies): out of service while open, available again once resolved.
  */
 export async function updateMaintenance(id, patch) {
@@ -999,6 +1007,11 @@ export async function updateMaintenance(id, patch) {
     const day = patch.scheduledFor ? String(patch.scheduledFor) : null;
     if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ValidationError('Choose a valid date.', 'scheduledFor');
     record.scheduledFor = day;
+    if (!day) record.visitTime = '';
+  }
+  if ('visitTime' in patch) {
+    if (!Object.hasOwn(VISIT_TIMES, patch.visitTime)) throw new ValidationError('Choose a time of day.', 'visitTime');
+    record.visitTime = record.scheduledFor ? patch.visitTime : '';
   }
   const status = patch.status ?? record.status;
   if (!MAINTENANCE_STATUSES.includes(status)) throw new Error('Unknown status.');

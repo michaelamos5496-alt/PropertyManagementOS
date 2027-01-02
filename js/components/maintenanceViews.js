@@ -18,6 +18,7 @@ import { statusBadge, priorityTag, MAINTENANCE_STATUS, UNIT_STATUS } from './ui.
 import { toast } from './toast.js';
 import { mountPhotos } from './tenantPhotos.js';
 import { unitName } from '../utils/unitName.js';
+import { VISIT_TIMES, visitWhen, replyState } from '../utils/visit.js';
 
 export const issueHref = (m) => (m.unitId
   ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}`
@@ -34,6 +35,21 @@ function readinessText(m) {
   if (m.blocksOccupancy && m.status !== 'resolved') return `${unit} is off the market (under maintenance) until this is resolved.`;
   if (m.blocksOccupancy) return `Resolved: ${unit} is available to let again.`;
   return `${unit} stays available to let while this is worked on.`;
+}
+
+/** What the tenant said about the planned visit, in a few words; '' if nothing (or about an earlier plan). */
+export function visitAnswer(m) {
+  const state = m.status === 'resolved' ? null : replyState(m);
+  if (!state) return '';
+  if (state === 'agreed') return 'The visit is on the day the tenant asked for';
+  return { home: 'The tenant will be home', enter: 'The tenant won’t be home, but allows you to go in', change: `The tenant asks for another day: ${visitWhen(m.visitReply.day, m.visitReply.time)}` }[m.visitReply.answer] || '';
+}
+function visitNotice(m, editable) {
+  const text = visitAnswer(m);
+  if (!text) return '';
+  const asks = replyState(m) === 'current' && m.visitReply.answer === 'change';
+  return html`<div class="notice ${asks ? 'notice--warning' : ''}" style="margin-top:16px" data-visit-answer>${icon(asks ? 'calendar' : 'checkCircle', 16)}<span><strong>${text}</strong>${m.visitReply.note ? html`<br>“${m.visitReply.note}”` : ''}<br><span class="subtle">Answered in the tenant portal ${timeAgo(m.visitReply.at)}</span>
+    ${asks && editable ? html`<br><button class="btn btn--primary btn--sm" type="button" style="margin-top:10px" data-issue-accept="${m.id}" data-day="${m.visitReply.day}" data-time="${m.visitReply.time || ''}">Move the visit to this day</button>` : ''}</span></div>`;
 }
 
 export function issueCard(m, { editable = true } = {}) {
@@ -55,11 +71,12 @@ export function issueCard(m, { editable = true } = {}) {
         <dt>Category</dt><dd>${m.category}</dd>
         <dt>Reported</dt><dd>${date(m.reportedAt.slice(0, 10))} (${timeAgo(m.reportedAt)})${m.reportedByTenant ? ' by the tenant, in the tenant portal' : ''}</dd>
         <dt>Assigned to</dt><dd>${m.vendor || html`<span class="text-warning">Not assigned</span>`}</dd>
-        ${m.scheduledFor ? html`<dt>Scheduled</dt><dd>${date(m.scheduledFor)}</dd>` : ''}
+        ${m.scheduledFor ? html`<dt>Scheduled</dt><dd>${visitWhen(m.scheduledFor, m.visitTime)}</dd>` : ''}
         ${m.costEstimate || m.actualCost ? html`<dt>${m.actualCost ? 'Actual cost' : 'Estimate'}</dt><dd class="num">${money(m.actualCost ?? m.costEstimate)}</dd>` : ''}
         ${m.resolvedAt ? html`<dt>Resolved</dt><dd>${date(m.resolvedAt.slice(0, 10))}</dd>` : ''}
         ${m.unitId ? html`<dt>Unit now</dt><dd>${statusBadge(UNIT_STATUS, m.unitStatus)}</dd>` : ''}
       </dl>
+      ${visitNotice(m, editable)}
       <div class="notice" style="margin-top:16px">${icon(m.blocksOccupancy && open && m.unitStatus !== 'occupied' ? 'alert' : 'info', 16)}<span data-readiness>${readinessText(m)}</span></div>
       ${editable ? html`
         <div class="row gap-4" style="flex-wrap:wrap;align-items:center;margin-top:16px">
@@ -76,6 +93,7 @@ export function issueCard(m, { editable = true } = {}) {
           <label class="row gap-2" style="align-items:center">
             <span class="meta">Visit</span>
             <input class="input input--sm" type="date" data-issue-visit="${m.id}" value="${m.scheduledFor || ''}" aria-label="Scheduled visit for ${m.title}">
+            <select class="input input--sm" data-issue-time="${m.id}" aria-label="Time of the visit for ${m.title}" ${m.scheduledFor ? '' : 'disabled'}>${Object.entries(VISIT_TIMES).map(([id, label]) => html`<option value="${id}" ${id === (m.visitTime || '') ? 'selected' : ''}>${label}</option>`)}</select>
           </label>
           ${m.unitId ? html`
             <label class="row gap-2" style="align-items:center;cursor:pointer">
@@ -91,11 +109,11 @@ export function bindIssueCard(root, cleanup) {
   const save = async (el, patch) => {
     el.disabled = true;
     try {
-      const m = await repo.updateMaintenance(el.dataset.issueStatus || el.dataset.issueBlocks || el.dataset.issueVendor || el.dataset.issueVisit, patch);
+      const m = await repo.updateMaintenance(el.dataset.issueStatus || el.dataset.issueBlocks || el.dataset.issueVendor || el.dataset.issueVisit || el.dataset.issueTime || el.dataset.issueAccept, patch);
       const unit = m.unitId ? ` · ${unitName(m.unitLabel)}` : '';
       const text = 'blocksOccupancy' in patch ? (patch.blocksOccupancy ? `Off the market until resolved${unit}` : `No longer affects availability${unit}`)
         : 'vendor' in patch ? (m.vendor ? `Assigned to ${m.vendor}` : 'No longer assigned')
-        : 'scheduledFor' in patch ? (m.scheduledFor ? `Visit on ${date(m.scheduledFor)}` : 'Visit date cleared')
+        : 'scheduledFor' in patch || 'visitTime' in patch ? (m.scheduledFor ? `Visit on ${visitWhen(m.scheduledFor, m.visitTime)}` : 'Visit date cleared')
         : 'Status updated';
       toast({ title: `${MAINTENANCE_STATUS[m.status].label}: ${m.title}`, text, tone: 'success' });
       el.disabled = false;
@@ -108,6 +126,8 @@ export function bindIssueCard(root, cleanup) {
   cleanup.add(delegate(root, 'change', '[data-issue-blocks]', (_e, el) => save(el, { blocksOccupancy: el.checked })));
   cleanup.add(delegate(root, 'change', '[data-issue-vendor]', (_e, el) => save(el, { vendor: el.value })));
   cleanup.add(delegate(root, 'change', '[data-issue-visit]', (_e, el) => save(el, { scheduledFor: el.value || null })));
+  cleanup.add(delegate(root, 'change', '[data-issue-time]', (_e, el) => save(el, { visitTime: el.value })));
+  cleanup.add(delegate(root, 'click', '[data-issue-accept]', (_e, el) => save(el, { scheduledFor: el.dataset.day, visitTime: el.dataset.time })));
   // Bring the issue into view when the page opened for it.
   const card = root.querySelector('[data-issue]');
   if (card) requestAnimationFrame(() => { card.scrollIntoView({ block: 'start', behavior: 'smooth' }); card.focus({ preventScroll: true }); });
