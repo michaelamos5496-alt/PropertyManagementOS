@@ -13,6 +13,7 @@ import { openMemberForm, openMemberStatusDialog, openAssignPropertiesDialog, ope
 import { toast } from '../components/toast.js';
 import { signInAs } from '../components/signIn.js';
 import { confirmDialog } from '../components/modal.js';
+import { cropAndSave } from '../components/tenantPhotos.js';
 
 const kv = (rows) => html`<dl class="kv">${rows.filter((r) => r && r[1]).map(([k, v]) => html`<dt>${k}</dt><dd>${v}</dd>`)}</dl>`;
 
@@ -76,6 +77,17 @@ export default async function teamMemberPage(ctx) {
   };
   const unlock = async () => {
     try { await repo.unlockMember(m.id); toast({ tone: 'success', title: `${m.name} unlocked`, text: 'They can sign in with their PIN again.' }); ctx.reload(); } catch (error) { toast({ tone: 'warning', title: 'Not unlocked', text: error.message }); }
+  };
+
+  // 320 px prints sharply at the card's 29 mm.
+  const savePhoto = async (dataUrl) => {
+    await repo.setMemberPhoto(m.id, dataUrl);
+    toast({ tone: 'success', title: dataUrl ? 'Photo saved' : 'Photo removed', text: m.name });
+    ctx.reload();
+  };
+  const removePhoto = async () => {
+    if (!(await confirmDialog({ title: `Remove the photo of ${m.name}?`, text: 'Their initials are shown instead, on their ID card too.', confirmLabel: 'Remove', tone: 'danger' }))) return;
+    try { await savePhoto(null); } catch (error) { toast({ tone: 'warning', title: 'Not removed', text: error.message }); }
   };
 
   const actions = manage ? [
@@ -149,7 +161,13 @@ export default async function teamMemberPage(ctx) {
     html: html`
       <section class="page-head">
         <div class="row gap-4" style="align-items:center">
-          ${avatar(m.name, { size: 'xl', photo: m.photo })}
+          <div class="staff-portrait">
+            ${avatar(m.name, { size: 'xl', photo: m.photo })}
+            ${manage ? html`<span class="staff-portrait__tools">
+              <label class="btn btn--glass btn--xs">${m.photo ? 'Change' : 'Add photo'}<input class="sr-only" type="file" accept="image/jpeg,image/png,image/webp" data-staff-photo aria-label="Photo of ${m.name}"></label>
+              ${m.photo ? html`<button class="btn btn--glass btn--xs" type="button" data-staff-photo-remove aria-label="Remove the photo of ${m.name}">Remove</button>` : ''}
+            </span>` : ''}
+          </div>
           <div>
             <p class="page-head__meta">${m.jobTitle} · ${m.groupLabel}${m.isYou ? ' · This is you' : ''}</p>
             <h1 class="display page-head__title" style="max-width:none">${m.name}</h1>
@@ -212,7 +230,7 @@ export default async function teamMemberPage(ctx) {
         </article>
 
         <article class="card">
-          ${cardHead('Account')}
+          ${cardHead('Account', active ? html`<a class="btn btn--secondary btn--sm" href="#/team/${m.id}/card" data-id-card-link>${icon('print', 14)} Print ID card</a>` : '')}
           ${kv([
             ['Staff ID', m.staffId ? html`<strong class="num">${m.staffId}</strong>` : ''],
             ['Signs in with', m.signIn === 'pin' ? 'Company name, their name and a PIN' : 'Email and password'],
@@ -249,6 +267,11 @@ export default async function teamMemberPage(ctx) {
       </article>`,
     mount(root) {
       const cleanup = createCleanup();
+      cleanup.add(delegate(root, 'change', '[data-staff-photo]', (_e, el) => {
+        if (el.files?.[0]) cropAndSave(el.files[0], m.name, savePhoto, 320);
+        el.value = '';
+      }));
+      cleanup.add(delegate(root, 'click', '[data-staff-photo-remove]', removePhoto));
       cleanup.add(delegate(root, 'click', '[data-action="edit"]', edit));
       cleanup.add(delegate(root, 'click', '[data-action="edit-access"]', () => openMemberAccessDialog({ member: m, onSaved: () => ctx.reload() })));
       cleanup.add(delegate(root, 'click', '[data-action="status"]', changeStatus));

@@ -135,3 +135,43 @@
   .role-edit__row { grid-template-columns: minmax(0, 1fr) minmax(120px, 160px); }
   .role-edit__row > .meta { grid-column: 1 / -1; margin-top: -6px; }
 }
+
+/* ---- Staff ID cards (js/pages/staffCard.js): always paper white, real size -- */
+.id-sheet { margin-top: var(--space-5); padding-bottom: var(--space-8); }
+.id-page { display: grid; justify-items: center; gap: 6mm; }
+.id-page + .id-page { margin-top: 6mm; }
+.id-pair { display: flex; flex-wrap: wrap; justify-content: center; }
+.id-card {
+  box-sizing: border-box; width: 54mm; height: 86mm; padding: 5mm 4mm 0; overflow: hidden; display: flex; flex-direction: column; align-items: center;
+  background: #fff; color: #1E2321; border: 0.25mm dashed #A9AEAB; font-family: var(--font-sans); text-align: center; line-height: 1.25;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.id-card + .id-card { border-left-width: 0; }
+.id-card p, .id-card h2 { margin: 0; }
+.id-card__org { display: flex; align-items: center; justify-content: center; gap: 2mm; height: 10mm; max-width: 100%; font-size: 8.5pt; font-weight: 600; text-align: left; }
+.id-card__org img { width: 9mm; height: 9mm; object-fit: contain; flex: none; }
+.id-card__org span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.id-card__photo { flex: none; width: 29mm; height: 29mm; margin: 3mm 0 2.5mm; border-radius: 50%; object-fit: cover; }
+.id-card__photo--none { display: grid; place-items: center; background: #E4E8E4; color: #577A63; font-size: 24pt; font-weight: 600; }
+.id-card__name { font-size: 12pt; font-weight: 700; overflow-wrap: anywhere; }
+.id-card__name--long { font-size: 9.5pt; }
+.id-card .id-card__job { margin-top: 1mm; font-size: 8pt; color: #4E5552; }
+.id-card .id-card__no { margin: auto -4mm 0; align-self: stretch; padding: 2.5mm 2mm 3mm; background: #1E2321; color: #fff; }
+.id-card__no span { display: block; font-size: 6.5pt; color: #C9CECB; }
+.id-card__no strong { font-size: 14pt; letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
+.id-card__no strong.is-long { font-size: 9.5pt; letter-spacing: 0; }
+.id-card--back { align-items: stretch; text-align: left; font-size: 8pt; gap: 2.5mm; padding: 6mm 5mm 4mm; line-height: 1.4; }
+.id-card--back h2 { text-wrap: balance; font-size: 11pt; line-height: 1.2; color: #1E2321; }
+.id-card--back footer { margin-top: auto; display: grid; gap: 1.5mm; font-size: 6.5pt; color: #4E5552; }
+@media print {
+  /* Only what leads to the cards takes up room, so nothing shifts them or adds a page. */
+  :has(.id-sheet) { position: static !important; display: block !important; margin: 0 !important; padding: 0 !important; min-height: 0 !important; height: auto !important; overflow: visible !important; transform: none !important; }
+  :has(.id-sheet) > :not(.id-sheet, :has(.id-sheet)) { display: none !important; }
+  .id-sheet { position: static !important; margin: 0; padding: 0; }
+  .id-page { box-sizing: border-box; height: 296mm; padding-top: 9mm; align-content: start; break-after: page; }
+  .id-page + .id-page { margin-top: 0; }
+  .id-page:last-child { break-after: auto; }
+  .id-pair { flex-wrap: nowrap; break-inside: avoid; }
+}
+.staff-portrait { position: relative; display: grid; justify-items: center; gap: 8px; }
+.staff-portrait__tools { display: flex; gap: 6px; }

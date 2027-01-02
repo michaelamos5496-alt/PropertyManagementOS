@@ -72,15 +72,15 @@ export async function openCropper(box, source) {
   draw();
 
   return {
-    toDataUrl() {
+    toDataUrl(size = OUT) {
       const canvas = document.createElement('canvas');
-      canvas.width = OUT; canvas.height = OUT;
+      canvas.width = size; canvas.height = size;
       const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#fff';
-      ctx.fillRect(0, 0, OUT, OUT);
+      ctx.fillRect(0, 0, size, size);
       ctx.imageSmoothingQuality = 'high';
       const w = view();
-      ctx.drawImage(img, x - w / 2, y - w / 2, w, w, 0, 0, OUT, OUT);
+      ctx.drawImage(img, x - w / 2, y - w / 2, w, w, 0, 0, size, size);
       return canvas.toDataURL('image/jpeg', 0.84);
     },
   };

@@ -66,8 +66,8 @@ export default async function teamPage(ctx) {
   return {
     title: 'Team & access',
     breadcrumbs: [{ label: 'Overview', href: '#/' }, { label: 'Team & access' }],
-    actions: manage ? [{ id: 'add-member', label: 'Add team member', icon: 'userPlus', variant: 'primary' }] : [],
-    onAction(id) { if (id === 'add-member') addMember(); },
+    actions: manage ? [{ id: 'cards', label: 'Print ID cards', icon: 'print' }, { id: 'add-member', label: 'Add team member', icon: 'userPlus', variant: 'primary' }] : [],
+    onAction(id) { if (id === 'add-member') addMember(); if (id === 'cards') location.hash = '#/team/all/card'; },
     html: html`
       <section class="page-head">
         <div>

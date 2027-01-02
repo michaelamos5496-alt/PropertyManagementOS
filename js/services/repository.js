@@ -597,6 +597,7 @@ const cloudSetMemberStatus = async (id, status, opts) => {
 // Team access changes are audited too (teamService checks its own permissions).
 export const createMember = audited(null, 'member.created', cloudCreateMember);
 export const updateMember = audited(null, 'member.updated', cloudUpdateMember);
+export const setMemberPhoto = audited(null, 'member.updated', team.setMemberPhoto);
 export const setMemberStatus = audited(null, 'member.status_changed', cloudSetMemberStatus);
 export const assignProperties = audited(null, 'member.access_changed', team.assignProperties);
 

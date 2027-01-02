@@ -34,7 +34,7 @@ export async function mountPhotos(box, kind, entity, title) {
 }
 
 /** Fit the photo into its round frame, then save it with `save(dataUrl)`. */
-async function cropAndSave(source, name, save) {
+export async function cropAndSave(source, name, save, size) {
   const dialog = openModal({
     title: 'Fit the photo', subtitle: `${name} · drag to move, scroll or pinch to zoom`,
     body: html`<div data-crop></div><p class="field__error" data-crop-error role="alert"></p>`,
@@ -48,7 +48,7 @@ async function cropAndSave(source, name, save) {
   button.addEventListener('click', async () => {
     setBusy(button, true, 'Save photo');
     error.textContent = '';
-    try { await save(crop.toDataUrl()); dialog.close(); } catch (e) { setBusy(button, false, 'Save photo'); error.textContent = e.message; }
+    try { await save(crop.toDataUrl(size)); dialog.close(); } catch (e) { setBusy(button, false, 'Save photo'); error.textContent = e.message; }
   });
 }
 

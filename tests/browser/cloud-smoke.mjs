@@ -1030,6 +1030,40 @@ await step('a new team member gets a setup link and QR code', async () => {
   await click('.modal-layer [data-modal-close]');
 });
 
+await step('staff photos and printable ID cards', async () => {
+  const efua = docOf(KWAHU).team.find((m) => m.name === 'Efua Mensah');
+  await send('Page.navigate', { url: `${BASE}#/team/${efua.id}` });
+  await until(`document.querySelector('[data-staff-photo]')`, 'Add photo on a staff profile');
+  await ev(`(async()=>{const b=await (await fetch('/assets/images/clients/g29/team/gynette-koranteng-headshot.jpg')).blob(); const t=new DataTransfer(); t.items.add(new File([b],'me.jpg',{type:'image/jpeg'})); const i=document.querySelector('[data-staff-photo]'); i.files=t.files; i.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  await until(`document.querySelector('[data-crop-save]:not([disabled])')`, 'the photo in its frame');
+  await click('[data-crop-save]');
+  await until(`document.querySelector('.staff-portrait .avatar__photo')`, 'the photo on the profile');
+  const stored = () => docOf(KWAHU).team.find((m) => m.id === efua.id);
+  for (let i = 0; i < 40 && !stored().photo; i += 1) await sleep(100);
+  check('a staff photo is saved with the team, small', /^data:image\/jpeg/.test(stored().photo || '') && stored().photo.length < 90000, String(stored().photo?.length));
+  await sleep(500);
+  await shot('05e-staff-photo');
+  await click('[data-id-card-link]');
+  await until(`document.querySelector('[data-id-card] .id-card__photo')`, 'the ID card');
+  const card = await text('[data-id-card]');
+  check('the ID card shows the company, name and staff ID', /Kwahu Lettings/.test(card) && /Efua Mensah/.test(card) && card.includes(stored().staffId), card);
+  const size = await ev(`(()=>{const r=document.querySelector('.id-card').getBoundingClientRect(); return [r.width, r.height].map((x)=>Math.round(x*25.4/96))})()`);
+  check('it is the size of a bank card', size.join() === '54,86', size.join());
+  await sleep(500);
+  await shot('05f-id-card');
+  const print = async (name) => { const r = await send('Page.printToPDF', { printBackground: false, preferCSSPageSize: true }); const pdf = Buffer.from(r.data, 'base64'); writeFileSync(`${SHOTS}/${name}.pdf`, pdf); return (pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length; };
+  const onePage = await print('05f-id-card');
+  check('one card prints on one page', onePage === 1, String(onePage));
+  await send('Page.navigate', { url: `${BASE}#/team/all/card` });
+  await until(`document.querySelectorAll('[data-id-card]').length > 1`, 'everyone’s cards');
+  const many = await ev(`document.querySelectorAll('[data-id-card]').length`);
+  const active = await ev(`(async()=>(await import('/js/services/demoDatabase.js')).db.team.filter((m)=>m.status==='active').length)()`);
+  await sleep(600); // the page has finished sliding in
+  const sheets = await print('05g-id-cards');
+  check('everyone active gets a card, three to a page', many === active && sheets === Math.ceil(many / 3), `${many}/${active} on ${sheets}`);
+  check('it says who has no photo', await ev(`!!document.querySelector('[data-no-photo]')`) && !/Efua/.test(await text('[data-no-photo]')));
+});
+
 await step('removing someone from the company', async () => {
   const kojo = await ev(`(async()=>(await import('/js/services/demoDatabase.js')).db.team.find(m=>m.userId==='${KOJO}')?.id)()`);
   await send('Page.navigate', { url: `${BASE}#/team/${kojo}` });

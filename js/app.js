@@ -76,6 +76,7 @@ const routes = [
   { path: '/reports', load: () => import('./pages/reports.js') },
   { path: '/settings', load: () => import('./pages/settings.js') },
   { path: '/team', load: () => import('./pages/team.js') },
+  { path: '/team/:id/card', load: () => import('./pages/staffCard.js') },
   { path: '/team/:id', load: () => import('./pages/teamMember.js') },
 ];
 
@@ -101,7 +102,7 @@ function recordOfPath(path) {
 }
 
 function canOpen(path) {
-  if (session?.user.id && path === `/team/${session.user.id}`) return true; // everyone may see their own access
+  if (session?.user.id && [`/team/${session.user.id}`, `/team/${session.user.id}/card`].includes(path)) return true; // everyone may see their own access
   const module = repo.moduleOfPath(path);
   if (module && !repo.can(module)) return false;
   const record = recordOfPath(path);

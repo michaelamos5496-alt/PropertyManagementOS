@@ -208,6 +208,20 @@ export async function updateMember(id, input) {
   return clone(describeMember(m));
 }
 
+/** The photo on a member's profile and ID card: a small JPEG data URL, or null to remove it. */
+export async function setMemberPhoto(id, dataUrl) {
+  assertCan('team');
+  await latency(60);
+  const m = byId(db.team, id);
+  if (!m) fail('This team member no longer exists.');
+  // It is saved with the team list, which every staff browser loads: keep it small.
+  if (dataUrl && !(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(dataUrl) && dataUrl.length < 90_000)) fail('That photo could not be used. Try another one.');
+  m.photo = dataUrl || null;
+  note(m, dataUrl ? 'Photo changed' : 'Photo removed');
+  commit({ type: 'team:updated', id });
+  return clone(describeMember(m));
+}
+
 /** Suspend (can no longer sign in) or reactivate a member. */
 export async function setMemberStatus(id, status, { reason = '' } = {}) {
   assertCan('team');
