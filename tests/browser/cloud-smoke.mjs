@@ -86,7 +86,7 @@ const isAdmin = (user) => Boolean(user) && state.admins.has(user.id) && !state.m
 const roleIn = (user, companyId) => memberOf(user, companyId)?.role || null;
 /** The whole workspace as one document (what a CEO sees). */
 const docOf = (companyId) => Object.assign({}, ...SECTIONS.map((s) => state.workspaces[companyId].sections[s].data));
-const readableFor = (role) => SECTIONS.filter((s) => s !== 'finance' || !['facilities_lead', 'facility_officer'].includes(role));
+const readableFor = (role) => SECTIONS.filter((s) => s !== 'finance' || !['facilities_lead', 'facility_officer', 'maintenance_officer'].includes(role));
 const fail = (status, message) => ({ status, body: { message, code: 'P0001' } });
 const session = (user) => ({ access_token: `tok-${user.id}`, refresh_token: `ref-${user.id}`, expires_in: 3600, user: { id: user.id, email: '' } });
 function writeDoc(companyId, data) {
@@ -275,6 +275,14 @@ function mock(method, url, headers, raw) {
       for (const [s, data] of Object.entries(body.p_sections)) { w.sections[s].data = data; w.sections[s].version += 1; out[s] = w.sections[s].version; }
       w.version += 1; w.updatedAt = new Date().toISOString(); state.saves += 1;
       return { status: 200, body: { version: w.version, sections: out } };
+    }
+    // Tenant messages (0022): off until a test sets state.messages.
+    if (state.messages && ['message_threads', 'message_thread', 'send_message', 'send_notice'].includes(fn)) {
+      const M = state.messages; const mine = (t, k) => M.list.filter((m) => m.tenantId === t && m.topic === k);
+      if (fn === 'send_message') { M.list.push({ id: M.list.length + 1, tenantId: body.p_tenant, topic: body.p_topic, fromTenant: false, author: 'Me', text: body.p_body, at: new Date().toISOString() }); return { status: 200, body: { id: M.list.length } }; }
+      if (fn === 'send_notice') { M.notice = body; return { status: 200, body: { sent: 2, without: 1 } }; }
+      if (fn === 'message_thread') { mine(body.p_tenant, body.p_topic).forEach((m) => { m.read = true; }); return { status: 200, body: { tenantId: body.p_tenant, tenantName: M.name, topic: body.p_topic, portal: true, canReply: true, seenByTenant: 0, messages: mine(body.p_tenant, body.p_topic) } }; }
+      return { status: 200, body: { topics: { rent: 2, repair: 2, lease: 2, general: 2 }, tenants: [{ id: M.id, name: M.name, properties: [] }], threads: ['rent', 'repair', 'lease', 'general'].flatMap((k) => { const l = mine(M.id, k); const z = l.at(-1); return z ? [{ tenantId: M.id, tenantName: M.name, topic: k, lastId: z.id, at: z.at, text: z.text, fromTenant: z.fromTenant, author: z.author, unread: l.filter((m) => m.fromTenant && !m.read).length }] : []; }) } };
     }
     if (fn === 'save_workspace') return fail(400, 'app_updated');
     if (fn === 'reset_demo_workspace') {
@@ -543,6 +551,27 @@ await step('tenant portal access', async () => {
   await ev(`document.querySelector('.modal:has([data-send]) [data-modal-close]').click(); true`); await sleep(400);
   await ev(`document.querySelector('.modal [data-modal-close]')?.click(); true`); await sleep(400);
   state.portal = undefined;
+  // Messages with tenants.
+  check('Messages stays hidden until the server has it', await ev(`!document.querySelector('[data-nav="messages"]')`));
+  const someone = docOf(KWAHU).tenants[0];
+  state.messages = { id: someone.id, name: someone.name, list: [{ id: 1, tenantId: someone.id, topic: 'repair', fromTenant: true, text: 'The <b>gate</b> is stuck', at: new Date().toISOString() }] };
+  await ev(`document.dispatchEvent(new Event('visibilitychange'))`);
+  await until(`document.querySelector('[data-nav="messages"] .nav-link__count')?.textContent === '1'`, 'new message counted in the menu');
+  await ev(`location.hash = '#/messages'`);
+  await until(`document.querySelector('.thread-row')`, 'conversation list');
+  await click('.thread-row');
+  await until(`document.querySelector('[data-reply]')`, 'conversation');
+  check('a tenant’s message opens as plain text', /The <b>gate<\/b> is stuck/.test(await text('[data-bubbles]')));
+  await ev(`(()=>{const f=document.querySelector('[data-reply]'); f.elements.body.value='Someone comes at 2pm'; f.querySelector('button').click()})()`);
+  await until(`/Someone comes at 2pm/.test(document.querySelector('[data-bubbles]').textContent)`, 'the answer in the conversation');
+  check('an answer is sent and shown, and nothing stays unread', state.messages.list.length === 2 && state.messages.list[1].topic === 'repair' && await ev(`!document.querySelector('[data-nav="messages"] .nav-link__count')`));
+  await shot('03e-messages');
+  await ev(`import('/js/pages/messages.js').then((m) => m.openNewMessage({ orgId: '${KWAHU}' }))`);
+  await until(`document.querySelector('#message-form')`, 'new message form');
+  await ev(`(()=>{const f=document.querySelector('#message-form'); f.elements.to.value='p:'; f.elements.topic.value='general'; f.elements.body.value='Water off on Monday'; document.querySelector('.modal [data-submit]').click()})()`);
+  await until(`/Sent to 2 tenants/.test(document.body.innerText)`, 'notice sent');
+  check('one message goes to everyone, and says who can’t see it yet', state.messages.notice.p_property === null && state.messages.notice.p_topic === 'general' && /1 tenant there can’t see it yet/.test(await ev('document.body.innerText')));
+  state.messages = undefined;
   await ev(`location.hash = '#/'; true`); await sleep(400);
 });
 

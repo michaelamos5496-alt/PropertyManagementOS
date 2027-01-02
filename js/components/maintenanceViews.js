@@ -48,9 +48,9 @@ export function issueCard(m, { editable = true } = {}) {
       ${m.description ? html`<p style="max-width:80ch;margin-bottom:16px">${m.description}</p>` : html`<p class="subtle" style="margin-bottom:16px">No details were recorded.</p>`}
       <dl class="kv">
         <dt>Where</dt><dd><a href="#/properties/${m.propertyId}">${m.propertyName}</a> · ${m.unitId ? html`<a href="#/properties/${m.propertyId}/units/${m.unitId}">Unit ${m.unitLabel}</a>` : 'Common area'}</dd>
-        ${m.tenantName && m.unitId ? html`<dt>Tenant</dt><dd><a href="#/tenants/${m.tenantId}">${m.tenantName}</a>${m.tenantPhone ? html` · <a href="tel:${m.tenantPhone.replace(/\s/g, '')}">${m.tenantPhone}</a>` : ''}</dd>` : ''}
+        ${m.tenantName && m.unitId ? html`<dt>Tenant</dt><dd>${repo.can('tenants') ? html`<a href="#/tenants/${m.tenantId}">${m.tenantName}</a>` : m.tenantName}${m.tenantPhone ? html` · <a href="tel:${m.tenantPhone.replace(/\s/g, '')}">${m.tenantPhone}</a>` : ''}</dd>` : ''}
         <dt>Category</dt><dd>${m.category}</dd>
-        <dt>Reported</dt><dd>${date(m.reportedAt.slice(0, 10))} (${timeAgo(m.reportedAt)})</dd>
+        <dt>Reported</dt><dd>${date(m.reportedAt.slice(0, 10))} (${timeAgo(m.reportedAt)})${m.reportedByTenant ? ' by the tenant, in the tenant portal' : ''}</dd>
         <dt>Assigned to</dt><dd>${m.vendor || html`<span class="text-warning">Not assigned</span>`}</dd>
         ${m.scheduledFor ? html`<dt>Scheduled</dt><dd>${date(m.scheduledFor)}</dd>` : ''}
         ${m.costEstimate || m.actualCost ? html`<dt>${m.actualCost ? 'Actual cost' : 'Estimate'}</dt><dd class="num">${money(m.actualCost ?? m.costEstimate)}</dd>` : ''}

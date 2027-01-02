@@ -3,6 +3,9 @@
  * active state and the command palette.
  */
 
+/** Items that depend on the server, switched on once it answers (services/messages.js). */
+export const navFlags = { messages: false };
+
 export const NAV_SECTIONS = [
   {
     label: 'Workspace',
@@ -12,6 +15,7 @@ export const NAV_SECTIONS = [
       { id: 'tenants', module: 'tenants', label: 'Tenants', href: '#/tenants', icon: 'users', match: /^\/tenants/ },
       { id: 'leases', module: 'leases', label: 'Leases', href: '#/leases', icon: 'lease', match: /^\/leases/ },
       { id: 'maintenance', module: 'maintenance', label: 'Maintenance', href: '#/maintenance', icon: 'wrench', match: /^\/maintenance/ },
+      { id: 'messages', flag: 'messages', label: 'Messages', href: '#/messages', icon: 'message', match: /^\/messages/ },
     ],
   },
   {
@@ -45,7 +49,7 @@ export const NAV_ITEMS = NAV_SECTIONS.flatMap((s) => s.items);
 /** The sections and items a member can reach. can(module) comes from the repository. */
 export function navFor(can) {
   return NAV_SECTIONS
-    .map((section) => ({ ...section, items: section.items.filter((item) => !item.module || can(item.module)) }))
+    .map((section) => ({ ...section, items: section.items.filter((item) => (!item.module || can(item.module)) && (!item.flag || navFlags[item.flag])) }))
     .filter((section) => section.items.length);
 }
 

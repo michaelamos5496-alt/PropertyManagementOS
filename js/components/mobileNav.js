@@ -16,13 +16,18 @@ const mq = window.matchMedia('(max-width: 900px)');
 // Overview sits in the middle as the larger, raised home button.
 const TABS = [
   { id: 'properties', label: 'Properties', href: '#/properties', icon: 'building', match: /^\/properties/ },
-  { id: 'tenants', label: 'Tenants', href: '#/tenants', icon: 'users', match: /^\/tenants/ },
+  { id: 'tenants', module: 'tenants', label: 'Tenants', href: '#/tenants', icon: 'users', match: /^\/tenants/ },
   { id: 'overview', label: 'Overview', href: '#/', icon: 'overview', match: /^\/$/, home: true },
   { id: 'finance', module: 'finance', label: 'Finance', href: '#/finance', icon: 'wallet', match: /^\/(finance|charges|payments|receipts|arrears|deposits|expenses)/ },
 ];
-// Shown in Finance's place for roles without money (e.g. facility staff).
+// Shown in place of Finance or Tenants for roles without them (e.g. facility
+// staff), then Settings when both are out of reach (maintenance officers).
 const MAINTENANCE_TAB = { id: 'maintenance', label: 'Maintenance', href: '#/maintenance', icon: 'wrench', match: /^\/maintenance/ };
-const tabsFor = () => TABS.map((t) => (t.module && !can(t.module) ? MAINTENANCE_TAB : t));
+const SETTINGS_TAB = { id: 'settings', label: 'Settings', href: '#/settings', icon: 'settings', match: /^\/settings/ };
+const tabsFor = () => {
+  const spare = [...(can('maintenance') ? [MAINTENANCE_TAB] : []), SETTINGS_TAB];
+  return TABS.map((t) => (t.module && !can(t.module) ? spare.shift() : t)).filter(Boolean);
+};
 
 export function createMobileNav(el) {
   let path = '/';

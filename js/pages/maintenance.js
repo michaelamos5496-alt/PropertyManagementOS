@@ -60,7 +60,7 @@ export default async function maintenancePage(ctx) {
                   ${m.description ? html`<span class="muted" style="display:block;margin-top:6px;font-size:var(--text-sm);max-width:80ch">${m.description}</span>` : ''}
                   <span class="row gap-4" style="margin-top:10px;flex-wrap:wrap;font-size:var(--text-xs)">
                     ${priorityTag(m.priority)}
-                    <span class="subtle">Reported ${timeAgo(m.reportedAt)}</span>
+                    <span class="subtle">Reported ${timeAgo(m.reportedAt)}${m.reportedByTenant ? ' by the tenant' : ''}</span>
                     ${m.vendor ? html`<span class="subtle">${icon('user', 13)} ${m.vendor}</span>` : html`<span class="text-warning">No vendor assigned</span>`}
                     ${m.scheduledFor ? html`<span class="subtle">Scheduled ${date(m.scheduledFor)}</span>` : ''}
                     ${m.resolvedAt ? html`<span class="subtle">Resolved ${timeAgo(m.resolvedAt)}</span>` : ''}

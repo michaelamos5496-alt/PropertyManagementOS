@@ -1,6 +1,6 @@
 /**
  * The tenant portal (/portal): what a tenant owes, their receipts, their
- * lease and how to reach the office. View only.
+ * lease, repairs they report, messages with the office and updates.
  *
  * It talks to /api/portal and nothing else; the session is a cookie this
  * script can't read. The link is /portal#<ref>.<code>: the fragment is never
@@ -11,7 +11,7 @@ import { icon } from '../components/icons.js';
 import { waNumber, waLink } from '../utils/whatsapp.js';
 import { fromMinor } from '../utils/money.js';
 import { ymd, toDay, daysBetweenDays } from '../utils/dates.js';
-import { PAYMENT_METHODS, RENT_FREQUENCIES } from '../data/catalog.js';
+import { PAYMENT_METHODS, RENT_FREQUENCIES, MAINTENANCE_CATEGORIES } from '../data/catalog.js';
 import { summarise } from './summary.js';
 
 const $ = (s) => document.querySelector(s);
@@ -52,6 +52,12 @@ async function api(action, body = {}) {
     invalid_code: 'This link is not complete or has already been used. Ask the office to send you a new one.',
     needs_setup: 'Ask the office to send you a new link.',
     link_not_found: 'This link no longer works. Ask the office to send you a new one.',
+    invalid_message: 'Write a message first.',
+    too_many_messages: 'You have sent many messages in the last hour. Wait a little, or call the office.',
+    invalid_report: 'Say what is wrong in a few words, then send it again.',
+    no_current_lease: 'You can report repairs while you have an active lease. Contact the office instead.',
+    too_many_reports: 'You already have several open reports. Contact the office if something new needs fixing.',
+    not_signed_in: 'You have been signed out. Open the portal again and enter your PIN.',
     too_many_attempts: 'Too many tries from this connection. Wait a few minutes and try again.',
   }[out.error] || out.message || 'Something went wrong. Please try again in a moment.';
   throw Object.assign(new Error(text), { code: out.error || 'server_error' });
@@ -92,6 +98,8 @@ async function signIn() {
 main.addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target;
+  if (form.hasAttribute('data-report')) return sendReport(form);
+  if (form.hasAttribute('data-message')) return sendMessage(form);
   const setup = form.dataset.setup === 'true';
   const err = form.querySelector('#err');
   const button = form.querySelector('.btn');
@@ -118,6 +126,98 @@ const method = (p) => PAYMENT_METHODS[p.method]?.label || 'Payment';
 const payment = (p) => html`<button class="item" type="button" data-receipt="${p.id}"><span class="ic">${icon('receipt', 20)}</span><span><strong>${what(p)}</strong><small>${date(p.paidOn)} · ${method(p)}</small></span><span class="num">${money(p.amountMinor, p.currency)}</span></button>`;
 const chargeRow = (c) => html`<div class="item"><span class="grow"><strong>${c.description}</strong><small>Due ${date(c.dueDate)}${c.paidMinor && c.leftMinor ? ` · ${money(c.paidMinor, c.currency)} paid` : ''}</small></span><span class="end"><span class="num">${money(c.leftMinor || c.amountMinor, c.currency)}</span>${tag(c.status)}</span></div>`;
 
+/* Repairs: only what this tenant reported. Cooling is "HVAC" to the office. */
+const REPAIR = { open: ['Received', 'w'], scheduled: ['Scheduled', ''], in_progress: ['Being fixed', ''], resolved: ['Fixed', ''] };
+const CATEGORY = { HVAC: 'Air conditioning', Structural: 'Walls, roof, doors or windows', Grounds: 'Compound or shared areas', Other: 'Something else' };
+const canReport = () => Array.isArray(data.repairs);
+const openRepairs = () => (data.repairs || []).filter((r) => r.status !== 'resolved');
+const repairNote = (r) => (r.status === 'resolved' && r.resolvedAt ? `Fixed ${date(r.resolvedAt.slice(0, 10))}` : r.scheduledFor ? `Planned for ${date(r.scheduledFor.slice(0, 10))}` : `Reported ${date(r.reportedAt.slice(0, 10))}`);
+const repairRow = (r) => { const [label, tone] = REPAIR[r.status] || REPAIR.open; return html`<div class="item"><span class="ic">${icon(r.status === 'resolved' ? 'check' : 'wrench', 20)}</span><span><strong>${r.title}</strong><small>${CATEGORY[r.category] || r.category} · ${repairNote(r)}</small></span><span class="tag ${tone}">${label}</span></div>`; };
+let sent = false;
+
+async function sendReport(form) {
+  const err = form.querySelector('#err');
+  const button = form.querySelector('.btn');
+  const title = form.elements.title.value.trim();
+  if (title.length < 3) { err.textContent = 'Say what is wrong in a few words.'; form.elements.title.focus(); return; }
+  err.textContent = '';
+  button.disabled = true;
+  try {
+    await api('report', { leaseId: form.elements.leaseId.value, category: form.elements.category.value, title, description: form.elements.description.value.trim(), urgent: form.elements.urgent.checked });
+  } catch (e) { button.disabled = false; err.textContent = e.message; return; }
+  sent = true;
+  // It is saved even if this refresh fails: say so, never invite a second report.
+  try { data = await api('data'); sum = summarise(data, ymd()); } catch { /* shown next time */ }
+  show();
+}
+
+/* Messages with the office. The topic decides which of its staff see them. */
+const TOPIC = { general: 'Something else', rent: 'Rent and payments', repair: 'A repair', lease: 'My lease' };
+const canMessage = () => Array.isArray(data.messages);
+const when = (at) => new Date(at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const bubble = (m) => html`<div class="bubble ${m.fromTenant ? 'me' : ''}"><small>${m.fromTenant ? 'You' : m.author ? `${m.author}, ${data.company.name}` : data.company.name} · ${TOPIC[m.topic]}</small><p>${m.text}</p><small>${when(m.at)}</small></div>`;
+const bubbles = () => (data.messages.length ? data.messages.map(bubble) : html`<p class="sub">No messages yet. Write to the office below.</p>`);
+
+/* Updates: worked out from their own records; which ones were seen stays on this phone. */
+const SEEN = () => `fie.portal-seen.${ref}`;
+const seenUpdates = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN()) || '[]')); } catch { return new Set(); } };
+function updates() {
+  const today = ymd();
+  const days = (day) => daysBetweenDays(today, day);
+  return [
+    ...sum.due.map((c) => ({ id: `due-${c.id}-${c.status}`, icon: 'alert', title: c.status === 'overdue' ? `${c.description} is overdue` : `${c.description} is due today`, text: `${money(c.leftMinor, c.currency)}, due ${date(c.dueDate)}`, href: '#payments' })),
+    ...(sum.next && days(sum.next.dueDate) <= 7 ? [{ id: `next-${sum.next.id}`, icon: 'calendar', title: 'Payment due soon', text: `${sum.next.description}, ${money(sum.next.leftMinor, sum.next.currency)} on ${date(sum.next.dueDate)}`, href: '#payments' }] : []),
+    ...sum.current.filter((l) => days(l.terminatedOn || l.endDate) <= 60).map((l) => ({ id: `lease-${l.id}-${l.terminatedOn || l.endDate}`, icon: 'lease', title: 'Your lease ends soon', text: `${place(l)}, on ${date(l.terminatedOn || l.endDate)}`, href: '#lease' })),
+    ...(data.repairs || []).filter((r) => r.status !== 'open' && !(r.resolvedAt && days(r.resolvedAt.slice(0, 10)) < -30)).map((r) => ({ id: `repair-${r.id}-${r.status}-${r.scheduledFor || ''}`, icon: 'wrench', title: `${r.title}: ${(REPAIR[r.status] || REPAIR.open)[0].toLowerCase()}`, text: repairNote(r), href: '#repairs' })),
+    ...data.payments.filter((p) => days(p.paidOn) >= -30).map((p) => ({ id: `pay-${p.id}`, icon: 'receipt', title: 'Payment recorded', text: `${money(p.amountMinor, p.currency)} on ${date(p.paidOn)}`, href: '#payments' })),
+  ];
+}
+const unread = () => { const seen = seenUpdates(); return canMessage() ? data.messages.filter((m) => m.unread).length + updates().filter((u) => !seen.has(u.id)).length : 0; };
+
+/** Ask for new messages; `seen` marks everything shown as read. */
+async function pull(seen) {
+  try { data.messages = (await api('messages', seen ? { seen } : {})).messages; } catch { /* next time */ }
+}
+function markSeen() {
+  try { localStorage.setItem(SEEN(), JSON.stringify(updates().map((u) => u.id))); } catch { /* private browsing */ }
+  const last = data.messages.at(-1)?.id;
+  if (data.messages.some((m) => m.unread)) pull(last).then(() => { if (data) drawTabs(); });
+}
+async function sendMessage(form) {
+  const err = form.querySelector('#err');
+  const button = form.querySelector('.btn');
+  const text = form.elements.text.value.trim();
+  if (!text) { err.textContent = 'Write a message first.'; form.elements.text.focus(); return; }
+  err.textContent = '';
+  button.disabled = true;
+  try { await api('message', { topic: form.elements.topic.value, text }); } catch (e) { button.disabled = false; err.textContent = e.message; return; }
+  form.elements.text.value = '';
+  await pull();
+  button.disabled = false;
+  const box = $('[data-bubbles]');
+  if (box) { mount(box, html`${bubbles()}`); box.scrollTop = box.scrollHeight; }
+}
+// New messages arrive while the portal is open. Only the list is redrawn, so nothing being typed is lost.
+setInterval(async () => {
+  if (!data || !canMessage() || document.visibilityState !== 'visible') return;
+  const before = data.messages.at(-1)?.id;
+  await pull();
+  if (!data || data.messages.at(-1)?.id === before) return;
+  const box = $('[data-bubbles]');
+  if (box) { mount(box, html`${bubbles()}`); box.scrollTop = box.scrollHeight; markSeen(); }
+  drawTabs();
+}, 20_000);
+
+const officeDetails = () => {
+  const c = data.company;
+  const l = home();
+  const text = `Hello, this is ${data.tenant.name}${l ? ` from ${place(l)}` : ''}. `;
+  return html`
+    ${waNumber(c.phone) ? html`<section class="card"><h2>Message on WhatsApp</h2><p class="sub">Your name and home are already filled in.</p><a class="btn wa" href="${waLink(c.phone, text)}" target="_blank" rel="noopener">${icon('message', 18)} Write a message</a></section>` : ''}
+    ${c.phone || c.email || c.address ? html`<section class="card">${dl([['Phone', c.phone ? html`<a href="tel:${c.phone}">${c.phone}</a>` : ''], ['Email', c.email ? html`<a href="mailto:${c.email}">${c.email}</a>` : ''], ['Address', c.address]])}</section>` : html`<p class="card sub">${c.name} hasn’t added its contact details yet.</p>`}
+    <button class="link" type="button" data-signout>Sign out</button>`;
+};
+
 const VIEWS = {
   home: () => html`
     <div class="view">
@@ -130,6 +230,7 @@ const VIEWS = {
       ${sum.due.length ? html`<section><h2>To pay now</h2><div class="card list">${sum.due.map(chargeRow)}</div></section>` : ''}
       ${sum.creditMinor ? html`<section class="card row"><div><h2>Credit</h2><p class="sub">Paid in advance, not yet used</p></div><strong class="num">${money(sum.creditMinor)}</strong></section>` : ''}
       ${sum.next ? html`<section class="card row"><div><h2>Next payment</h2><p class="sub">${sum.next.description}, due ${date(sum.next.dueDate)}</p></div><strong class="num">${money(sum.next.leftMinor, sum.next.currency)}</strong></section>` : ''}
+      ${canReport() ? html`<section class="card row"><div><h2>Repairs</h2><p class="sub">${openRepairs().length ? `${openRepairs().length} being looked after` : 'Something broken? Tell the office.'}</p></div><a class="link" href="#repairs">${openRepairs().length ? 'See progress' : 'Report a repair'}</a></section>` : ''}
       <section><div class="row"><h2>Latest payments</h2>${data.payments.length > 3 ? html`<a class="link" href="#payments">See all</a>` : ''}</div>
         <div class="card list">${data.payments.length ? data.payments.slice(0, 3).map(payment) : html`<p class="sub">No payments recorded yet.</p>`}</div></section>
     </div>`,
@@ -139,6 +240,31 @@ const VIEWS = {
       <section><h2>Receipts</h2><div class="card list">${data.payments.length ? data.payments.map(payment) : html`<p class="sub">Your receipts show here once the office records a payment.</p>`}</div></section>
       <section><h2>Rent and charges</h2><div class="card list">${sum.charges.length ? [...sum.charges].reverse().map(chargeRow) : html`<p class="sub">No charges yet.</p>`}</div></section>
     </div>`,
+  repairs: () => {
+    const phone = data.company.phone;
+    const thanks = sent;
+    sent = false;
+    return html`
+      <div class="view"><h1>Repairs</h1>
+        ${thanks ? html`<section class="card" role="status"><h2>Report sent</h2><p class="sub">The office can see it now. Check back here to follow it.</p></section>` : ''}
+        ${data.repairs.length ? html`<section><h2>Your reports</h2><div class="card list">${data.repairs.map(repairRow)}</div></section>` : ''}
+        ${sum.current.length ? html`
+          <section class="card"><h2>Report a repair</h2>
+            <p class="sub">In danger from fire, gas or electricity? Get to safety, then ${phone ? html`<a href="tel:${phone}">call the office</a>` : 'call the office'}.</p>
+            <form class="pad report" novalidate data-report>
+              ${sum.current.length > 1 ? html`<label for="leaseId">Which home?</label><select id="leaseId" name="leaseId">${sum.current.map((l) => html`<option value="${l.id}">${place(l) || l.reference}</option>`)}</select>` : html`<input type="hidden" name="leaseId" value="${sum.current[0].id}">`}
+              <label for="category">What kind of problem?</label>
+              <select id="category" name="category">${MAINTENANCE_CATEGORIES.filter((c) => c !== 'Renovation').map((c) => html`<option value="${c}">${CATEGORY[c] || c}</option>`)}</select>
+              <label for="title">What is wrong?</label>
+              <input id="title" name="title" maxlength="140" autocomplete="off" placeholder="Kitchen tap is leaking" aria-describedby="err" required>
+              <label for="description">More details (optional)</label>
+              <textarea id="description" name="description" rows="3" maxlength="1000" placeholder="When it started, and when someone can come"></textarea>
+              <label class="check"><input type="checkbox" name="urgent"> This is urgent</label>
+              <p class="err" id="err" role="alert"></p>
+              <button class="btn">Send to the office</button>
+            </form></section>` : html`<p class="card sub">You can report repairs here while your lease is active. Until then, contact the office.</p>`}
+      </div>`;
+  },
   lease: () => {
     const today = ymd();
     const list = data.leases;
@@ -159,15 +285,27 @@ const VIEWS = {
       </div>`;
   },
   contact: () => {
-    const c = data.company;
-    const l = home();
-    const text = `Hello, this is ${data.tenant.name}${l ? ` from ${place(l)}` : ''}. `;
+    if (!canMessage()) {
+      return html`<div class="view"><h1>Contact the office</h1>
+        <p>If a payment is missing or a figure looks wrong, send the office your receipt or transfer reference.</p>${officeDetails()}</div>`;
+    }
+    const list = updates();
+    const seen = seenUpdates();
+    const topic = data.messages.findLast((m) => !m.fromTenant)?.topic || (sum.owedMinor ? 'rent' : 'general');
     return html`
-      <div class="view"><h1>Contact the office</h1>
-        <p>If a payment is missing or a figure looks wrong, send the office your receipt or transfer reference.</p>
-        ${waNumber(c.phone) ? html`<section class="card"><h2>Message on WhatsApp</h2><p class="sub">Your name and home are already filled in.</p><a class="btn wa" href="${waLink(c.phone, text)}" target="_blank" rel="noopener">${icon('message', 18)} Write a message</a></section>` : ''}
-        ${c.phone || c.email || c.address ? html`<section class="card">${dl([['Phone', c.phone ? html`<a href="tel:${c.phone}">${c.phone}</a>` : ''], ['Email', c.email ? html`<a href="mailto:${c.email}">${c.email}</a>` : ''], ['Address', c.address]])}</section>` : html`<p class="card sub">${c.name} hasn’t added its contact details yet.</p>`}
-        <button class="link" type="button" data-signout>Sign out</button>
+      <div class="view"><h1>Messages</h1>
+        ${list.length ? html`<section><h2>Updates</h2><div class="card list">${list.slice(0, 6).map((u) => html`<a class="item plain" href="${u.href}"><span class="ic">${icon(u.icon, 20)}</span><span><strong>${u.title}</strong><small>${u.text}</small></span>${seen.has(u.id) ? '' : html`<span class="tag">New</span>`}</a>`)}</div></section>` : ''}
+        <section class="card"><h2>${data.company.name}</h2>
+          <div class="bubbles" data-bubbles tabindex="0" aria-label="Messages" aria-live="polite">${bubbles()}</div>
+          <form class="pad report" novalidate data-message>
+            <label for="topic">About</label>
+            <select id="topic" name="topic">${['rent', 'repair', 'lease', 'general'].map((t) => html`<option value="${t}" ${t === topic ? 'selected' : ''}>${TOPIC[t]}</option>`)}</select>
+            <label for="text">Your message</label>
+            <textarea id="text" name="text" rows="3" maxlength="2000" aria-describedby="err"></textarea>
+            <p class="err" id="err" role="alert"></p>
+            <button class="btn">Send</button>
+          </form></section>
+        ${officeDetails()}
       </div>`;
   },
 };
@@ -184,13 +322,22 @@ function receipt(p) {
 
 function show(focus = true) {
   if (!data) return;
-  const id = Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'home';
+  const asked = location.hash.slice(1);
+  const id = Object.hasOwn(VIEWS, asked) && (asked !== 'repairs' || canReport()) ? asked : 'home';
   if (sheet.open) sheet.close();
   mount(main, VIEWS[id]());
   main.scrollTop = 0;
   tabs.hidden = false;
-  mount(tabs, html`${[['home', 'home', 'Home'], ['payments', 'receipt', 'Payments'], ['lease', 'lease', 'Lease'], ['contact', 'message', 'Contact']].map(([t, i, label]) => html`<a href="#${t}" ${t === id ? html`aria-current="page"` : ''}>${icon(i, 22)}${label}</a>`)}`);
+  if (id === 'contact' && canMessage()) { const box = $('[data-bubbles]'); box.scrollTop = box.scrollHeight; markSeen(); }
+  drawTabs();
   if (focus) main.focus({ preventScroll: true });
+}
+
+function drawTabs() {
+  const asked = location.hash.slice(1);
+  const id = Object.hasOwn(VIEWS, asked) && (asked !== 'repairs' || canReport()) ? asked : 'home';
+  const n = unread();
+  mount(tabs, html`${[['home', 'home', 'Home'], ['payments', 'receipt', 'Payments'], ...(canReport() ? [['repairs', 'wrench', 'Repairs']] : []), ['lease', 'lease', 'Lease'], ['contact', 'message', canMessage() ? 'Messages' : 'Contact']].map(([t, i, label]) => html`<a href="#${t}" ${t === id ? html`aria-current="page"` : ''}>${icon(i, 22)}${label}${t === 'contact' && n ? html`<b class="count" aria-label="${n} new">${n > 9 ? '9+' : n}</b>` : ''}</a>`)}`);
 }
 
 document.addEventListener('click', async (event) => {

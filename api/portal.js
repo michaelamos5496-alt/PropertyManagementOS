@@ -1,5 +1,5 @@
 /**
- * POST /api/portal: the tenant portal (view only). Server only.
+ * POST /api/portal: the tenant portal. Server only.
  *
  * Staff (their own Supabase token; the database re-checks their role and
  * property clearance):
@@ -12,6 +12,9 @@
  *   setup   { ref, code, pin } → signs in (HttpOnly cookie)
  *   signin  { ref, pin }       → signs in
  *   data    {}                 → that tenant's own records only
+ *   report  { leaseId, category, title, description, urgent } → a repair in their home
+ *   messages { seen? }        → their messages; everything up to `seen` is read
+ *   message { topic, text }    → a message to the office
  *   signout {}
  *
  * PINs are stored as scrypt hashes, link codes as HMACs. The cookie is signed
@@ -117,8 +120,40 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
   async function data(headers) {
     const s = readSession(headers);
     if (!s) return json(401, { error: 'not_signed_in' });
-    const r = await svc('svc_portal_data', { p_ref: s.ref, p_epoch: s.epoch });
-    return r ? json(200, { ...r, ref: s.ref }) : json(401, { error: 'not_signed_in' }, cookie('', 0));
+    const who = { p_ref: s.ref, p_epoch: s.epoch };
+    const r = await svc('svc_portal_data', who);
+    if (!r) return json(401, { error: 'not_signed_in' }, cookie('', 0));
+    // Repairs (migration 0021): left out, and not shown, until it has been run.
+    const repairs = await svc('svc_portal_repairs', who).catch(() => null);
+    // Messages (migration 0022): the same.
+    const messages = await svc('svc_portal_messages', who).catch(() => null);
+    return json(200, { ...r, ...(Array.isArray(repairs) ? { repairs } : {}), ...(Array.isArray(messages) ? { messages } : {}), ref: s.ref });
+  }
+  async function messages(input, headers) {
+    const s = readSession(headers);
+    if (!s) return json(401, { error: 'not_signed_in' });
+    const list = await svc('svc_portal_messages', { p_ref: s.ref, p_epoch: s.epoch, ...(Number.isSafeInteger(input.seen) ? { p_seen: input.seen } : {}) });
+    return list ? json(200, { messages: list }) : json(401, { error: 'not_signed_in' }, cookie('', 0));
+  }
+  async function message(input, headers) {
+    const s = readSession(headers);
+    if (!s) return json(401, { error: 'not_signed_in' });
+    const text = typeof input.text === 'string' ? input.text.trim() : '';
+    if (!text || text.length > 2000) return json(400, { error: 'invalid_message' });
+    if (await limited('message', headers, 60, 3600)) return json(429, { error: 'too_many_attempts' });
+    await svc('svc_portal_message', { p_ref: s.ref, p_epoch: s.epoch, p_topic: String(input.topic || ''), p_body: text });
+    return json(200, { ok: true });
+  }
+  async function report(input, headers) {
+    const s = readSession(headers);
+    if (!s) return json(401, { error: 'not_signed_in' });
+    const text = (v) => (typeof v === 'string' ? v.trim() : '');
+    const title = text(input.title);
+    const description = text(input.description);
+    if (title.length < 3 || title.length > 140 || description.length > 1000 || !text(input.leaseId) || input.leaseId.length > 200) return json(400, { error: 'invalid_report' });
+    if (await limited('report', headers, 20, 3600)) return json(429, { error: 'too_many_attempts' });
+    await svc('svc_portal_report', { p_ref: s.ref, p_epoch: s.epoch, p_lease: input.leaseId, p_category: text(input.category), p_title: title, p_description: description, p_urgent: input.urgent === true });
+    return json(200, { ok: true });
   }
 
   return async function handle({ method, headers = {}, body }) {
@@ -131,11 +166,14 @@ export function createPortal(env = process.env, fetchImpl = fetch) {
       if (['status', 'invite', 'off'].includes(input.action)) return await staff(input, headers);
       if (input.action === 'signout') return json(200, { ok: true }, cookie('', 0));
       if (input.action === 'data') return await data(headers);
+      if (input.action === 'messages') return await messages(input, headers);
+      if (input.action === 'message') return await message(input, headers);
+      if (input.action === 'report') return await report(input, headers);
       if (!['info', 'setup', 'signin'].includes(input.action) || !UUID.test(input.ref || '')) return json(400, { error: 'invalid_request' });
       return await { info, setup, signin }[input.action](input, headers);
     } catch (e) {
       const code = e.code || 'server_error';
-      return json({ no_access: 403, outside_clearance: 403, not_found: 404 }[code] || 502, { error: code });
+      return json({ no_access: 403, outside_clearance: 403, not_found: 404, not_signed_in: 401, invalid_report: 400, no_current_lease: 409, too_many_reports: 429, invalid_message: 400, too_many_messages: 429 }[code] || 502, { error: code });
     }
   };
 }
@@ -145,7 +183,7 @@ export default async function handler(req, res) {
   if (body === undefined) {
     const chunks = [];
     let size = 0;
-    for await (const chunk of req) { size += chunk.length; if (size > 5_000) break; chunks.push(chunk); }
+    for await (const chunk of req) { size += chunk.length; if (size > 12_000) break; chunks.push(chunk); }
     body = Buffer.concat(chunks).toString('utf8');
   }
   const r = await createPortal()({ method: req.method, headers: req.headers, body }).catch(() => json(500, { error: 'server_error' }));

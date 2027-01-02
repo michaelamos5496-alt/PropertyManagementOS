@@ -10,7 +10,7 @@
 import { html, escapeHTML, raw } from '../utils/dom.js';
 import { icon } from './icons.js';
 import { openModal } from './modal.js';
-import { NAV_ITEMS } from '../navigation.js';
+import { NAV_ITEMS, navFlags } from '../navigation.js';
 import { can } from '../services/repository.js';
 import * as repo from '../services/repository.js';
 import { money, date } from '../utils/format.js';
@@ -65,7 +65,7 @@ function unitPreview(u) {
     ])}
     <p class="eyebrow palette__preview-section">Tenant</p>
     ${u.tenantId ? kv([
-      ['Name', html`<a href="#/tenants/${u.tenantId}">${u.tenantName}</a>`],
+      ['Name', can('tenants') ? html`<a href="#/tenants/${u.tenantId}">${u.tenantName}</a>` : u.tenantName],
       ['Phone', u.tenantPhone ? html`<a href="${tel(u.tenantPhone)}">${u.tenantPhone}</a>` : null],
       ['Lease', u.leaseId ? (can('leases') ? html`<a href="#/leases/${u.leaseId}">${date(u.leaseStart)} – ${date(u.leaseEnd)}</a>` : `${date(u.leaseStart)} – ${date(u.leaseEnd)}`) : null],
       ['Balance due', !can('finance') ? null : html`<span class="${u.balance ? 'text-danger' : 'text-success'}">${u.balance ? money(u.balance) : 'Paid up'}</span>`],
@@ -74,7 +74,7 @@ function unitPreview(u) {
     ${u.issues.length ? html`<ul class="palette__issues">${u.issues.map((m) => html`<li><a href="#/properties/${u.propertyId}/units/${u.id}?issue=${m.id}">${m.title}</a> <span class="meta">${m.status.replace('_', ' ')}${m.blocks ? ' · off the market' : ''}</span></li>`)}</ul>` : html`<p class="meta">No open issues.</p>`}
     <div class="palette__preview-links">
       <a class="btn btn--primary btn--sm" href="#/properties/${u.propertyId}/units/${u.id}">Open unit</a>
-      ${u.tenantId ? html`<a class="btn btn--secondary btn--sm" href="#/tenants/${u.tenantId}">Tenant profile</a>` : ''}
+      ${u.tenantId && can('tenants') ? html`<a class="btn btn--secondary btn--sm" href="#/tenants/${u.tenantId}">Tenant profile</a>` : ''}
     </div>`;
 }
 
@@ -170,7 +170,7 @@ export function openCommandPalette({ orgId, initialQuery = '', actions = [], nav
     const q = query.toLowerCase();
 
     const pages = NAV_ITEMS
-      .filter((n) => !n.module || can(n.module))
+      .filter((n) => (!n.module || can(n.module)) && (!n.flag || navFlags[n.flag]))
       .filter((n) => !q || n.label.toLowerCase().includes(q))
       .map((n) => ({ title: n.label, subtitle: 'Go to page', icon: n.icon, href: n.href }));
 

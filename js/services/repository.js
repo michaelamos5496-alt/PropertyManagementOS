@@ -788,7 +788,13 @@ export async function listNotifications(orgId) {
     const kind = { properties: 'property', tenants: 'tenant', leases: 'lease', charges: 'charge', payments: 'payment', receipts: 'payment', deposits: 'deposit', expenses: 'expense' }[first];
     return !kind || !id || canSeeRecord(kind, id);
   };
-  return clone(ofOrg(db.notifications, orgId).filter((n) => allowed(n.href)));
+  // Repairs tenants reported in the portal, until they are resolved.
+  const reported = can('maintenance') ? ofOrg(db.maintenance, orgId).filter((m) => m.reportedByTenant && m.status !== 'resolved').map(enrich).map((m) => ({
+    id: `ntf-${m.id}`, organisationId: orgId, kind: m.priority === 'high' || m.priority === 'urgent' ? 'danger' : 'warning', icon: 'wrench', at: m.reportedAt,
+    title: `Tenant reported: ${m.title}`, text: [m.propertyName, m.unitLabel && `Unit ${m.unitLabel}`].filter(Boolean).join(' · '),
+    href: m.unitId ? `#/properties/${m.propertyId}/units/${m.unitId}?issue=${m.id}` : '#/maintenance',
+  })) : [];
+  return clone([...reported, ...ofOrg(db.notifications, orgId).filter((n) => allowed(n.href))].sort((a, b) => new Date(b.at) - new Date(a.at)));
 }
 
 /* ---------------------------------------------------------------------- */
@@ -816,7 +822,7 @@ export async function search(orgId, query) {
     .slice(0, 5)
     .map((p) => ({ id: p.id, title: p.name, subtitle: `${PROPERTY_TYPES[p.type]?.label} · ${p.area}, ${p.city}`, href: `#/properties/${p.id}` }));
 
-  const tenants = ofOrg(db.tenants, orgId)
+  const tenants = (can('tenants') ? ofOrg(db.tenants, orgId) : [])
     .filter((t) => !t.archivedAt)
     .map((t) => ({ t, d: describeTenant(t) }))
     .filter(({ t, d }) => match(`${t.name} ${t.contactName || ''} ${t.email || ''} ${t.idNumber || ''} ${d.unitLabel ? `${d.unitLabel} ${d.propertyName}` : ''}`) || phoneMatch(t.phone, t.altPhone))
@@ -858,7 +864,7 @@ export async function search(orgId, query) {
           kind: 'unit', id: u.id, label: u.label, propertyId: p.id, propertyName: p.name, placement: ctxUnit.placement || null,
           typeLabel: UNIT_TYPES[u.type]?.label, status: u.status, statusLabel: status,
           bedrooms: u.bedrooms, bathrooms: u.bathrooms, sizeSqm: u.sizeSqm, rent: u.rent, rentFrequency: u.rentFrequency,
-          tenantId: tenant?.id || null, tenantName: tenant?.name || null, tenantPhone: tenant?.phone || null,
+          tenantId: tenant?.id || null, tenantName: tenant?.name || null, tenantPhone: (can('tenants') && tenant?.phone) || null,
           leaseId: lease?.id || null, leaseStart: lease?.startDate || null, leaseEnd: lease ? (lease.terminatedOn || lease.endDate) : null,
           balance, issues,
         },
@@ -938,7 +944,7 @@ export async function getMaintenance(id) {
   return clone({
     ...enrich(record),
     unitStatus: unit?.status || null,
-    tenantId: tenant?.id || null, tenantName: tenant?.name || null, tenantPhone: tenant?.phone || null,
+    tenantId: tenant?.id || null, tenantName: tenant?.name || null, tenantPhone: (can('tenants') && tenant?.phone) || null,
   });
 }
 

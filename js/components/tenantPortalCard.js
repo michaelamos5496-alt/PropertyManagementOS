@@ -12,9 +12,11 @@ import { confirmDialog } from './modal.js';
 import { PORTAL_CHANGED, sendPortalLink } from './portalLinks.js';
 import { toast } from './toast.js';
 import { setBusy } from './formKit.js';
+import { writableTopics, refreshMessages } from '../services/messages.js';
+import { openNewMessage } from '../pages/messages.js';
 
 const TEXT = {
-  off: 'They can see what they owe, their receipts and their lease on their own phone. View only: nobody else’s details, and nothing they can change.',
+  off: 'They can see what they owe, their receipts and their lease on their own phone, report repairs and message the office. Nobody else’s details, and no records they can change.',
   invited: 'Link made. They haven’t chosen their PIN yet.',
   expired: 'Their link ran out before they used it. Send a new one.',
   locked: 'Locked after too many wrong PINs. Send a new link to let them back in.',
@@ -31,6 +33,7 @@ export function mountTenantPortalCard(root, { tenant }) {
       <p class="muted">${TEXT[status.state]}${status.state === 'active' ? ` ${status.lastSeen ? `Last opened ${timeAgo(status.lastSeen)}.` : ''}` : ''}</p>
       <div class="toolbar" style="margin:14px 0 0">
         <button class="btn btn--${on ? 'secondary' : 'primary'} btn--sm" type="button" data-portal-invite>${icon('message', 14)} ${on ? 'Send a new link' : 'Give access'}</button>
+        ${on && writableTopics().length ? html`<button class="btn btn--secondary btn--sm" type="button" data-portal-message>Message</button>` : ''}
         ${on ? html`<button class="btn btn--ghost btn--sm" type="button" data-portal-off>Turn off</button>` : ''}
       </div>`);
     root.hidden = false;
@@ -52,8 +55,12 @@ export function mountTenantPortalCard(root, { tenant }) {
     try { await repo.tenantPortal('off', tenant.id); toast({ title: 'Portal turned off', tone: 'success' }); await load(); } catch (e) { problem(e); }
   });
 
+  const stopMessage = delegate(root, 'click', '[data-portal-message]', async () => {
+    await refreshMessages(); // they may have been given access a moment ago
+    openNewMessage({ orgId: tenant.organisationId, tenantId: tenant.id, onSent: (href) => { location.hash = href; } });
+  });
   const changed = (e) => { if (e.detail === tenant.id) load(); };
   window.addEventListener(PORTAL_CHANGED, changed);
   load();
-  return () => { alive = false; stopInvite(); stopOff(); window.removeEventListener(PORTAL_CHANGED, changed); };
+  return () => { alive = false; stopInvite(); stopOff(); stopMessage(); window.removeEventListener(PORTAL_CHANGED, changed); };
 }

@@ -74,6 +74,12 @@ export const ROLES = {
     scope: 'assigned',
     access: { ...FACILITIES },
   },
+  maintenance_officer: {
+    label: 'Maintenance officer',
+    blurb: 'Repairs only, at the properties they are in charge of: those rooms and their maintenance requests. No tenant profiles, money or leases.',
+    scope: 'assigned',
+    access: { ...FACILITIES, tenants: 'none' },
+  },
 };
 
 /**

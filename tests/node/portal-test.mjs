@@ -52,6 +52,19 @@ t('a changed cookie is refused', (await post({ action: 'data' }, { cookie: cooki
 reset({ svc_rate: false });
 t('rate limited', (await post({ action: 'signin', ref: REF, pin: '482913' })).status === 429 && (await post({ action: 'info', ref: REF })).status === 429);
 
+// Repairs (0021).
+reset({ svc_portal_data: { company: {} } });
+t('before 0021 is run: the portal still opens, without repairs', await post({ action: 'data' }, { cookie }).then((r) => r.status === 200 && !('repairs' in r.body)));
+reset({ svc_portal_data: { company: {} }, svc_portal_repairs: () => reply(404, { message: 'Could not find the function' }) });
+t('…also when the database says it is missing', await post({ action: 'data' }, { cookie }).then((r) => r.status === 200 && !('repairs' in r.body)));
+reset({ svc_portal_report: { id: 'x' } });
+const repair = { action: 'report', leaseId: 'l1', category: 'Plumbing', title: 'Tap leaks', description: '', urgent: true };
+t('a report needs a signed-in tenant', (await post(repair)).status === 401 && !calls.length);
+t('a report without a few words is refused', (await post({ ...repair, title: ' ' }, { cookie })).status === 400 && !calls.length);
+t('a report goes in under the cookie’s own ref', (await post({ ...repair, ref: CO }, { cookie })).status === 200 && calls.at(-1).body.p_ref === REF && calls.at(-1).body.p_urgent === true);
+reset({ svc_portal_report: () => reply(400, { message: 'too_many_reports' }) });
+t('the limit on reports is passed on', (await post(repair, { cookie })).status === 429);
+
 // The same figures as the office, for every tenant in the sample data.
 const today = ymd();
 const wrong = db.tenants.filter((x) => {

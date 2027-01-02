@@ -120,6 +120,10 @@ const ERRORS = {
   not_signed_in: 'Your session has ended. Please sign in again.',
   invalid_request: 'That request wasn’t valid.',
   server_error: 'FIE’s server had a problem. Please try again.',
+  topic_not_allowed: 'Your role doesn’t cover that topic.',
+  invalid_message: 'Write a message of up to 2,000 characters.',
+  no_portal: 'This tenant has no portal access yet. Give them access from their profile first.',
+  nobody_to_send: 'Nobody renting there has portal access yet. Give them access from their profiles first.',
   app_updated: 'FIE was updated. Reload the page to keep working.',
   registration_required: 'New companies join FIE through a registration request, approved by the FIE team.',
   company_name_taken: 'A company with this name is already on FIE. Use its full registered name.',
@@ -563,6 +567,9 @@ export const newSetupCode = (userId) => wrap(async () => {
 });
 
 /** A tenant's portal access: 'status' | 'invite' (a new one-time link) | 'off'. */
+/** Messages with tenants (migration 0022): each function checks the person itself. */
+export const cloudMessages = (fn, args = {}) => wrap(() => sb.rpc(fn, { p_company: state.company.id, ...args }));
+
 export const tenantPortal = (action, tenantId) => wrap(async () => {
   if (action === 'invite') await flush(); // a tenant added a moment ago must be on the server first
   const r = await sb.callServer('/api/portal', { action, companyId: state.company.id, tenantId });

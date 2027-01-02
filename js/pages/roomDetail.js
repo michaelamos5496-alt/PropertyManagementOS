@@ -130,7 +130,7 @@ export default async function roomDetailPage(ctx) {
     return html`
       <tr data-href="${bedHref(b)}" tabindex="0">
         <td><a class="table__primary row gap-2" href="${bedHref(b)}"><span class="bed-chip bed-chip--${b.status}" aria-hidden="true">${b.bed}</span> Bed ${b.bed}</a><span class="table__sub">${b.label}</span></td>
-        <td>${b.tenant ? html`<a href="#/tenants/${b.tenant.id}">${b.tenant.name}</a>` : html`<span class="subtle">—</span>`}${!b.lease && b.upcomingLease ? html`<span class="table__sub">next lease starts ${date(b.upcomingLease.startDate)}</span>` : ''}</td>
+        <td>${b.tenant ? (repo.can('tenants') ? html`<a href="#/tenants/${b.tenant.id}">${b.tenant.name}</a>` : b.tenant.name) : html`<span class="subtle">—</span>`}${!b.lease && b.upcomingLease ? html`<span class="table__sub">next lease starts ${date(b.upcomingLease.startDate)}</span>` : ''}</td>
         <td>${lease ? html`${date(lease.startDate)} – ${date(lease.endDate)}` : html`<span class="subtle">No lease</span>`}</td>
         <td class="is-num">${money(bedRent(b), { whole: bedRent(b) % 1 === 0 })}</td>
         ${fin ? html`<td class="is-num">${b.balance ? html`<span class="text-danger">${money(b.balance)}</span>` : money(0)}</td>` : ''}

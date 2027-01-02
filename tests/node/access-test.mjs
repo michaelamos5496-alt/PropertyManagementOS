@@ -125,6 +125,22 @@ t('Hostel gender is listed in Team & access', roleList.modules.some((x) => x.id 
 t('defaults: managers change it, accounts and facilities only see it', repo.catalog && (await repo.listRoles()).roles.find((r) => r.id === 'manager').access.gender === 'manage'
   && roleList.roles.find((r) => r.id === 'accounts').access.gender === 'view' && roleList.roles.find((r) => r.id === 'facility_officer').access.gender === 'view');
 t('gender can be seen or changed, not hidden', repo.roleLevelChoices('accounts', 'gender').join() === 'view,manage');
+
+// Maintenance officer: repairs only, at their own properties.
+const { setActorByEmail, actor } = await import(P + '/js/services/access.js');
+const signedIn = actor().email;
+setActorByEmail('ama.owusu@example.com');
+const mo = await repo.createMember(org, { name: 'Kojo Repairs', email: 'kojo.repairs@example.com', role: 'maintenance_officer', scope: 'assigned', propertyIds: [props[0].id], group: 'facilities' });
+db.team.find((x) => x.id === mo.id).status = 'active';
+setActorByEmail('kojo.repairs@example.com');
+t('a maintenance officer manages repairs, and sees no tenants, leases or money', repo.can('maintenance', 'manage') && repo.can('properties') && !repo.can('tenants') && !repo.can('leases') && !repo.can('finance'));
+t('…only at their own property', (await repo.listProperties(org)).length === 1);
+const moLet = db.units.find((u) => u.propertyId === props[0].id && u.tenantId);
+const moIssue = await repo.createMaintenanceRequest(org, { propertyId: props[0].id, unitId: moLet.id, title: 'Leak', category: 'Plumbing', priority: 'low' });
+const moSeen = await repo.getMaintenance(moIssue.id);
+t('…can log a request, and sees the tenant’s name but not their phone', moSeen.tenantName && moSeen.tenantPhone === null);
+t('…and search finds no tenant profiles', (await repo.search(org, moSeen.tenantName)).tenants.length === 0);
+setActorByEmail(signedIn);
 if (hostel) {
   const bed = db.units.find((u) => u.propertyId === hostel.id && u.room && !u.archivedAt);
   await repo.setRoleAccess('manager', { gender: 'view' });

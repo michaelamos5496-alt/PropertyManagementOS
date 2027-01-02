@@ -102,7 +102,7 @@ export function createTopbar(el, { onSearch, onPageAction, onSwitchOrganisation,
       <div class="popover__section">
         ${items.length ? items.map((n) => html`
           <a class="notification ${read.has(n.id) ? '' : 'is-unread'}" href="${n.href}" data-notification="${n.id}">
-            <span class="list-row__icon list-row__icon--${n.kind}">${icon(NOTIFICATION_ICONS[n.kind] || 'info', 16)}</span>
+            <span class="list-row__icon list-row__icon--${n.kind}">${icon(n.icon === 'message' ? 'message' : NOTIFICATION_ICONS[n.kind] || 'info', 16)}</span>
             <span class="notification__body">
               <span class="notification__title" style="display:block">${n.title}</span>
               <span class="notification__text" style="display:block">${n.text}${n.amount ? html` · <span class="num">${money(n.amount)}</span>` : ''}</span>

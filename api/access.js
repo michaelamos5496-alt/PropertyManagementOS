@@ -36,7 +36,7 @@ import { createHmac, randomBytes, randomInt } from 'node:crypto';
 const json = (status, body) => ({ status, body });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const ROLES = ['owner', 'manager', 'accounts', 'administration', 'facilities_lead', 'facility_officer'];
+const ROLES = ['owner', 'manager', 'accounts', 'administration', 'facilities_lead', 'facility_officer', 'maintenance_officer'];
 const AUTHORITIES = ['leadership', 'administrator', 'assistant', 'member'];
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
 const CODE_HOURS = 72;
